@@ -464,7 +464,7 @@ def render_configs(scope: Scope, folder: Path) -> dict[str, Path]:
     folder.mkdir(parents=True, exist_ok=True)
     result = {}
     for key, name in (("api", "wrangler.toml"), ("maintenance", "wrangler-maintenance.toml")):
-        source = ROOT / "crates/mail-worker" / name
+        source = ROOT / "legacy/crates/mail-worker" / name
         text = source.read_text(encoding="utf-8")
         production, marker, staging = text.partition("[env.staging]")
         original = tomllib.loads(text)

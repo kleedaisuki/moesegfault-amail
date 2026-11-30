@@ -224,7 +224,7 @@ class Provider:
 
 def configured_resources(source_sha: str) -> ProductionResources:
     """Read immutable reviewed production config, preserving staging isolation."""
-    with (ROOT / "crates/mail-worker/wrangler.toml").open("rb") as file:
+    with (ROOT / "legacy/crates/mail-worker/wrangler.toml").open("rb") as file:
         config = tomllib.load(file)
     database, bucket = mail_resources(config)
     staging_db, staging_bucket = mail_resources(config["env"]["staging"])
@@ -321,7 +321,7 @@ def unattached_route(provider: Provider, zone: str, *, progress: Progress | None
     # no-redirect transport. The response stays in memory; no extra read occurs.
     progress = progress or Progress()
     progress.stage = Stage.DOMAIN_IMPORT
-    sys.path.insert(0, str(ROOT / "crates/mail-worker"))
+    sys.path.insert(0, str(ROOT / "legacy/crates/mail-worker"))
     import check_trace_sink_isolation as isolation
     progress.stage = Stage.DOMAINS
     domains = isolation.worker_domain_rows(provider.envelope(f"/accounts/{provider.account}/workers/domains"))

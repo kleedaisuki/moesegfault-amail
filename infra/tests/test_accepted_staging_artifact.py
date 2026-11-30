@@ -132,18 +132,19 @@ class AcceptedStagingArtifactTests(unittest.TestCase):
                     "run_id": "789", "run_attempt": 1, "worker_build": "0.8.5", "rust": "1.98.1"}
         with tempfile.TemporaryDirectory(dir=ROOT / ".temp") as folder:
             base = Path(folder)
+            source = base / "legacy"
             for tree in promotion.artifact.TREES:
-                (base / tree / "worker").mkdir(parents=True)
-                (base / tree / "index.js").write_text("export {};", encoding="utf-8")
-                (base / tree / "worker/shim.mjs").write_text("export {};", encoding="utf-8")
+                (source / tree / "worker").mkdir(parents=True)
+                (source / tree / "index.js").write_text("export {};", encoding="utf-8")
+                (source / tree / "worker/shim.mjs").write_text("export {};", encoding="utf-8")
             for name in promotion.artifact.ENTRY_FILES:
-                (base / name).parent.mkdir(parents=True, exist_ok=True)
-                (base / name).write_text("export {};", encoding="utf-8")
-            hashes = promotion.artifact.files(base)
+                (source / name).parent.mkdir(parents=True, exist_ok=True)
+                (source / name).write_text("export {};", encoding="utf-8")
+            hashes = promotion.artifact.files(source)
             bundle = base / "bundle"
             for name in hashes:
                 (bundle / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(base / name, bundle / name)
+                shutil.copyfile(source / name, bundle / name)
             manifest = {**identity, "source_sha": self.sha, "run_id": "123", "files": hashes}
             path = bundle / "manifest.json"
             path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -153,7 +154,7 @@ class AcceptedStagingArtifactTests(unittest.TestCase):
                  patch.object(promotion, "ROOT", base), patch.object(promotion.artifact, "FOLDER", bundle):
                 promotion.verify_installed()
                 self.assertEqual(path.read_bytes(), original)
-                (base / promotion.artifact.TREES[0] / "index.js").write_text("changed", encoding="utf-8")
+                (source / promotion.artifact.TREES[0] / "index.js").write_text("changed", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "file_integrity_mismatch"):
                     promotion.verify_installed()
 

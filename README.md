@@ -17,10 +17,10 @@ semantic matching. The default CLI output is compact, pipe-friendly text;
 
 | Component | Location | Runtime |
 | --- | --- | --- |
-| CLI and local daemon | `crates/amail` | Rust, Windows/macOS/Linux |
-| Mail API and business logic | `crates/mail-worker` | Rust/Wasm on Cloudflare Workers |
-| Email-event transport Worker | `workers/mail-ingress` | Rust/Wasm Worker forwarding bounded MIME into the Rust mail API |
-| Sending lifecycle Worker | `workers/mail-events` | Rust/Wasm Queue consumer for delivery, bounce and complaint feedback |
+| CLI and local daemon | `legacy/crates/amail` | Rust, Windows/macOS/Linux |
+| Mail API and business logic | `legacy/crates/mail-worker` | Rust/Wasm on Cloudflare Workers |
+| Email-event transport Worker | `legacy/workers/mail-ingress` | Rust/Wasm Worker forwarding bounded MIME into the Rust mail API |
+| Sending lifecycle Worker | `legacy/workers/mail-events` | Rust/Wasm Queue consumer for delivery, bounce and complaint feedback |
 | Public release site | `site` | Astro/TypeScript on Cloudflare Workers |
 
 ## Install
@@ -28,8 +28,8 @@ semantic matching. The default CLI output is compact, pipe-friendly text;
 Download the matching `v0.4.0` archive for your platform from
 [GitHub Releases](https://github.com/kleedaisuki/moesegfault-amail/releases).
 Check its digest against `SHA256SUMS` in the same release. Each CLI archive
-contains the `amail` binary and license. Source builds use `cargo build -p amail
---release` from the repository root.
+contains the `amail` binary and license. Build the published Rust implementation
+with `cargo build -p amail --locked --release` from the `legacy` workspace.
 
 Install binaries in `~/.amail/bin` (`%USERPROFILE%\.amail\bin` on Windows) and
 keep that directory on PATH. Configuration and SQLite state use the same `.amail`

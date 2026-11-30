@@ -14,7 +14,7 @@ def main() -> int:
         lifecycle = os.getenv("AMAIL_ROLE_LIFECYCLE", "")
         storage(lifecycle)
         result = subprocess.run(["wrangler", "d1", "migrations", "apply", "ROLE_MONITOR", "--remote"],
-                                cwd=ROOT / "workers/role-monitor", capture_output=True,
+                                cwd=ROOT / "legacy/workers/role-monitor", capture_output=True,
                                 text=True, timeout=180, check=False)
         if result.returncode or len(result.stdout) + len(result.stderr) > 262144:
             raise ValueError("migration_unverified")

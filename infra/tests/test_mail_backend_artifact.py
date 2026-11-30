@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -21,22 +22,35 @@ class BackendArtifactTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(dir=ROOT / ".temp")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        self.source = self.root / "legacy"
         for tree in original.TREES:
-            path = self.root / tree
+            path = self.source / tree
             (path / "worker").mkdir(parents=True)
             (path / "index.js").write_text("public", encoding="utf-8")
             (path / "worker/shim.mjs").write_text("public", encoding="utf-8")
         for name in original.ENTRY_FILES:
-            path = self.root / name
+            path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("public", encoding="utf-8")
 
     def test_default_artifact_still_covers_all_six_trees_and_entries(self) -> None:
-        values = original.files(self.root)
+        values = original.files(self.source)
         self.assertEqual(len(values), 2 * len(original.TREES) + len(original.ENTRY_FILES))
-        narrowed = backend.hashes(self.root)
+        narrowed = backend.hashes(self.source)
         self.assertEqual(len(narrowed), 4)
         self.assertTrue(all(name.startswith("crates/mail-worker/") for name in narrowed))
+        folder = self.root / ".temp/worker-built"
+        identity = {"schema": "worker-native-artifact/v1", "source_sha": "a" * 40,
+                    "run_id": "123", "run_attempt": 1, "worker_build": "0.8.5", "rust": "1.98.1"}
+        with patch.object(original, "ROOT", self.root), patch.object(original, "FOLDER", folder), \
+             patch.object(original, "context", return_value=identity):
+            original.create()
+            self.assertEqual(json.loads((folder / "manifest.json").read_text()), {**identity, "files": values})
+            for tree in original.TREES:
+                shutil.rmtree(self.source / tree)
+            original.restore()
+            self.assertEqual(original.files(self.source), values)
+            self.assertFalse((self.root / "crates").exists())
 
     def test_manifest_keeps_original_identity_and_rejects_modified_bytes(self) -> None:
         identity = {"schema": "mail-backend-artifact/v1", "source_sha": "a" * 40,
@@ -51,7 +65,7 @@ class BackendArtifactTests(unittest.TestCase):
             manifest = (folder / "manifest.json").read_bytes()
             backend.require()
             self.assertEqual((folder / "manifest.json").read_bytes(), manifest)
-            (self.root / "crates/mail-worker/build/index.js").write_text("changed", encoding="utf-8")
+            (self.source / "crates/mail-worker/build/index.js").write_text("changed", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "installed_bytes_changed"):
                 backend.require()
             value = json.loads(manifest)

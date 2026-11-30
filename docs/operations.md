@@ -8,11 +8,11 @@ snapshots as present policy or dispatch authority.
 
 | Component | Source/configuration | Boundary |
 | --- | --- | --- |
-| Public API mail.moesegfault.dev | crates/mail-worker/wrangler.toml + entry/api.mjs | HTTP/RPC, no Cron |
-| Private maintenance | crates/mail-worker/wrangler-maintenance.toml + entry/maintenance.mjs | Scheduled only, no HTTP/RPC/send binding |
-| Email ingress | workers/mail-ingress | Bounded MIME to private API binding |
-| Lifecycle consumer | workers/mail-events | Delivery/bounce/complaint Queue to Mail D1 |
-| Private trace sink | workers/trace-sink | Queue only; exact API + maintenance producer pair |
+| Public API mail.moesegfault.dev | legacy/crates/mail-worker/wrangler.toml + entry/api.mjs | HTTP/RPC, no Cron |
+| Private maintenance | legacy/crates/mail-worker/wrangler-maintenance.toml + entry/maintenance.mjs | Scheduled only, no HTTP/RPC/send binding |
+| Email ingress | legacy/workers/mail-ingress | Bounded MIME to private API binding |
+| Lifecycle consumer | legacy/workers/mail-events | Delivery/bounce/complaint Queue to Mail D1 |
+| Private trace sink | legacy/workers/trace-sink | Queue only; exact API + maintenance producer pair |
 | Release site amail.moesegfault.dev | site | Introduction/manual/changelog |
 
 Production API and maintenance share response-owned fresh Mail D1

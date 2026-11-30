@@ -32,7 +32,7 @@ def run() -> None:
     subprocess.run(["git", "merge-base", "--is-ancestor", record["source_sha"], "HEAD"], cwd=ROOT, check=True)
     changed = subprocess.check_output([
         "git", "diff", "--name-only", record["source_sha"], "HEAD", "--",
-        "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "crates", "workers"
+        "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "legacy", ".cargo", "crates", "workers"
     ], cwd=ROOT, text=True)
     if changed.strip():
         raise ValueError("device_backend_runtime_changed")

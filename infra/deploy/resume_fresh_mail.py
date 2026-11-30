@@ -154,7 +154,7 @@ def run(provider, s3, deployment_epoch: Epoch, prior_run: str, folder: Path) -> 
                 for role in ("maintenance", "api"):
                     script = bootstrap.SCRIPTS[role]
                     phase = f"{role}_capture_off"
-                    config = bootstrap.ROOT / "crates/mail-worker" / (
+                    config = bootstrap.ROOT / "legacy/crates/mail-worker" / (
                         "wrangler.toml" if role == "api" else "wrangler-maintenance.toml")
                     policy = tomllib.loads(config.read_text(encoding="utf-8"))["observability"]
                     expected = (readback.expected_bindings("queue-api", queue, realm="production") if role == "api"

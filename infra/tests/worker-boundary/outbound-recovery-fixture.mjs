@@ -10,9 +10,10 @@ import { fileURLToPath } from "node:url";
 import { Miniflare } from "miniflare";
 import { applyMigrations, seedResourceAccount } from "./migration-fixture.mjs";
 import { workerModuleRules } from "./worker-module-rules.mjs";
+import { runtimeEntry, runtimeWrapper } from "./runtime-entry.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const worker = path.join(root, "crates/mail-worker");
+const worker = path.join(root, "legacy/crates/mail-worker");
 /** Synthetic mailbox shared by isolated fixture seeding and collision tests. */
 export const sender = "recovery-synthetic@mail-staging.moesegfault.dev";
 const owner = "synthetic-recovery-owner";
@@ -60,8 +61,7 @@ function draftZip(body) {
 export async function fixture(run, { observeR2 = false } = {}) {
   let unexpected = 0;
   const mf = new Miniflare({ cf: false, workers: [{
-    name: "amail-recovery-synthetic", modules: true,
-    scriptPath: observeR2 ? path.join(root, "infra/tests/worker-boundary/r2-archive-observer.mjs") : path.join(worker, "entry/maintenance.mjs"),
+    name: "amail-recovery-synthetic", ...(observeR2 ? runtimeWrapper("r2-archive-observer.mjs") : { modules: true, scriptPath: runtimeEntry("maintenance") }),
     modulesRoot: root, modulesRules: workerModuleRules,
     compatibilityDate: "2026-08-06",
     bindings: { CF_ZONE_ID: "synthetic-zone", CF_EMAIL_ROUTING_TOKEN: "synthetic-token",

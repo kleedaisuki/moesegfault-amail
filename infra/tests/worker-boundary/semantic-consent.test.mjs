@@ -8,9 +8,10 @@ import { Miniflare } from "miniflare";
 import { apiVersionHeaders } from "./api-version.mjs";
 import { applyMigrations, seedResourceAccount } from "./migration-fixture.mjs";
 import { workerModuleRules } from "./worker-module-rules.mjs";
+import { runtimeEntry } from "./runtime-entry.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const worker = path.join(root, "crates/mail-worker");
+const worker = path.join(root, "legacy/crates/mail-worker");
 const issuer = "https://identity-staging.moesegfault.dev";
 const address = "consent@mail-staging.moesegfault.dev";
 const model = "voyageai/voyage-4";
@@ -56,8 +57,8 @@ async function fixture(run, { legacy = false, through } = {}) {
       CF_EMAIL_ROUTING_TOKEN: "synthetic-routing", EMAIL_INGRESS_WORKER_NAME: "synthetic-ingress",
       OPENROUTER_API_KEY: "synthetic-key", OPENROUTER_EMBEDDING_MODEL: model } };
   const mf = new Miniflare({ cf: false, workers: [
-    { ...base, name: "consent-api", scriptPath: path.join(worker, "entry/api.mjs") },
-    { ...base, name: "consent-maintenance", scriptPath: path.join(worker, "entry/maintenance.mjs") },
+    { ...base, name: "consent-api", scriptPath: runtimeEntry("api") },
+    { ...base, name: "consent-maintenance", scriptPath: runtimeEntry("maintenance") },
   ] });
   try {
     const db = await mf.getD1Database("MAIL_DB", "consent-api");

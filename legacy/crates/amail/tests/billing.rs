@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// Keep all CLI fixtures within the repository scratch directory.
 fn home() -> tempfile::TempDir {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
     std::fs::create_dir_all(&root).unwrap();
     tempfile::tempdir_in(root).unwrap()
 }

@@ -16,7 +16,7 @@ class ResourceMetering(unittest.TestCase):
         self.clock = int(datetime(2026, 10, 7, tzinfo=timezone.utc).timestamp())
         self.db = sqlite3.connect(":memory:")
         self.db.create_function("unixepoch", -1, self.unixepoch)
-        for file in sorted((ROOT / "crates/mail-worker/migrations").glob("*.sql")):
+        for file in sorted((ROOT / "legacy/crates/mail-worker/migrations").glob("*.sql")):
             if file.name[:4] <= "0013":
                 self.db.executescript(file.read_text(encoding="utf-8"))
         self.db.execute("INSERT INTO resource_accounts(owner_iss,owner_sub) VALUES('issuer','owner')")
@@ -52,7 +52,7 @@ class ResourceMetering(unittest.TestCase):
 
     def reconcile(self) -> None:
         """Execute exact production Rust SQL so entitlement refresh tests cover shipped statements."""
-        source = (ROOT / "crates/mail-worker/src/resource.rs").read_text(encoding="utf-8")
+        source = (ROOT / "legacy/crates/mail-worker/src/resource.rs").read_text(encoding="utf-8")
         body = source.split("pub(crate) async fn ensure_account", 1)[1].split("/// Settle elapsed", 1)[0]
         statements = re.findall(r'prepare\("([^"\n]+)"\)', body)
         self.assertEqual(len(statements), 5)
@@ -110,7 +110,7 @@ class ResourceMetering(unittest.TestCase):
         self.db.execute("UPDATE send_release_gates SET canary_owner_iss='issuer',canary_owner_sub='owner',canary_expires_at=unixepoch()+600 WHERE id=1")
         self.db.execute("INSERT INTO send_requests(owner_iss,owner_sub,idem_key,payload_hash,message_id,quota_reserved,state,created_at) VALUES('issuer','owner','provider-commit','hash','archive',1,'submitting',unixepoch())")
         self.reserve("provider-commit", 1)
-        source = (ROOT / "crates/mail-worker/src/lib.rs").read_text(encoding="utf-8")
+        source = (ROOT / "legacy/crates/mail-worker/src/lib.rs").read_text(encoding="utf-8")
         self.db.executescript("""
             ALTER TABLE send_requests ADD COLUMN content_purged_at INTEGER;
             ALTER TABLE send_requests ADD COLUMN mailbox_generation TEXT NOT NULL DEFAULT '';
@@ -200,7 +200,7 @@ class ResourceMetering(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT event_id,period_start,authorization_id,authorized_at,origin_traceparent,amount_micros FROM resource_outbox").fetchall(), [event])
 
     def test_snapshot_refresh_preserves_first_origin_and_rejects_stale_authority(self) -> None:
-        source = (ROOT / "crates/mail-worker/src/resource.rs").read_text(encoding="utf-8")
+        source = (ROOT / "legacy/crates/mail-worker/src/resource.rs").read_text(encoding="utf-8")
         body = source.split("pub(crate) async fn apply_snapshot", 1)[1].split("/// Read local state", 1)[0]
         query = re.findall(r'prepare\("([^"\n]+)"\)', body)[0]
         first = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"

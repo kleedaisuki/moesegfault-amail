@@ -20,7 +20,7 @@ import time
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "crates/mail-worker"))
+sys.path.insert(0, str(ROOT / "legacy/crates/mail-worker"))
 sys.path.insert(0, str(ROOT / "infra/operator"))
 import check_observability as capture
 import check_mail_split_graph as graph
@@ -81,7 +81,7 @@ API = "amail-mail-staging"
 MAINTENANCE = "amail-mail-maintenance-staging"
 V030_SINK = "84205687-8582-4fd0-a974-af1d517c16a7"
 V030_SINK_SOURCE = "5a6da36aab7640e8590530823351e634c8d5b2b3"
-SINK_INPUTS = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo",
+SINK_INPUTS = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "legacy", ".cargo",
                "workers/trace-sink", "crates/trace-schema", "infra/ci/worker_artifact.py",
                "infra/deploy/deploy_trace_sink.py", "infra/deploy/tested_worker_artifact.py",
                "infra/deploy/worker_deploy_result.py")
@@ -317,14 +317,14 @@ def deploy_maintenance(active: bool) -> str:
     secrets = {name: os.getenv(name, "") for name in names}
     if not all(secrets.values()):
         raise ValueError("staging_maintenance_secrets_missing")
-    source = (ROOT / "crates/mail-worker/wrangler-maintenance.toml").read_text(encoding="utf-8")
+    source = (ROOT / "legacy/crates/mail-worker/wrangler-maintenance.toml").read_text(encoding="utf-8")
     if not active:
         start = source.index("[env.staging.triggers]")
         before, after = source[:start], source[start:]
         after = after.replace('crons = ["*/5 * * * *"]', "crons = []", 1)
         source = before + after
     source = source.replace('main = "entry/maintenance.mjs"',
-                            'main = "' + (ROOT / "crates/mail-worker/entry/maintenance.mjs").as_posix() + '"', 1)
+                            'main = "' + (ROOT / "legacy/crates/mail-worker/entry/maintenance.mjs").as_posix() + '"', 1)
     with tempfile.TemporaryDirectory(prefix="staging-maintenance-", dir=ROOT / ".temp") as folder:
         folder = Path(folder)
         config, secret = folder / "wrangler.toml", folder / "secrets.json"
@@ -333,7 +333,7 @@ def deploy_maintenance(active: bool) -> str:
         secret.chmod(0o600)
         try:
             version = submit(["wrangler", "deploy", "--env", "staging", "--config", str(config),
-                              "--secrets-file", str(secret)], "staging", "mail_api", cwd=ROOT / "crates/mail-worker")
+                              "--secrets-file", str(secret)], "staging", "mail_api", cwd=ROOT / "legacy/crates/mail-worker")
         except DeploymentFailure as error:
             if error.version:
                 output("maintenance_version", error.version)

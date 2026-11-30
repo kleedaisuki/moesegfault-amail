@@ -1559,7 +1559,7 @@ mod tests {
 
     #[test]
     fn send_consent_and_submission_share_the_same_owned_snapshot() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temporary = tempfile::tempdir_in(root).unwrap();
         let directory = temporary.path().join("draft");

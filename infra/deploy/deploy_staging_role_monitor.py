@@ -44,7 +44,7 @@ def deploy(*, target: str = "staging") -> str:
             command.extend(["--env", "staging"])
         command.extend(["--secrets-file", str(path)])
         result = subprocess.run(command,
-                                cwd=ROOT / "workers/role-monitor", capture_output=True,
+                                cwd=ROOT / "legacy/workers/role-monitor", capture_output=True,
                                 text=True, check=False, timeout=600)
         if len(result.stdout) + len(result.stderr) > 1_048_576:
             raise ValueError("deployment_unverified")

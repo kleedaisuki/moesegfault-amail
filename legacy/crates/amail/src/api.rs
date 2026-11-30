@@ -893,7 +893,7 @@ mod tests {
         use std::io::{Read, Write};
         use std::net::TcpListener;
 
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let cfg = telemetry::tests::config(temp.path());
@@ -1006,7 +1006,7 @@ mod tests {
     /// Auth acquisition failure belongs to the same attempted operation's journal.
     #[test]
     fn journals_auth_failure_before_any_request_is_sent() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let mut cfg = telemetry::tests::config(temp.path());
@@ -1154,7 +1154,7 @@ mod tests {
             io::{Read, Write},
             net::TcpListener,
         };
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let home = tempfile::tempdir_in(root).unwrap();
         let cfg = telemetry::tests::config(home.path());
@@ -1200,7 +1200,7 @@ mod tests {
             io::{Read, Write},
             net::TcpListener,
         };
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let home = tempfile::tempdir_in(root).unwrap();
         let cfg = telemetry::tests::config(home.path());

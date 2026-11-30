@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
             command.extend(["--env", "staging"])
         command.extend(["--secrets-file", str(path)])
         try:
-            version = submit(command, target, "mail_api", cwd=ROOT / "crates/mail-worker")
+            version = submit(command, target, "mail_api", cwd=ROOT / "legacy/crates/mail-worker")
         except DeploymentFailure as error:
             if error.version is not None:
                 write_version(error.version)

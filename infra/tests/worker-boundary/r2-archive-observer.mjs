@@ -1,5 +1,5 @@
 /** Test-only native R2 observer: production Rust/shim is imported unchanged. */
-import MailMaintenance from "../../../crates/mail-worker/entry/maintenance.mjs";
+import MailMaintenance from "../../../legacy/crates/mail-worker/entry/maintenance.mjs";
 
 const cap = 5 * 1024 * 1024;
 const stats = { gets: 0, reads: 0, cancels: 0, arrayBuffers: 0 };

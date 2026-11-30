@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "crates/mail-worker"))
+sys.path.insert(0, str(ROOT / "legacy/crates/mail-worker"))
 import check_observability as capture
 import ensure_trace_queues as queues
 from check_mail_maintenance import CADENCE, api_config, entry_surface_match, expected_schedules, schedules_match, script_name, verify as maintenance_verify

@@ -34,9 +34,10 @@ class BackendCheckpointTests(unittest.TestCase):
             record.parent.mkdir(parents=True)
             record.write_text(json.dumps({"schema": "amail-accepted-backend/v1", "source_run": "123", "source_sha": "a" * 40, "acceptance_run": "124"}), encoding="utf-8")
             with patch.object(changes, "ROOT", root), \
-                 patch.object(backend, "producer", return_value={"source_sha": "a" * 40}), \
+                 patch.object(backend, "producer") as producer, \
                  patch.object(backend.accepted, "runtime_closure", side_effect=ValueError("accepted_source_runtime_changed")):
                 self.assertIsNone(changes.backend_base("b" * 40))
+                producer.assert_not_called()
 
 
 if __name__ == "__main__":

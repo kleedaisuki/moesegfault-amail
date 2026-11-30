@@ -72,23 +72,23 @@ jobs:
       - name: Refuse deployment while any test alias is routed
         shell: bash
         run: |
-          state=$(python workers/identity-test-inbox/ensure_route.py --all-absent)
+          state=$(python legacy/workers/identity-test-inbox/ensure_route.py --all-absent)
           if [ "$state" != absent ]; then
             echo '::error::Close every exact test routing rule before replacing the inbox Worker'
             exit 1
           fi
       - name: Check private staging binding and live R2 public surfaces
-        run: python workers/identity-test-inbox/check_config.py --live
+        run: python legacy/workers/identity-test-inbox/check_config.py --live
       - name: Deploy staging-only private Email Worker
-        working-directory: workers/identity-test-inbox
+        working-directory: legacy/workers/identity-test-inbox
         run: wrangler deploy
       - name: Confirm deploy did not open any test alias
         shell: bash
         run: |
-          state=$(python workers/identity-test-inbox/ensure_route.py --all-absent)
+          state=$(python legacy/workers/identity-test-inbox/ensure_route.py --all-absent)
           if [ "$state" != absent ]; then
             echo '::error::Inbox deployment unexpectedly changed Email Routing'
             exit 1
           fi
       - name: Read back deployed recipient allowlist and private bucket
-        run: python workers/identity-test-inbox/check_config.py --live --deployed
+        run: python legacy/workers/identity-test-inbox/check_config.py --live --deployed

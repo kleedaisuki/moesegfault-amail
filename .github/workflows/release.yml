@@ -11,6 +11,9 @@ on:
         required: false
         type: string
 
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
 permissions:
   contents: read
 
@@ -47,7 +50,7 @@ jobs:
         env:
           RECOVER_RUN_ID: ${{ inputs.recover_run_id }}
         run: |
-          version=$(sed -n '/^\[package\]/,/^\[/{s/^version *= *"\([^"]*\)"/\1/p;}' crates/amail/Cargo.toml | head -n 1)
+          version=$(sed -n '/^\[package\]/,/^\[/{s/^version *= *"\([^"]*\)"/\1/p;}' legacy/crates/amail/Cargo.toml | head -n 1)
           test -n "$version"
           site_version=$(python -c 'import json; print(json.load(open("site/package.json"))["version"])')
           test "$site_version" = "$version"
@@ -105,22 +108,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Use checked-in exact Rust compiler
+        working-directory: legacy
         run: rustup show active-toolchain
       - name: Reuse only platform/compiler-matched dependency work
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          workspaces: legacy -> ../target
+          key: ${{ hashFiles('legacy/rust-toolchain.toml') }}
           shared-key: cli-dependencies-v1
           cache-bin: false
           cache-workspace-crates: false
           cache-on-failure: true
       - name: Test CLI on release platform
         if: needs.preflight.outputs.reuse_candidate != 'true' && needs.preflight.outputs.focused_native != 'true'
+        working-directory: legacy
         run: cargo test -p amail --locked --all-targets
       - name: Test only the reviewed native patch contract
         if: needs.preflight.outputs.focused_native == 'true'
         shell: bash
         env:
           AMAIL_NATIVE_TEST_FILTER: ${{ needs.preflight.outputs.focused_test_filter }}
+        working-directory: legacy
         run: |
           test -n "$AMAIL_NATIVE_TEST_FILTER"
           cargo test -p amail --locked --release --bin amail "$AMAIL_NATIVE_TEST_FILTER"
@@ -132,6 +140,7 @@ jobs:
         shell: bash
         run: python scripts/v030_profile_journey.py --binary "target/debug/amail${{ runner.os == 'Windows' && '.exe' || '' }}"
       - name: Build release binary
+        working-directory: legacy
         run: cargo build -p amail --locked --release
       - name: Check the newly built platform binary version
         shell: bash

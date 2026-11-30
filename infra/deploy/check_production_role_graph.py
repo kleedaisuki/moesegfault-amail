@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "crates/mail-worker"))
+sys.path.insert(0, str(ROOT / "legacy/crates/mail-worker"))
 sys.path.insert(0, str(ROOT / "infra/provider"))
 sys.path.insert(0, str(Path(__file__).parent))
 import check_observability as capture
@@ -34,7 +34,7 @@ def query(binding: str, sql: str) -> list[dict]:
     import json
     folder = "workers/role-monitor" if binding == "ROLE_MONITOR" else "crates/mail-worker"
     result = subprocess.run(["wrangler", "d1", "execute", binding, "--remote", "--command", sql, "--json"],
-                            cwd=ROOT / folder, capture_output=True, text=True, timeout=90, check=False)
+                            cwd=ROOT / "legacy" / folder, capture_output=True, text=True, timeout=90, check=False)
     if result.returncode or len(result.stdout) + len(result.stderr) > 262144:
         raise ValueError("d1_unverified")
     try:
@@ -69,7 +69,7 @@ def ddl_tokens(sql: str) -> tuple[str, ...]:
 
 def expected_schema() -> dict[str, tuple[str, tuple[str, ...]]]:
     """Derive exact production objects from the single reviewed additive migration."""
-    text = (ROOT / "workers/role-monitor/migrations/0001_role_monitor.sql").read_text(encoding="utf-8")
+    text = (ROOT / "legacy/workers/role-monitor/migrations/0001_role_monitor.sql").read_text(encoding="utf-8")
     text = re.sub(r"--[^\n]*", "", text)
     result = {}
     for match in re.finditer(r"CREATE\s+(TABLE|INDEX)\s+IF\s+NOT\s+EXISTS\s+([a-z_]+)\b[^;]*", text, re.I):
@@ -100,7 +100,7 @@ def exact_schema(rows: list[dict]) -> bool:
 def storage(lifecycle: str) -> None:
     """First migration requires pristine storage; replacements require empty expired state."""
     from importlib.util import spec_from_file_location, module_from_spec
-    spec = spec_from_file_location("production_role_schema", ROOT / "workers/role-monitor/check_staging_db.py")
+    spec = spec_from_file_location("production_role_schema", ROOT / "legacy/workers/role-monitor/check_staging_db.py")
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
     tables = query("ROLE_MONITOR", module.SQL)

@@ -7,11 +7,12 @@ import test from "node:test";
 import { Miniflare } from "miniflare";
 import { applyMigrations, seedResourceAccount } from "./migration-fixture.mjs";
 import { workerModuleRules } from "./worker-module-rules.mjs";
+import { runtimeEntry } from "./runtime-entry.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 // Load the actual deployment variables: fixture-only issuer injection hid a live failure.
 const stagingVars = JSON.parse(execFileSync(process.env.PYTHON || (process.platform === "win32" ? "python" : "python3"),
-  ["-c", "import json,tomllib; print(json.dumps(tomllib.load(open('crates/mail-worker/wrangler-maintenance.toml','rb'))['env']['staging']['vars']))"],
+  ["-c", "import json,tomllib; print(json.dumps(tomllib.load(open('legacy/crates/mail-worker/wrangler-maintenance.toml','rb'))['env']['staging']['vars']))"],
   { cwd: root, encoding: "utf8" }));
 const issuer = stagingVars.IDENTITY_ISSUER;
 assert.equal(issuer, "https://identity-staging.moesegfault.dev");
@@ -31,7 +32,7 @@ async function fixture(run, { omitIssuer = false } = {}) {
   let failure = false, wrongCurrency = false;
   const workers = [{
     name: "maintenance", modules: true, compatibilityDate: "2026-08-06",
-    scriptPath: path.join(root, "crates/mail-worker/entry/maintenance.mjs"),
+    scriptPath: runtimeEntry("maintenance"),
     modulesRoot: root, modulesRules: workerModuleRules,
     d1Databases: ["MAIL_DB"], r2Buckets: ["MAIL_BODIES"],
     queueProducers: { TRACE_EVENTS: "synthetic-outbox-traces" },
@@ -82,7 +83,7 @@ async function fixture(run, { omitIssuer = false } = {}) {
   const mf = new Miniflare({ cf: false, workers });
   try {
     const { MAIL_DB: db } = await mf.getBindings();
-    await applyMigrations(db, path.join(root, "crates/mail-worker/migrations"));
+    await applyMigrations(db, path.join(root, "legacy/crates/mail-worker/migrations"));
     await seedResourceAccount(db, issuer, subject);
     await db.prepare("UPDATE resource_accounts SET billing_owner_id=?1,authorization_id=?2,overage_budget_micros=10000,authority_updated_at=unixepoch() WHERE owner_iss=?3 AND owner_sub=?4")
       .bind(ownerId, authorizationId, issuer, subject).run();

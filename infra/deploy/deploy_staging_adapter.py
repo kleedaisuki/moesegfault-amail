@@ -41,7 +41,7 @@ def deploy(component: str) -> str:
                 os.chmod(path, 0o600)
                 json.dump({"INGRESS_SECRET": secret}, destination)
             command.extend(["--secrets-file", str(path)])
-        return submit(command, "staging", f"mail-{component}", cwd=ROOT / "workers" / f"mail-{component}")
+        return submit(command, "staging", f"mail-{component}", cwd=ROOT / "legacy/workers" / f"mail-{component}")
     finally:
         if path is not None:
             path.unlink(missing_ok=True)

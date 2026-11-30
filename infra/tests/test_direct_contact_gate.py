@@ -42,7 +42,7 @@ def database() -> sqlite3.Connection:
     db = sqlite3.connect(":memory:")
     db.create_function("unixepoch", 0, lambda: NOW)
     for migration in ("0001_initial.sql", "0002_reservation_lease.sql", "0006_outbound_abuse.sql", "0009_direct_role_contact.sql"):
-        db.executescript((ROOT / "crates/mail-worker/migrations" / migration).read_text(encoding="utf-8"))
+        db.executescript((ROOT / "legacy/crates/mail-worker/migrations" / migration).read_text(encoding="utf-8"))
     return db
 
 
@@ -108,7 +108,7 @@ class DirectContactSqlTest(unittest.TestCase):
         """Deployment hold evidence neither requires nor adopts a role contract."""
         db = sqlite3.connect(":memory:")
         for migration in ("0001_initial.sql", "0002_reservation_lease.sql", "0006_outbound_abuse.sql"):
-            db.executescript((ROOT / "crates/mail-worker/migrations" / migration).read_text(encoding="utf-8"))
+            db.executescript((ROOT / "legacy/crates/mail-worker/migrations" / migration).read_text(encoding="utf-8"))
         db.row_factory = sqlite3.Row
         self.assertTrue(check_send_hold.held(dict(db.execute(check_send_hold.HOLD_SQL).fetchone())))
         db.execute("UPDATE send_policy SET state='allowed' WHERE scope='global'")
@@ -618,7 +618,7 @@ class DirectContactProviderTest(unittest.TestCase):
         db.db = sqlite3.connect(":memory:")
         db.db.row_factory = sqlite3.Row
         for migration in ("0001_initial.sql", "0002_reservation_lease.sql", "0006_outbound_abuse.sql"):
-            db.db.executescript((ROOT / "crates/mail-worker/migrations" / migration).read_text(encoding="utf-8"))
+            db.db.executescript((ROOT / "legacy/crates/mail-worker/migrations" / migration).read_text(encoding="utf-8"))
         self.assertIsNone(health.optional_held_policy(db))
         with patch.object(db, "query", side_effect=health.HealthError("database_unavailable")):
             with self.assertRaises(health.HealthError):

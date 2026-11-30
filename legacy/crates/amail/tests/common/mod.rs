@@ -15,7 +15,7 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn new() -> Self {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let home = tempfile::tempdir_in(root).unwrap();
         std::fs::write(home.path().join("config.toml"), "yolo = true\n").unwrap();

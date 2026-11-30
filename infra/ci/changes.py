@@ -69,9 +69,11 @@ def classify(paths: list[str], *, event: str, target: str = "", confirm: str = "
         native_site = full and target != "staging-maintenance-repair"
         return Plan(cli=native_site, worker=full, site=native_site, infra=full,
                     worker_projects=WORKER_PROJECTS if full else ())
-    shared = any(path in SHARED or path.startswith(".cargo/") for path in paths)
-    cli = shared or any(path.startswith(("crates/amail/", "crates/trace-schema/")) for path in paths)
-    projects = worker_projects(paths)
+    # Worker project identifiers are also artifact keys. Only source paths move.
+    runtime_paths = [path.removeprefix("legacy/") for path in paths]
+    shared = any(path in SHARED or path.startswith(".cargo/") for path in runtime_paths)
+    cli = shared or any(path.startswith(("crates/amail/", "crates/trace-schema/")) for path in runtime_paths)
+    projects = worker_projects(runtime_paths)
     site = any(path.startswith("site/") and path != "site/scripts/browser-acceptance.mjs" for path in paths)
     python = tuple(path for path in paths if path.endswith(".py") and (ROOT / path).is_file())
     tests = {path[:-3].replace("/", ".") for path in python
@@ -110,20 +112,20 @@ def accepted_base(head: str) -> str | None:
     except ImportError:
         return None
     value = json.loads(record.read_text(encoding="utf-8"))
-    version = tomllib.loads((ROOT / "crates/amail/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+    version = tomllib.loads((ROOT / "legacy/crates/amail/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     if value.get("schema") != "amail-accepted-candidate/v1":
         raise ValueError("accepted_checkpoint_invalid")
     if value.get("version") != version:
         return None
-    source = accepted.producer(value["source_run"])
-    if source["source_sha"] != value.get("source_sha"):
-        raise ValueError("accepted_checkpoint_invalid")
     try:
-        accepted.runtime_closure(source["source_sha"], head)
+        accepted.runtime_closure(value["source_sha"], head)
     except ValueError as error:
         if str(error) != "accepted_source_runtime_changed":
             raise
         return None
+    source = accepted.producer(value["source_run"])
+    if source["source_sha"] != value["source_sha"]:
+        raise ValueError("accepted_checkpoint_invalid")
     return source["source_sha"]
 
 
@@ -139,15 +141,15 @@ def backend_base(head: str) -> str | None:
     if value["source_run"] is None and value["source_sha"] is None and value["acceptance_run"] is None:
         return None
     import mail_backend_artifact as backend
-    source = backend.producer(value["source_run"], value["acceptance_run"])
-    if source["source_sha"] != value["source_sha"]:
-        raise ValueError("accepted_backend_checkpoint_invalid")
     try:
-        backend.accepted.runtime_closure(source["source_sha"], head)
+        backend.accepted.runtime_closure(value["source_sha"], head)
     except ValueError as error:
         if str(error) != "accepted_source_runtime_changed":
             raise
         return None
+    source = backend.producer(value["source_run"], value["acceptance_run"])
+    if source["source_sha"] != value["source_sha"]:
+        raise ValueError("accepted_backend_checkpoint_invalid")
     return source["source_sha"]
 
 

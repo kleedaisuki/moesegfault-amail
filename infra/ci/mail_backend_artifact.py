@@ -59,12 +59,13 @@ def metadata(path: Path) -> dict[str, Any]:
 
 
 def create() -> None:
-    value = {**identity(), "files": hashes(ROOT)}
+    source = ROOT / "legacy"
+    value = {**identity(), "files": hashes(source)}
     FOLDER.mkdir(parents=True, exist_ok=False)
     for name in value["files"]:
         target = FOLDER / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / name, target)
+        shutil.copyfile(source / name, target)
     (FOLDER / "manifest.json").write_text(json.dumps(value, sort_keys=True), encoding="utf-8")
 
 
@@ -168,14 +169,15 @@ def verified() -> dict[str, str]:
 
 def restore() -> None:
     files = verified()
-    if any((ROOT / name).exists() for name in TREES):
+    source = ROOT / "legacy"
+    if any((source / name).exists() for name in TREES):
         raise ValueError("mail_backend_existing_build_refused")
     for name in ENTRIES:
-        if hashes_entry(ROOT / name) != files[name]:
+        if hashes_entry(source / name) != files[name]:
             raise ValueError("mail_backend_entry_changed")
     for name in files:
         if name not in ENTRIES:
-            target = ROOT / name
+            target = source / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(FOLDER / name, target)
     require()
@@ -189,7 +191,7 @@ def hashes_entry(path: Path) -> str:
 
 
 def require() -> None:
-    if verified() != hashes(ROOT):
+    if verified() != hashes(ROOT / "legacy"):
         raise ValueError("mail_backend_installed_bytes_changed")
 
 

@@ -43,14 +43,14 @@ class DeviceBackendTests(unittest.TestCase):
             stack.enter_context(patch.object(deploy, "FOLDER", package))
             stack.enter_context(patch.object(deploy.artifact, "context", return_value=IDENTITY))
             for name in (*deploy.ENTRIES, "crates/mail-worker/build/index.js", "crates/mail-worker/build/worker/shim.mjs"):
-                path = root / name
+                path = root / "legacy" / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("synthetic public input", encoding="utf-8")
             deploy.artifact_create()
-            shutil.rmtree(root / deploy.TREES[0])
+            shutil.rmtree(root / "legacy" / deploy.TREES[0])
             deploy.artifact_restore()
             deploy.require_artifact()
-            (root / deploy.ENTRIES[-1]).write_text("changed migration", encoding="utf-8")
+            (root / "legacy" / deploy.ENTRIES[-1]).write_text("changed migration", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "device_backend_installed_bytes_changed"):
                 deploy.require_artifact()
             with patch.object(deploy.artifact, "context", return_value={**IDENTITY, "run_id": "124"}):
@@ -74,7 +74,7 @@ class DeviceBackendTests(unittest.TestCase):
     def test_schema_19_to_20_is_additive_and_preserves_existing_billing_session(self) -> None:
         with closing(sqlite3.connect(":memory:")) as connection:
             connection.row_factory = sqlite3.Row
-            migrations = sorted((ROOT / "crates/mail-worker/migrations").glob("*.sql"))
+            migrations = sorted((ROOT / "legacy/crates/mail-worker/migrations").glob("*.sql"))
             for file in migrations[:19]:
                 connection.executescript(file.read_text(encoding="utf-8"))
             connection.executescript("CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY,name TEXT,applied_at TEXT);")
@@ -111,7 +111,7 @@ class DeviceBackendTests(unittest.TestCase):
             submit.assert_called_once()
             command = submit.call_args.args[0]
             self.assertNotIn("--secrets-file", command)
-            self.assertEqual(command, ["wrangler", "deploy", "--config", str(root / "crates/mail-worker/wrangler.toml"), "--env", "staging"])
+            self.assertEqual(command, ["wrangler", "deploy", "--config", str(root / "legacy/crates/mail-worker/wrangler.toml"), "--env", "staging"])
             pin.assert_called_once()
             pins = observe.call_args_list[-1].args[1]
             self.assertEqual(pins["amail-mail-staging"], VERSION)
@@ -228,19 +228,19 @@ class DeviceBackendTests(unittest.TestCase):
             compiler = stack.enter_context(patch.object(deploy.artifact, "context", return_value=original))
             stack.enter_context(patch.dict(os.environ, ENV, clear=True))
             for name in (*deploy.ENTRIES, "crates/mail-worker/build/index.js", "crates/mail-worker/build/worker/shim.mjs"):
-                path = root / name
+                path = root / "legacy" / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("original checked bytes", encoding="utf-8")
             deploy.artifact_create()
             manifest = (package / "manifest.json").read_bytes()
-            shutil.rmtree(root / deploy.TREES[0])
+            shutil.rmtree(root / "legacy" / deploy.TREES[0])
             compiler.return_value = IDENTITY
             with patch.dict(os.environ, {"AMAIL_DEVICE_SOURCE_RUN": deploy.SOURCE_RUN}), \
                  patch.object(deploy, "recovery_source", return_value={**original, "schema": "device-backend-artifact/v1"}):
                 deploy.artifact_restore()
                 self.assertEqual((package / "manifest.json").read_bytes(), manifest)
                 deploy.require_artifact()
-                self.assertEqual((root / "crates/mail-worker/build/index.js").read_text(), "original checked bytes")
+                self.assertEqual((root / "legacy/crates/mail-worker/build/index.js").read_text(), "original checked bytes")
 
     def test_recovery_staging_verifies_only_existing_graph_and_current_journey(self) -> None:
         original = {**IDENTITY, "schema": "device-backend-artifact/v1", "source_sha": deploy.SOURCE_SHA, "run_id": deploy.SOURCE_RUN}

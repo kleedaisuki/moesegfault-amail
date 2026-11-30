@@ -414,7 +414,7 @@ mod tests {
 
     /// Fixtures share the historical physical file, never a real account credential store.
     fn fixture() -> (tempfile::TempDir, crate::config::Runtime, Connection) {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let home = tempfile::tempdir_in(root).unwrap();
         let cfg = super::super::tests::config(home.path());

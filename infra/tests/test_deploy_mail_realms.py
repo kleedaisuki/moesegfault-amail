@@ -44,7 +44,7 @@ class MailDeployTests(unittest.TestCase):
         temporary.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=temporary) as folder:
             root = Path(folder)
-            (root / "crates/mail-worker").mkdir(parents=True)
+            (root / "legacy/crates/mail-worker").mkdir(parents=True)
             output = root / "step-output"
             environment = self.environment(target, output)
             seen = []
@@ -54,7 +54,7 @@ class MailDeployTests(unittest.TestCase):
                 prefix = ["wrangler", "deploy", "--env", "staging"] if target == "staging" else ["wrangler", "deploy"]
                 self.assertEqual(command[:-2], prefix)
                 self.assertEqual(command[-2], "--secrets-file")
-                self.assertEqual(kwargs["cwd"], root / "crates/mail-worker")
+                self.assertEqual(kwargs["cwd"], root / "legacy/crates/mail-worker")
                 self.assertTrue(kwargs["capture_output"])
                 self.assertEqual(kwargs["timeout"], 600)
                 path = Path(command[-1])

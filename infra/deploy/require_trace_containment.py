@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from pin_staging_mail import SCRIPT, containment_bindings_match, fetch, serving_deployment
-sys.path.insert(0, str(Path(__file__).parents[2] / "crates/mail-worker"))
+sys.path.insert(0, str(Path(__file__).parents[2] / "legacy/crates/mail-worker"))
 from check_observability import effective_api_settings, safe_observability, worker_readback
 
 REPO = "kleedaisuki/moesegfault-amail"

@@ -25,7 +25,7 @@ def check() -> None:
 
     from check_mail_maintenance import check_source_configs
     check_source_configs()
-    with (ROOT / "crates/mail-worker/wrangler.toml").open("rb") as file:
+    with (ROOT / "legacy/crates/mail-worker/wrangler.toml").open("rb") as file:
         config = tomllib.load(file)
     if "ADDRESS_DIAGNOSTICS" in config.get("vars", {}):
         raise ValueError("production address diagnostics must be omitted")
@@ -48,7 +48,7 @@ def check() -> None:
     if any(binding.get("name") == "OFFICIAL_EMAIL" for binding in mail.get("send_email", [])):
         raise ValueError("staging must not bind the production official sender")
 
-    with (ROOT / "workers/mail-ingress/wrangler.toml").open("rb") as file:
+    with (ROOT / "legacy/workers/mail-ingress/wrangler.toml").open("rb") as file:
         ingress = tomllib.load(file)["env"]["staging"]
     require(ingress["vars"]["MAIL_API_ORIGIN"], "https://mail-staging.moesegfault.dev", "ingress origin")
     require(ingress["services"][0]["service"], "amail-mail-staging", "ingress service binding")

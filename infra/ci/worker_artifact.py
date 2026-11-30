@@ -33,7 +33,7 @@ def context() -> dict:
     if (os.getenv("GITHUB_ACTIONS") != "true" or not re.fullmatch(r"[a-f0-9]{40}", sha)
             or not re.fullmatch(r"[1-9][0-9]{0,19}", run) or not re.fullmatch(r"[1-9][0-9]{0,4}", attempt)):
         raise ValueError("hosted_artifact_context_required")
-    with (ROOT / "rust-toolchain.toml").open("rb") as file:
+    with (ROOT / "legacy/rust-toolchain.toml").open("rb") as file:
         rust = tomllib.load(file)["toolchain"]["channel"]
     if not isinstance(rust, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", rust):
         raise ValueError("explicit_rust_compiler_required")
@@ -49,6 +49,8 @@ def files(base: Path, *, trees: tuple[str, ...] = TREES,
     extensions are not a confidentiality boundary; the credential-free producer
     and these exact input directories establish the public-data contract.
     """
+    if base.is_symlink():
+        raise ValueError("module_root_symlink_refused")
     result, size = {}, 0
     for tree in trees:
         folder = base / tree
@@ -82,12 +84,13 @@ def files(base: Path, *, trees: tuple[str, ...] = TREES,
 
 def create() -> None:
     """Capture generated code, fixed public entry boundaries and provenance only."""
-    identity, hashes = context(), files(ROOT)
+    source = ROOT / "legacy"
+    identity, hashes = context(), files(source)
     FOLDER.mkdir(parents=True, exist_ok=False)
     for name in hashes:
         destination = FOLDER / name
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / name, destination)
+        shutil.copyfile(source / name, destination)
     (FOLDER / "manifest.json").write_text(json.dumps({**identity, "files": hashes}, sort_keys=True), encoding="utf-8")
     print(json.dumps({"event": "worker_artifact_created", **identity, "file_count": len(hashes)}, sort_keys=True))
 
@@ -112,18 +115,19 @@ def restore() -> None:
     actual = {path.relative_to(FOLDER).as_posix() for path in FOLDER.rglob("*") if path.is_file()}
     if value.get("files") != hashes or actual != set(hashes) | {"manifest.json"}:
         raise ValueError("artifact_file_integrity_mismatch: missing, extra or modified generated file")
+    source = ROOT / "legacy"
     for name in ENTRY_FILES:
-        path = ROOT / name
+        path = source / name
         if (path.is_symlink() or not path.is_file()
                 or any(parent.is_symlink() for parent in path.parents if parent != ROOT and parent.is_relative_to(ROOT))
                 or path.stat().st_size > LIMIT or hashlib.sha256(path.read_bytes()).hexdigest() != hashes[name]):
             raise ValueError("artifact_source_entry_mismatch")
-    if any((ROOT / tree).exists() for tree in TREES):
+    if any((source / tree).exists() for tree in TREES):
         raise ValueError("artifact_existing_tree_refused")
     for name in hashes:
         if name in ENTRY_FILES:
             continue
-        destination = ROOT / name
+        destination = source / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(FOLDER / name, destination)
     print(json.dumps({"event": "worker_artifact_verified", **identity, "file_count": len(hashes)}, sort_keys=True))

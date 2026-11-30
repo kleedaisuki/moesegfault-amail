@@ -107,7 +107,7 @@ def admit(tag: str) -> dict[str, Any] | None:
 def verify_bundle(folder: Path, admission: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
     """Verify the original complete native candidate file set and every byte."""
     value, producer = admission["record"], admission["producer"]
-    with (ROOT / "rust-toolchain.toml").open("rb") as file:
+    with (ROOT / "legacy/rust-toolchain.toml").open("rb") as file:
         rust = tomllib.load(file)["toolchain"]["channel"]
     identity = {"schema": "amail-cli-candidate/v1", "version": value["version"],
                 "source_sha": value["source_sha"], "run_id": value["source_run"],

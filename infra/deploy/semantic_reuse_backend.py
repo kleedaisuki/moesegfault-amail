@@ -91,7 +91,7 @@ def schema(database: DatabaseClient, realm: str, count: int) -> None:
 def capture_production(role: str, version: str) -> None:
     """Retain observed queue identities when normalizing immutable bindings."""
     filename = "wrangler.toml" if role == "api" else "wrangler-maintenance.toml"
-    reviewed = tomllib.loads((ROOT / "crates/mail-worker" / filename).read_text(encoding="utf-8"))
+    reviewed = tomllib.loads((ROOT / "legacy/crates/mail-worker" / filename).read_text(encoding="utf-8"))
     bindings = (expected_bindings("queue-api", QUEUES["production"][0], realm="production") if role == "api"
                 else previous.prior.retained.maintenance.expected_bindings("production", QUEUES["production"][0], active=True))
     provider = previous.FreshProvider(os.environ["CLOUDFLARE_ACCOUNT_ID"], os.environ["CLOUDFLARE_API_TOKEN"])
@@ -104,7 +104,7 @@ def capture_production(role: str, version: str) -> None:
 def replace(realm: str, role: str, *, ingress_only: bool = False) -> str:
     require_artifact("mail_api")
     filename = "wrangler.toml" if role == "api" else "wrangler-maintenance.toml"
-    config = ROOT / "crates/mail-worker" / filename
+    config = ROOT / "legacy/crates/mail-worker" / filename
     if ingress_only and (realm != "staging" or role != "api"):
         raise ValueError("semantic_reuse_ingress_restore_unreviewed")
     names = ["INGRESS_SECRET"] if ingress_only else ["OPENROUTER_API_KEY", "CF_EMAIL_ROUTING_TOKEN", "BILLING_SERVICE_KEY"]
@@ -122,7 +122,7 @@ def replace(realm: str, role: str, *, ingress_only: bool = False) -> str:
         if realm == "staging":
             command.extend(["--env", "staging"])
         try:
-            version = submit(command, realm, "mail_api", cwd=ROOT / "crates/mail-worker")
+            version = submit(command, realm, "mail_api", cwd=ROOT / "legacy/crates/mail-worker")
         except DeploymentFailure as error:
             if error.version:
                 previous.prior.journal(role, "ambiguous_version_captured", version=error.version)
@@ -210,7 +210,7 @@ def run(realm: str, *, resume: bool = False) -> None:
         command = ["wrangler", "d1", "migrations", "apply", "MAIL_DB", "--remote"]
         if realm == "staging":
             command.extend(["--env", "staging"])
-        result = subprocess.run(command, cwd=ROOT / "crates/mail-worker", capture_output=True, text=True, timeout=600, check=False)
+        result = subprocess.run(command, cwd=ROOT / "legacy/crates/mail-worker", capture_output=True, text=True, timeout=600, check=False)
         if result.returncode:
             raise ValueError("semantic_reuse_migration_unverified")
         previous.prior.journal("migration", "observed")

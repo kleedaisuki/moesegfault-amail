@@ -13,6 +13,9 @@ on:
         type: boolean
         default: false
 
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
 permissions:
   contents: read
 
@@ -36,6 +39,8 @@ jobs:
           version: 12.6.0
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
+          workspaces: legacy -> ../target
+          key: ${{ hashFiles('legacy/rust-toolchain.toml') }}
           shared-key: cli-dependencies-v1
           cache-bin: false
           cache-workspace-crates: false
@@ -66,11 +71,12 @@ jobs:
           chmod 600 .temp/device-tls/key.pem .temp/device-tls/ca-key.pem
       - name: Check affected formatting, polling contracts and public CLI grammar
         run: |
-          cargo fmt -p amail -p amail-worker -- --check
+          (cd legacy && cargo fmt -p amail -p amail-worker -- --check)
           node --check scripts/device_journey.mjs
-          cargo test -p amail --locked --bin amail device_
-          cargo test -p amail --locked --test billing
+          (cd legacy && cargo test -p amail --locked --bin amail device_)
+          (cd legacy && cargo test -p amail --locked --test billing)
       - name: Build the exact native executable used by the browser
+        working-directory: legacy
         run: cargo build -p amail --locked
       - name: Exercise actual daemon, browser, encrypted session, rotation and failures
         run: |
@@ -112,11 +118,14 @@ jobs:
           version: 12.6.0
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
+          workspaces: legacy -> ../target
+          key: ${{ hashFiles('legacy/rust-toolchain.toml') }}
           shared-key: worker-dependencies-v1
           cache-bin: false
           cache-workspace-crates: false
       - name: Check affected billing domain logic
         if: ${{ !inputs.billing_only }}
+        working-directory: legacy
         run: 'cargo test -p amail-worker --locked --lib billing::tests::'
       - name: Restore pinned Worker bundler
         id: bundler
@@ -126,10 +135,11 @@ jobs:
           key: device-worker-build-${{ runner.os }}-1.98.1-0.8.5
       - name: Install the pinned public bundler on a cache miss
         if: steps.bundler.outputs.cache-hit != 'true'
+        working-directory: legacy
         run: cargo install worker-build --version 0.8.5 --locked --root "$GITHUB_WORKSPACE/.cache/worker-build-check"
       - name: Build only the Mail API Worker
-        working-directory: crates/mail-worker
-        run: ../../.cache/worker-build-check/bin/worker-build --release
+        working-directory: legacy/crates/mail-worker
+        run: ../../../.cache/worker-build-check/bin/worker-build --release
       - name: Install the existing workerd fixture
         working-directory: infra/tests/worker-boundary
         run: pnpm install --frozen-lockfile

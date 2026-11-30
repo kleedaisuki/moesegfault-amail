@@ -5,10 +5,10 @@ import re
 import sqlite3
 import unittest
 
-import test_resource_metering as legacy
+from infra.tests import test_resource_metering as legacy
 
 ROOT = Path(__file__).resolve().parents[2]
-MIGRATIONS = ROOT / "crates/mail-worker/migrations"
+MIGRATIONS = ROOT / "legacy/crates/mail-worker/migrations"
 
 
 class UsdCutover(unittest.TestCase):
@@ -36,7 +36,7 @@ class UsdCutover(unittest.TestCase):
 
     def reserve(self, key, units):
         """Capture the explicit denomination used by the shipping Rust boundary."""
-        source = (ROOT / "crates/mail-worker/src/resource.rs").read_text()
+        source = (ROOT / "legacy/crates/mail-worker/src/resource.rs").read_text()
         query = re.search(r'prepare\("(INSERT INTO resource_send_reservations[^"\n]+)"\)', source).group(1)
         self.db.execute(query, ("issuer", "owner", key, units, None))
 

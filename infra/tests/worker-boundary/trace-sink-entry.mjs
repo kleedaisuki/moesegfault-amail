@@ -1,5 +1,5 @@
 /** Test-only console-order barrier around the production queue-only entry wrapper. */
-import TraceSink from "../../../workers/trace-sink/entry/queue.mjs";
+import TraceSink from "../../../legacy/workers/trace-sink/entry/queue.mjs";
 
 /** Preserve SDK dispatch/recovery; publish a static barrier after Rust returns. */
 export default class Observer extends TraceSink {

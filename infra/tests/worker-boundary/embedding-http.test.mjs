@@ -8,9 +8,10 @@ import test from "node:test";
 import { Log, LogLevel, Miniflare } from "miniflare";
 import { applyMigrations, seedSemanticConsent } from "./migration-fixture.mjs";
 import { workerModuleRules } from "./worker-module-rules.mjs";
+import { runtimeEntry } from "./runtime-entry.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const worker = path.join(root, "crates/mail-worker");
+const worker = path.join(root, "legacy/crates/mail-worker");
 const issuer = "https://identity-staging.moesegfault.dev";
 const endpoint = "https://openrouter.ai/api/v1/embeddings";
 const querySentinel = "SYNTHETIC_PRIVATE_QUERY_8dacf2";
@@ -41,7 +42,7 @@ async function exercise(providerResponse) {
   let foreign = 0;
   const jwk = publicKey.export({ format: "jwk" });
   const mf = new Miniflare({ cf: false, log: new PrivateLog(logs), workers: [{
-    name: "embedding-synthetic", modules: true, scriptPath: path.join(worker, "entry/api.mjs"),
+    name: "embedding-synthetic", modules: true, scriptPath: runtimeEntry("api"),
     modulesRoot: root, modulesRules: workerModuleRules,
     compatibilityDate: "2026-08-06", d1Databases: ["MAIL_DB"],
     bindings: { IDENTITY_ISSUER: issuer, OIDC_CLIENT_ID: "amail-cli-staging",

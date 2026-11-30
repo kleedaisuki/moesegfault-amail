@@ -74,10 +74,10 @@ All fixtures are synthetic and scratch/report files stay under `.temp`.
 ### CLI whole-process workloads
 
 ```sh
-python scripts/performance.py --binary target/release/amail \
+python scripts/performance.py --binary legacy/target/release/amail \
   --output .temp/performance/cli.json
 # Optional: pair an older release binary on this exact runner.
-python scripts/performance.py --binary target/release/amail \
+python scripts/performance.py --binary legacy/target/release/amail \
   --baseline .temp/performance/baseline-amail \
   --output .temp/performance/cli-comparison.json
 ```
@@ -100,10 +100,10 @@ deviation (MAD), binary size and OS/architecture/Python/commit context.
 
 ```sh
 mkdir -p .temp/performance
-cargo test -p amail --locked --release performance_microbench \
-  -- --ignored --nocapture | tee .temp/performance/cli-microbench.log
-cargo test -p amail-worker --locked --release performance_microbench \
-  -- --ignored --nocapture | tee .temp/performance/worker-microbench.log
+(cd legacy && cargo test -p amail --locked --release performance_microbench \
+  -- --ignored --nocapture) | tee .temp/performance/cli-microbench.log
+(cd legacy && cargo test -p amail-worker --locked --release performance_microbench \
+  -- --ignored --nocapture) | tee .temp/performance/worker-microbench.log
 ```
 
 Ignored release tests reuse normal dependencies: no Criterion/nightly/test

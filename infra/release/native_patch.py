@@ -13,7 +13,7 @@ BASE: str = "442f60cc4ec94f12daeb56945ee6a351d7fcd12f"
 VERSION: str = "0.3.2"
 PROFILES: str = "crates/amail/src/profiles.rs"
 MANIFEST: str = "crates/amail/Cargo.toml"
-RUNTIME: tuple[str, ...] = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "crates", "workers")
+RUNTIME: tuple[str, ...] = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "legacy", ".cargo", "crates", "workers")
 FILTER: str = "profiles::tests::permanent_mailbox_lease_"
 APPROVAL: str = "crates/amail/src/approval.rs"
 
@@ -105,19 +105,24 @@ def validate_feature(before: dict[str, str], after: dict[str, str], changed: set
 
 
 def reuses_worker_runtime() -> bool:
-    version: str = tomllib.loads((ROOT / MANIFEST).read_text(encoding="utf-8"))["package"]["version"]
+    version: str = tomllib.loads((ROOT / "legacy" / MANIFEST).read_text(encoding="utf-8"))["package"]["version"]
     return version in FEATURES
 
 
 def applies(head: str) -> bool:
-    version: str = tomllib.loads((ROOT / MANIFEST).read_text(encoding="utf-8"))["package"]["version"]
+    version: str = tomllib.loads((ROOT / "legacy" / MANIFEST).read_text(encoding="utf-8"))["package"]["version"]
     selected: Patch | Feature | None = FEATURES.get(version) or PATCHES.get(version)
     if selected is None:
         return False
     git("merge-base", "--is-ancestor", selected.base, head)
     changed: set[str] = set(git("diff", "--name-only", selected.base, head, "--", *RUNTIME).splitlines())
+    expected = {MANIFEST, "Cargo.lock"}
+    if isinstance(selected, Patch):
+        expected.add(selected.source)
+    if changed != expected:
+        raise ValueError("native_patch_runtime_scope_changed")
     before: dict[str, str] = {name: git("show", f"{selected.base}:{name}") + "\n" for name in changed}
-    after: dict[str, str] = {name: (ROOT / name).read_text(encoding="utf-8") for name in changed}
+    after: dict[str, str] = {name: (ROOT / "legacy" / name).read_text(encoding="utf-8") for name in changed}
     if isinstance(selected, Feature):
         validate_feature(before, after, changed, version)
     else:
@@ -127,7 +132,7 @@ def applies(head: str) -> bool:
 
 def main() -> None:
     focused: bool = applies(os.environ["GITHUB_SHA"])
-    version: str = tomllib.loads((ROOT / MANIFEST).read_text(encoding="utf-8"))["package"]["version"]
+    version: str = tomllib.loads((ROOT / "legacy" / MANIFEST).read_text(encoding="utf-8"))["package"]["version"]
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         output.write(f"focused_native={str(focused).lower()}\n")
         feature: Feature | None = FEATURES.get(version) if focused else None

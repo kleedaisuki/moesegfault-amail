@@ -22,7 +22,7 @@ class ResourceConcurrencyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="v020-resource-race-", dir=temp) as directory:
             filename = str(Path(directory) / "mail.sqlite")
             with closing(sqlite3.connect(filename)) as db:
-                for file in sorted((ROOT / "crates/mail-worker/migrations").glob("*.sql")):
+                for file in sorted((ROOT / "legacy/crates/mail-worker/migrations").glob("*.sql")):
                     db.executescript(file.read_text(encoding="utf-8"))
                 db.execute("INSERT INTO resource_accounts(owner_iss,owner_sub) VALUES('synthetic','owner')")
                 db.execute("INSERT INTO resource_periods(owner_iss,owner_sub,period_start,period_end,accounted_at) "

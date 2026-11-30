@@ -193,12 +193,13 @@ def hashes(base: Path) -> dict[str, str]:
 def artifact_create() -> None:
     if os.getenv("AMAIL_DEVICE_SOURCE_RUN"):
         raise ValueError("device_backend_recovery_unreviewed")
-    value = {**identity(), "files": hashes(ROOT)}
+    source = ROOT / "legacy"
+    value = {**identity(), "files": hashes(source)}
     FOLDER.mkdir(parents=True, exist_ok=False)
     for name in value["files"]:
         target = FOLDER / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / name, target)
+        shutil.copyfile(source / name, target)
     (FOLDER / "manifest.json").write_text(json.dumps(value, sort_keys=True), encoding="utf-8")
 
 
@@ -225,22 +226,23 @@ def artifact_verified() -> dict[str, str]:
 
 
 def require_artifact() -> None:
-    if artifact_verified() != hashes(ROOT):
+    if artifact_verified() != hashes(ROOT / "legacy"):
         raise ValueError("device_backend_installed_bytes_changed")
 
 
 def artifact_restore() -> None:
     files = artifact_verified()
-    if any((ROOT / name).exists() for name in TREES):
+    source = ROOT / "legacy"
+    if any((source / name).exists() for name in TREES):
         raise ValueError("device_backend_existing_build_refused")
     for name in ENTRIES:
-        path = ROOT / name
+        path = source / name
         if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != files[name]:
             raise ValueError("device_backend_entry_changed")
     for name in files:
         if name in ENTRIES:
             continue
-        target = ROOT / name
+        target = source / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(FOLDER / name, target)
     require_artifact()
@@ -391,7 +393,7 @@ def migrate(realm: str, database: DatabaseClient) -> None:
     command = ["wrangler", "d1", "migrations", "apply", "MAIL_DB", "--remote"]
     if realm == "staging":
         command.extend(["--env", "staging"])
-    result = subprocess.run(command, cwd=ROOT / "crates/mail-worker", capture_output=True, text=True, timeout=600, check=False)
+    result = subprocess.run(command, cwd=ROOT / "legacy/crates/mail-worker", capture_output=True, text=True, timeout=600, check=False)
     journal(realm, "migration", "submit_returned", process_exit_code=result.returncode)
     if result.returncode:
         raise ValueError("device_backend_migration_submit_unverified")
@@ -404,7 +406,7 @@ def capture_api(version: str) -> None:
     provider = retained.previous.FreshProvider(account, token)
     readback = retained.previous.prior.readback
     readback.complete(provider, f"accounts/{account}/queues", "queue_id", 100)
-    reviewed = tomllib.loads((ROOT / "crates/mail-worker/wrangler.toml").read_text(encoding="utf-8"))
+    reviewed = tomllib.loads((ROOT / "legacy/crates/mail-worker/wrangler.toml").read_text(encoding="utf-8"))
 
     def record(state: str, **facts: Any) -> None:
         journal("production", "api_capture", state, **facts)
@@ -420,11 +422,11 @@ def replace_api(realm: str) -> str:
     # Wrangler preserves existing secrets on deploy. Do not rotate/re-upload
     # application keys for a code-only replacement; plain vars remain source-owned.
     # https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy
-    command = ["wrangler", "deploy", "--config", str(ROOT / "crates/mail-worker/wrangler.toml")]
+    command = ["wrangler", "deploy", "--config", str(ROOT / "legacy/crates/mail-worker/wrangler.toml")]
     if realm == "staging":
         command.extend(["--env", "staging"])
     try:
-        version = submit(command, realm, "mail_api", cwd=ROOT / "crates/mail-worker")
+        version = submit(command, realm, "mail_api", cwd=ROOT / "legacy/crates/mail-worker")
     except DeploymentFailure as error:
         journal(realm, "api", "submit_unverified", **({"version": error.version} if error.version else {}))
         raise

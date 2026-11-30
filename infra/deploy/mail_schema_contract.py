@@ -15,7 +15,7 @@ import sqlite3
 from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[2]
-MIGRATIONS = ROOT / "crates/mail-worker/migrations"
+MIGRATIONS = ROOT / "legacy/crates/mail-worker/migrations"
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*\Z")
 SCHEMA_SQL = ("SELECT type,name,tbl_name,sql FROM sqlite_master "
               "WHERE name NOT GLOB 'sqlite_*' AND name NOT IN ('d1_migrations','_cf_KV') "

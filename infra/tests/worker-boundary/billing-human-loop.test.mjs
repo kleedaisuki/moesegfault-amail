@@ -8,6 +8,7 @@ import { Miniflare } from "miniflare";
 import { applyMigrations } from "./migration-fixture.mjs";
 import { apiVersionHeaders } from "./api-version.mjs";
 import { workerModuleRules } from "./worker-module-rules.mjs";
+import { runtimeEntry } from "./runtime-entry.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const issuer = "https://identity-staging.moesegfault.dev";
@@ -53,7 +54,7 @@ async function fixture(run, { traceCapture = false } = {}) {
     updated_at: Math.floor(Date.now() / 1000), authorization_id: remote });
   const workers = [{
     name: "api", modules: true, compatibilityDate: "2026-08-06",
-    scriptPath: path.join(root, "crates/mail-worker/entry/api.mjs"), modulesRoot: root,
+    scriptPath: runtimeEntry("api"), modulesRoot: root,
     modulesRules: workerModuleRules, d1Databases: ["MAIL_DB"],
     ...(traceCapture ? { queueProducers: { TRACE_EVENTS: "billing-fixture-traces" } } : {}),
     bindings: { IDENTITY_ISSUER: issuer, OIDC_CLIENT_ID: "amail-cli-staging",
@@ -109,7 +110,7 @@ async function fixture(run, { traceCapture = false } = {}) {
   const mf = new Miniflare({ cf: false, workers });
   try {
     const { MAIL_DB: db } = await mf.getBindings();
-    await applyMigrations(db, path.join(root, "crates/mail-worker/migrations"));
+    await applyMigrations(db, path.join(root, "legacy/crates/mail-worker/migrations"));
     const request = (pathname, { method = "GET", body, owner = subject, idem = key } = {}) =>
       mf.dispatchFetch(`${origin}${pathname}`, { method,
         headers: { ...apiVersionHeaders, Authorization: `Bearer ${token(owner)}`,

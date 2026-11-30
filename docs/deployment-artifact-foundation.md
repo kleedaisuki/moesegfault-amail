@@ -31,9 +31,13 @@ source-bound real-user **acceptance** run. Keep these coordinates separate:
 workflow, first-attempt provenance and named successful source jobs. Artifact
 inventories must be complete, unique, unexpired and bound to the original SHA.
 The original source must be an ancestor of the orchestration checkout and the
-complete runtime/build/configuration closure must match: `Cargo.toml`, `Cargo.lock`,
-`rust-toolchain.toml`, `.cargo`, `crates` and `workers`. The checked-out closure
-must also be clean. A commit message, version equality, cache hit, matching binary
+complete runtime/build/configuration closure must match: historical root Cargo,
+toolchain and application paths, and the relocated `legacy/` workspace on later
+checkouts. Moving the source is not a previous run's acceptance of the new
+checkout. Rust Worker archives still store the original logical `crates/…` and
+`workers/…` keys and restore generated modules beneath `legacy/`.
+The checked-out closure must also be clean. A commit message, version equality,
+cache hit, matching binary
 name or an arbitrary caller receipt is not equivalent admission.
 
 The adapter records `accepted-staging-artifact/v1` with separate producer,

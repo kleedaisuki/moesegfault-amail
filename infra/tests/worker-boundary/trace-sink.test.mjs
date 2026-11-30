@@ -5,12 +5,13 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { Log, LogLevel, Miniflare } from "miniflare";
 import { workerModuleRules } from "./worker-module-rules.mjs";
+import { runtimeEntry, runtimeWrapper } from "./runtime-entry.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
 test("native lifecycle queue wrapper preserves malformed-event retry semantics", async () => {
   const mf = new Miniflare({ cf: false, modules: true, modulesRoot: root,
-    scriptPath: path.join(root, "workers/mail-events/entry/queue.mjs"),
+    scriptPath: runtimeEntry("events"),
     modulesRules: workerModuleRules, compatibilityDate: "2026-07-30",
     outboundService() { throw new Error("malformed lifecycle event must not contact external services"); } });
   try {
@@ -63,8 +64,7 @@ async function consume(bodies) {
   let arrived;
   const barrier = new Promise(resolve => { arrived = resolve; });
   const marker = "SYNTHETIC_QUEUE_CONSOLE_BARRIER";
-  const mf = new Miniflare({ cf: false, log: new CapturedLog(logs), modules: true,
-    scriptPath: path.join(root, "infra/tests/worker-boundary/trace-sink-entry.mjs"),
+  const mf = new Miniflare({ cf: false, log: new CapturedLog(logs), ...runtimeWrapper("trace-sink-entry.mjs"),
     modulesRoot: root, modulesRules: workerModuleRules, compatibilityDate: "2026-07-30",
     handleRuntimeStdio(stdout, stderr) {
       for (const stream of [stdout, stderr]) {

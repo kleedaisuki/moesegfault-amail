@@ -12,7 +12,7 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "crates/mail-worker"))
+sys.path.insert(0, str(ROOT / "legacy/crates/mail-worker"))
 import check_observability as capture
 from pin_staging_mail import ACCOUNT, UUID, _bindings_match, mail_resources, serving_deployment
 
@@ -50,7 +50,7 @@ def config_realm(path: Path, realm: str) -> dict:
 
 def api_config(realm: str) -> dict:
     """Every normal API config/rollback retains an explicitly empty trigger set."""
-    path = ROOT / "crates/mail-worker/wrangler.toml"
+    path = ROOT / "legacy/crates/mail-worker/wrangler.toml"
     selected = config_realm(path, realm)
     with path.open("rb") as source:
         root = tomllib.load(source)
@@ -61,7 +61,7 @@ def api_config(realm: str) -> dict:
 
 def maintenance_config(realm: str, *, active: bool = False) -> dict:
     """Require same-realm state and only reviewed non-send maintenance capabilities."""
-    path = ROOT / "crates/mail-worker/wrangler-maintenance.toml"
+    path = ROOT / "legacy/crates/mail-worker/wrangler-maintenance.toml"
     selected = config_realm(path, realm)
     allowed = {"name", "main", "compatibility_date", "workers_dev", "preview_urls", "routes", "logpush",
                "vars", "d1_databases", "r2_buckets", "queues", "version_metadata", "triggers", "observability", "env"}
@@ -92,7 +92,7 @@ def reject_inbound_bindings() -> None:
     """
     names = {script_name(realm) for realm in REALMS}
     for folder in ("crates", "workers"):
-        for path in (ROOT / folder).glob("*/wrangler*.toml"):
+        for path in (ROOT / "legacy" / folder).glob("*/wrangler*.toml"):
             with path.open("rb") as source:
                 config = tomllib.load(source)
             realms = [config, *config.get("env", {}).values()]
@@ -103,7 +103,7 @@ def reject_inbound_bindings() -> None:
 
 def check_source_configs() -> None:
     """Validate each realm's checked-in desired pause/cadence, never infer live state."""
-    path = ROOT / "crates/mail-worker/wrangler-maintenance.toml"
+    path = ROOT / "legacy/crates/mail-worker/wrangler-maintenance.toml"
     for realm in REALMS:
         desired = config_realm(path, realm).get("triggers")
         if desired not in ({"crons": []}, {"crons": list(CADENCE)}):
@@ -119,7 +119,7 @@ def expected_bindings(realm: str, queue_id: str, *, active: bool = False, predec
     # Pause/activation changes script-level triggers, not immutable capabilities.
     # Validate the checked source cadence independently from the selected runtime
     # state; verify() below reads the exact live schedule for that state.
-    desired = config_realm(ROOT / "crates/mail-worker/wrangler-maintenance.toml", realm)
+    desired = config_realm(ROOT / "legacy/crates/mail-worker/wrangler-maintenance.toml", realm)
     selected = maintenance_config(realm, active=desired.get("triggers") == {"crons": list(CADENCE)})
     database, bucket = mail_resources(selected)
     return {"MAIL_DB": ("d1", database), "MAIL_BODIES": ("r2_bucket", bucket),

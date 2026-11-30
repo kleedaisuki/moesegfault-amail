@@ -21,18 +21,18 @@ class ChangesTests(unittest.TestCase):
         self.assertIn("infra.tests.test_ci_changes", plan.tests)
 
     def test_runtime_changes_select_affected_component(self) -> None:
-        cli = changes.classify(["crates/amail/src/main.rs"], event="push")
+        cli = changes.classify(["legacy/crates/amail/src/main.rs"], event="push")
         self.assertTrue(cli.cli)
         self.assertFalse(cli.worker)
         worker = changes.classify(["crates/mail-worker/migrations/0018_semantic_consent.sql"], event="pull_request")
         self.assertTrue(worker.worker)
         self.assertFalse(worker.cli)
-        shared = changes.classify(["Cargo.lock"], event="push")
+        shared = changes.classify(["legacy/Cargo.lock"], event="push")
         self.assertTrue(shared.cli and shared.worker)
 
     def test_worker_selection_preserves_only_affected_roles_and_journeys(self) -> None:
         cases = (
-            ("workers/role-monitor/src/lib.rs", ("workers/role-monitor",)),
+            ("legacy/workers/role-monitor/src/lib.rs", ("workers/role-monitor",)),
             ("workers/identity-test-inbox/src/lib.rs", ("workers/identity-test-inbox",)),
             ("crates/mail-worker/migrations/0019_incremental_embeddings.sql", ("crates/mail-worker",)),
             ("infra/tests/worker-boundary/semantic-consent.test.mjs", ("crates/mail-worker",)),

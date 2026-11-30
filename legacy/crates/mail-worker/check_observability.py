@@ -200,7 +200,7 @@ def fetch_result(account: str, token: str, path: str) -> dict:
             raise ValueError
         result = envelope["result"]
         if "/versions/" in path:
-            deploy_dir = str(CONFIG.parents[2] / "infra" / "deploy")
+            deploy_dir = str(CONFIG.parents[3] / "infra" / "deploy")
             if deploy_dir not in sys.path:
                 sys.path.insert(0, deploy_dir)
             import ensure_trace_queues as queues
@@ -224,7 +224,7 @@ def verify(realm: str, account: str, token: str, *, sink: bool = False) -> bool:
     if sink:
         from check_trace_sink_isolation import verify as verify_isolation
         return verify_isolation(account, token, realm, script, readback, safe_settings)
-    deploy_dir = str(CONFIG.parents[2] / "infra" / "deploy")
+    deploy_dir = str(CONFIG.parents[3] / "infra" / "deploy")
     if deploy_dir not in sys.path:
         sys.path.insert(0, deploy_dir)
     from pin_staging_mail import serving_deployment

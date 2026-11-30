@@ -182,11 +182,11 @@ product boundaries during review and any later release:
 
 | Capability | Evidence | Product consequence |
 | --- | --- | --- |
-| Default structured output | `crates/amail/src/main.rs:33-43, 205-214` | Agents do not scrape a human inbox presentation. |
+| Default structured output | `legacy/crates/amail/src/main.rs:33-43, 205-214` | Agents do not scrape a human inbox presentation. |
 | Small metadata before content | `main.rs:82-111`; public manual search/read sections | Less unnecessary content and attachment material in model context. |
 | Explicit read-state changes | `main.rs:107-121, 711-724` | Inspecting a message does not secretly advance workflow state. |
 | Native draft/archive boundary | `main.rs:123-145`; `skills/amail/references/archive.md` | Agents author ordinary files; the service owns MIME and ZIP validation. |
-| Unresolved-send key persistence | `crates/amail/src/send_state.rs:20-38` | Transport uncertainty does not automatically rotate the submission key. |
+| Unresolved-send key persistence | `legacy/crates/amail/src/send_state.rs:20-38` | Transport uncertainty does not automatically rotate the submission key. |
 | Search continuation | `main.rs:163-170, 527-574`; `docs/search-jobs.md` | Long exhaustive searches have owner-scoped resumable work, not false complete prefixes. |
 | Agent-specific instructions | `skills/amail/SKILL.md` and its focused references | Existing CLI + skill is a credible integration surface without an additional protocol. |
 | Bounded delivered journey | `docs/actual-production-users-2026-10-02.md` | Receive/send/reply/attachments/search were exercised through ordinary CLI commands. This is not a measured natural-language agent-task success rate. |
@@ -205,10 +205,10 @@ product review.
 ### P1: Preserve incoming reply context
 
 **Observed:** inbound parsing reads From, To, Subject and Message-ID
-(`crates/mail-worker/src/archive.rs:239-264`). The inbound manifest and indexed
+(`legacy/crates/mail-worker/src/archive.rs:239-264`). The inbound manifest and indexed
 metadata omit Reply-To, In-Reply-To and References (`archive.rs:55-67, 278-290,
 325-330`). Outbound manifests support threading and the search metadata allowlist
-accepts `in_reply_to` (`crates/mail-worker/src/lib.rs:2434, 2832`). Therefore an
+accepts `in_reply_to` (`legacy/crates/mail-worker/src/lib.rs:2434, 2832`). Therefore an
 incoming reply's relationship is not available through the intended structured
 search path. Searching the same subject is not an equivalent relationship.
 
@@ -234,7 +234,7 @@ and authorized destination without guessing. Older ZIPs and clients still work.
 ### P1: Make failure and unfinished work machine-readable
 
 **Observed:** API errors retain typed status/code internally but render as prose
-(`crates/amail/src/api.rs:16-31, 378-405`). Runtime failure prints `amail: {error}`
+(`legacy/crates/amail/src/api.rs:16-31, 378-405`). Runtime failure prints `amail: {error}`
 and exits 1 (`main.rs:732-738`). Search announces its job ID/resume instruction in
 prose stderr and defaults to a 900-second wait (`main.rs:163-170, 548-571`). The
 service's strong asynchronous contract becomes weaker at the actual agent boundary.
@@ -267,8 +267,8 @@ caller retain one logical intent; automatic transport recovery alone does not
 close the orchestrator's lost-result boundary.
 
 The service also already stores provider events and projected per-recipient
-outcomes (`workers/mail-events/src/lib.rs:144-152`;
-`crates/mail-worker/migrations/0006_outbound_abuse.sql:173-214`). Ordinary message
+outcomes (`legacy/workers/mail-events/src/lib.rs:144-152`;
+`legacy/crates/mail-worker/migrations/0006_outbound_abuse.sql:173-214`). Ordinary message
 summary/get exposes neither delivery outcome (`lib.rs:2029-2063`), and the command
 enum has no send-status recovery operation. Operational feedback is not yet a
 usable agent product receipt.

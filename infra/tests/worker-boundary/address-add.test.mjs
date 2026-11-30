@@ -11,10 +11,11 @@ import test from "node:test";
 import { Miniflare } from "miniflare";
 import { applyMigrations, seedResourceAccount, seedSemanticConsent } from "./migration-fixture.mjs";
 import { workerModuleRules } from "./worker-module-rules.mjs";
+import { runtimeEntry, boundaryRoot } from "./runtime-entry.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../../..");
-const worker = path.join(root, "crates/mail-worker");
+const worker = path.join(root, "legacy/crates/mail-worker");
 const issuer = "https://identity-staging.moesegfault.dev";
 const provider = "https://api.cloudflare.com";
 const address = "synthetic-only@mail-staging.moesegfault.dev";
@@ -104,8 +105,8 @@ async function exercise(createResponse, { failActivation = false, listedRuleIds 
     workers: [{
       name: "amail-synthetic",
       modules: true,
-      scriptPath: path.join(worker, "entry/api.mjs"),
-      modulesRoot: worker,
+      scriptPath: runtimeEntry("api"),
+      modulesRoot: boundaryRoot(worker),
       modulesRules: workerModuleRules,
       // Stable v4's workerd supports dates only through 2026-08-06.
       compatibilityDate: "2026-08-06",
@@ -123,7 +124,7 @@ async function exercise(createResponse, { failActivation = false, listedRuleIds 
     }],
   };
   options.workers.push({ ...options.workers[0], name: "amail-maintenance-synthetic",
-    scriptPath: path.join(worker, "entry/maintenance.mjs") });
+    scriptPath: runtimeEntry("maintenance") });
   const mf = new Miniflare(options);
   try {
     const { MAIL_DB: db } = await mf.getBindings();
@@ -390,8 +391,8 @@ async function withProvider({ rules = [], listPage, getRule, beforeDelete, creat
     cf: false,
     workers: [{
       name: "amail-synthetic", modules: true,
-      scriptPath: path.join(worker, "entry/api.mjs"),
-      modulesRoot: worker, modulesRules: workerModuleRules,
+      scriptPath: runtimeEntry("api"),
+      modulesRoot: boundaryRoot(worker), modulesRules: workerModuleRules,
       compatibilityDate: "2026-08-06",
       bindings: {
         IDENTITY_ISSUER: issuer, OIDC_CLIENT_ID: "amail-cli-staging",
@@ -407,7 +408,7 @@ async function withProvider({ rules = [], listPage, getRule, beforeDelete, creat
     }],
   };
   options.workers.push({ ...options.workers[0], name: "amail-maintenance-synthetic",
-    scriptPath: path.join(worker, "entry/maintenance.mjs") });
+    scriptPath: runtimeEntry("maintenance") });
   const mf = new Miniflare(options);
   try {
     const { MAIL_DB: db } = await mf.getBindings();

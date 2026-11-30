@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 SCRIPT = "amail-mail-staging"
 UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
 ACCOUNT = re.compile(r"[0-9a-f]{32}\Z")
-CONFIG = Path(__file__).resolve().parents[2] / "crates/mail-worker/wrangler.toml"
+CONFIG = Path(__file__).resolve().parents[2] / "legacy/crates/mail-worker/wrangler.toml"
 API = "https://api.cloudflare.com/client/v4"
 LIMIT = 262_144
 PHASES = ("pre-queue", "queue-api")

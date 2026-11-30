@@ -70,7 +70,7 @@ def unchanged_retained() -> None:
         original = subprocess.check_output(["git", "show", f"{ORIGIN_SOURCE}:{folder}/Cargo.toml"],
                                            cwd=ROOT, text=True, timeout=30)
         old = tomllib.loads(original)
-        current = tomllib.loads((ROOT / folder / "Cargo.toml").read_text(encoding="utf-8"))
+        current = tomllib.loads((ROOT / "legacy" / folder / "Cargo.toml").read_text(encoding="utf-8"))
         old["package"].pop("version", None)
         current["package"].pop("version", None)
         if old != current:
@@ -171,7 +171,7 @@ def domain_ready() -> None:
 
 def migrate(provider: FreshProvider) -> int:
     """Preserve original ownership; never assert/reset paid plans, budgets or usage."""
-    expected = sorted(path.name for path in (ROOT / "crates/mail-worker/migrations").glob("*.sql"))
+    expected = sorted(path.name for path in (ROOT / "legacy/crates/mail-worker/migrations").glob("*.sql"))
     applied = usd.DatabaseClient(provider.account, provider.token, "production").query(
         "SELECT name FROM d1_migrations ORDER BY id LIMIT 100").get("results")
     if (len(expected) != 17 or expected[-2:] != ["0016_profiles.sql", "0017_tmpaddr.sql"]
@@ -182,7 +182,7 @@ def migrate(provider: FreshProvider) -> int:
     require_artifact("mail_api")
     prior.journal("migration", "intent")
     result = subprocess.run(["wrangler", "d1", "migrations", "apply", "MAIL_DB", "--remote"],
-                            cwd=ROOT / "crates/mail-worker", capture_output=True, text=True, timeout=600, check=False)
+                            cwd=ROOT / "legacy/crates/mail-worker", capture_output=True, text=True, timeout=600, check=False)
     if result.returncode or len(result.stdout) + len(result.stderr) > 1_048_576:
         raise ValueError("production_v030_migration_unverified")
     prior.journal("migration", "observed")

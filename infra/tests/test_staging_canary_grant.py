@@ -21,7 +21,7 @@ class StagingCanaryTests(unittest.TestCase):
         self.connection = sqlite3.connect(":memory:")
         self.connection.row_factory = sqlite3.Row
         self.addCleanup(self.connection.close)
-        migration = (ROOT / "crates/mail-worker/migrations/0006_outbound_abuse.sql").read_text()
+        migration = (ROOT / "legacy/crates/mail-worker/migrations/0006_outbound_abuse.sql").read_text()
         self.connection.executescript(migration[:migration.index("-- Account-local")])
         self.connection.execute("CREATE TABLE addresses(address,owner_iss,owner_sub,state,needs_reconcile,cf_rule_id)")
         self.connection.execute("UPDATE send_release_gates SET canary_expires_at=0 WHERE id=1")

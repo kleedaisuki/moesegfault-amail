@@ -13,7 +13,7 @@ SOURCE = "8e5b9a98f265eb0102fd414dcb83027f7b13d8e8"
 RUN = "42048951171"
 ARTIFACT = 13426021821
 SHA256 = "4d4d54088a4c942c201f1ae94837a5cfe58bce5f5c749dadb4a98497318399d3"
-RUNTIME = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "crates", "workers")
+RUNTIME = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "legacy", ".cargo", "crates", "workers")
 
 
 def github(path: str) -> Any:
@@ -46,7 +46,7 @@ def run() -> None:
         raise ValueError("native_runtime_changed")
     for name in changed:
         before = tomllib.loads(git("show", f"{source}:{name}").decode())
-        after = tomllib.loads((ROOT / name).read_text())
+        after = tomllib.loads((ROOT / "legacy" / name).read_text())
         if name == "Cargo.lock":
             for value in (before, after):
                 next(row for row in value["package"] if row["name"] == "amail").pop("version")

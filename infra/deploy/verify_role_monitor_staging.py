@@ -19,7 +19,7 @@ import urllib.request
 API = "https://api.cloudflare.com/client/v4"
 ROOT = Path(__file__).resolve().parents[2]
 # Reuse the reviewed pure no-capture policy; do not copy or soften missing/null semantics.
-sys.path.insert(0, str(ROOT / "crates/mail-worker"))
+sys.path.insert(0, str(ROOT / "legacy/crates/mail-worker"))
 sys.path.insert(0, str(Path(__file__).parent))
 from check_observability import effective_api_settings
 from pin_staging_mail import serving_deployment
@@ -204,7 +204,7 @@ def d1_query(sql: str) -> list[dict]:
 
     result = subprocess.run(
         ["wrangler.cmd" if sys.platform == "win32" else "wrangler", "d1", "execute", "ROLE_MONITOR", "--env", "staging", "--remote", "--command", sql, "--json"],
-        cwd=ROOT / "workers/role-monitor",
+        cwd=ROOT / "legacy/workers/role-monitor",
         capture_output=True,
         text=True,
         timeout=90,
@@ -302,7 +302,7 @@ def audit() -> None:
 
     # The reviewed helper paginates all Email Routing rules and rejects conflict.
     route = subprocess.run(
-        [sys.executable, str(ROOT / "workers/role-monitor/staging_route.py")],
+        [sys.executable, str(ROOT / "legacy/workers/role-monitor/staging_route.py")],
         cwd=ROOT,
         capture_output=True,
         text=True,

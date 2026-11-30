@@ -91,7 +91,7 @@ def unchanged_components() -> None:
         if original.returncode:
             raise ValueError("production_retained_source_changed")
         old = tomllib.loads(original.stdout)
-        current = tomllib.loads((ROOT / folder / "Cargo.toml").read_text())
+        current = tomllib.loads((ROOT / "legacy" / folder / "Cargo.toml").read_text())
         old["package"].pop("version", None)
         current["package"].pop("version", None)
         if old != current:
@@ -242,7 +242,7 @@ def run(mode: str) -> None:
         require_artifact("mail_api")
         journal("migration", "intent")
         migration = subprocess.run(["wrangler", "d1", "migrations", "apply", "MAIL_DB", "--remote"],
-                                   cwd=ROOT / "crates/mail-worker", capture_output=True, text=True, timeout=600, check=False)
+                                   cwd=ROOT / "legacy/crates/mail-worker", capture_output=True, text=True, timeout=600, check=False)
         if migration.returncode or len(migration.stdout) + len(migration.stderr) > 1_048_576:
             raise ValueError("production_upgrade_migration_unverified")
         journal("migration", "observed")

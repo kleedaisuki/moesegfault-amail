@@ -30,11 +30,11 @@ def context() -> dict:
             or not re.fullmatch(r"[1-9][0-9]{0,19}", run)
             or not re.fullmatch(r"[1-9][0-9]{0,4}", attempt)):
         raise ValueError("hosted_candidate_context_required")
-    with (ROOT / "crates/amail/Cargo.toml").open("rb") as file:
+    with (ROOT / "legacy/crates/amail/Cargo.toml").open("rb") as file:
         version = tomllib.load(file)["package"]["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("candidate_version_invalid")
-    with (ROOT / "rust-toolchain.toml").open("rb") as file:
+    with (ROOT / "legacy/rust-toolchain.toml").open("rb") as file:
         compiler = tomllib.load(file)["toolchain"]["channel"]
     return {"schema": "amail-cli-candidate/v1", "version": version,
             "source_sha": sha, "run_id": run, "run_attempt": int(attempt),
@@ -125,7 +125,7 @@ this staging acceptance task at production.
 def binary() -> None:
     """Archive the actual native release binary and its public license/manual."""
     info = context()
-    compiler = subprocess.check_output(["rustc", "-vV"], text=True)
+    compiler = subprocess.check_output(["rustc", "-vV"], cwd=ROOT / "legacy", text=True)
     target = next(line.removeprefix("host: ") for line in compiler.splitlines()
                   if line.startswith("host: "))
     if target not in TARGETS:

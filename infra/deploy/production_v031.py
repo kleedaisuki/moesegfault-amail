@@ -76,7 +76,7 @@ def unchanged_adapters() -> None:
         original = subprocess.check_output(["git", "show", f"{ORIGIN_SOURCE}:{folder}/Cargo.toml"],
                                            cwd=ROOT, text=True, timeout=30)
         old = tomllib.loads(original)
-        current = tomllib.loads((ROOT / folder / "Cargo.toml").read_text(encoding="utf-8"))
+        current = tomllib.loads((ROOT / "legacy" / folder / "Cargo.toml").read_text(encoding="utf-8"))
         old["package"].pop("version", None)
         current["package"].pop("version", None)
         if old != current:
@@ -145,7 +145,7 @@ def migrate(provider: FreshProvider) -> int:
     require_artifact("mail_api")
     prior.journal("migration", "intent")
     result = subprocess.run(["wrangler", "d1", "migrations", "apply", "MAIL_DB", "--remote"],
-                            cwd=ROOT / "crates/mail-worker", capture_output=True, text=True,
+                            cwd=ROOT / "legacy/crates/mail-worker", capture_output=True, text=True,
                             timeout=600, check=False)
     if result.returncode or len(result.stdout) + len(result.stderr) > 1_048_576:
         raise ValueError("production_v031_schema_unverified")
@@ -176,7 +176,7 @@ def pause_maintenance(provider: FreshProvider) -> str:
     source = (ROOT / usd.CONFIGS["maintenance"]).read_text(encoding="utf-8")
     source = source.replace('crons = ["*/5 * * * *"]', 'crons = []', 1)
     source = source.replace('main = "entry/maintenance.mjs"',
-                            'main = "' + (ROOT / "crates/mail-worker/entry/maintenance.mjs").as_posix() + '"', 1)
+                            'main = "' + (ROOT / "legacy/crates/mail-worker/entry/maintenance.mjs").as_posix() + '"', 1)
     values = {name: os.getenv(name, "") for name in
               ("OPENROUTER_API_KEY", "CF_EMAIL_ROUTING_TOKEN", "BILLING_SERVICE_KEY")}
     if not all(values.values()):
@@ -189,7 +189,7 @@ def pause_maintenance(provider: FreshProvider) -> str:
             secret.write_text(json.dumps(values), encoding="utf-8")
             secret.chmod(0o600)
             version = submit(["wrangler", "deploy", "--config", str(config), "--secrets-file", str(secret)],
-                             "production", "mail_api", cwd=ROOT / "crates/mail-worker")
+                             "production", "mail_api", cwd=ROOT / "legacy/crates/mail-worker")
     except DeploymentFailure as error:
         if error.version:
             prior.journal("maintenance_pause", "ambiguous_version_captured", version=error.version)

@@ -93,6 +93,9 @@ on:
         type: string
 
 
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
 permissions:
   contents: read
 
@@ -142,16 +145,20 @@ jobs:
           version: 12.6.0
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
+          workspaces: legacy -> ../target
+          key: ${{ hashFiles('legacy/rust-toolchain.toml') }}
           shared-key: worker-dependencies-v1
           cache-bin: false
           cache-workspace-crates: false
       - name: Check only the affected semantic SQL and runtime contracts
+        working-directory: legacy
         run: |
           cargo test -p amail-worker --locked --lib semantic::tests::incremental
           cargo test -p amail-worker --locked --lib search_projection_is_minimal
           cargo test -p amail-worker --locked --lib semantic::tests::empty_account_can_toggle_repeatedly_without_scheduled_work
       - name: Fingerprint the existing bundler compiler
         id: compiler
+        working-directory: legacy
         run: |
           compiler=$({ rustc --version --verbose; cc --version; ldd --version; } | sha256sum | cut -d ' ' -f 1)
           echo "identity=$compiler" >> "$GITHUB_OUTPUT"
@@ -162,8 +169,10 @@ jobs:
           key: worker-build-check-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.identity }}-0.8.5
       - name: Install only a missing pinned bundler
         if: steps.bundler.outputs.cache-hit != 'true'
+        working-directory: legacy
         run: cargo install worker-build --version 0.8.5 --locked --root "$GITHUB_WORKSPACE/.cache/worker-build-check"
       - name: Set up the exact existing Wasm compiler and bundler
+        working-directory: legacy
         run: |
           rustup target add wasm32-unknown-unknown
           echo "$GITHUB_WORKSPACE/.cache/worker-build-check/bin" >> "$GITHUB_PATH"
@@ -173,7 +182,7 @@ jobs:
           path: .cache/worker-build-check
           key: ${{ steps.bundler.outputs.cache-primary-key }}
       - name: Build only the changed Mail Worker
-        working-directory: crates/mail-worker
+        working-directory: legacy/crates/mail-worker
         run: worker-build --release
       - name: Exercise only semantic consent and incremental reuse in actual workerd
         working-directory: infra/tests/worker-boundary
@@ -633,6 +642,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check the focused native patch formatting without compiling
+        working-directory: legacy
         run: cargo fmt -p amail -- --check
       - name: Check the native browser harness syntax without launching a browser
         run: node --check scripts/approval_journey.mjs
@@ -653,11 +663,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Use pinned Rust toolchain
+        working-directory: legacy
         run: rustup show active-toolchain
       - name: Restore platform/compiler-aware CLI dependencies
         id: cli-dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          workspaces: legacy -> ../target
+          key: ${{ hashFiles('legacy/rust-toolchain.toml') }}
           shared-key: cli-dependencies-v1
           cache-bin: false
           cache-workspace-crates: false
@@ -665,8 +678,10 @@ jobs:
           save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/amail-v0.1.0' || contains(fromJSON('["refs/heads/codex/v0.2.0-billing","refs/heads/codex/v0.3.0-multitenant","refs/heads/codex/v0.3.1-semantic-consent"]'), github.ref)) }}
       - name: Check formatting
         if: matrix.os == 'ubuntu-latest'
+        working-directory: legacy
         run: cargo fmt --all -- --check
       - name: Test CLI
+        working-directory: legacy
         run: cargo test -p amail --locked --all-targets
       - name: Preserve Windows debug executable for local failure reproduction only
         if: failure() && runner.os == 'Windows'
@@ -677,6 +692,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
       - name: Check CLI help
+        working-directory: legacy
         run: cargo run -p amail --locked -- --help
       - uses: actions/setup-python@v5
         with:
@@ -686,6 +702,7 @@ jobs:
         run: python scripts/v030_profile_journey.py --binary "target/debug/amail${{ runner.os == 'Windows' && '.exe' || '' }}"
       - name: Build native release candidate for staging acceptance
         if: github.event_name == 'workflow_dispatch' && (inputs.target == 'checks' || inputs.target == 'staging') && contains(fromJSON('["refs/heads/codex/v0.2.0-billing","refs/heads/codex/v0.3.0-multitenant","refs/heads/codex/v0.3.1-semantic-consent"]'), github.ref)
+        working-directory: legacy
         run: cargo build -p amail --locked --release
       - name: Restore verified published v0.1.0 CLI baseline on the same hosted runner
         if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && (inputs.target == 'checks' || inputs.target == 'staging') && contains(fromJSON('["refs/heads/codex/v0.2.0-billing","refs/heads/codex/v0.3.0-multitenant","refs/heads/codex/v0.3.1-semantic-consent"]'), github.ref)
@@ -708,7 +725,7 @@ jobs:
         run: |
           mkdir -p .temp/performance
           python scripts/performance.py --binary target/release/amail --baseline .temp/perf-baseline/amail --output .temp/performance/cli.json
-          cargo test -p amail --locked --release performance_microbench -- --ignored --nocapture | tee .temp/performance/cli-microbench.log
+          (cd legacy && cargo test -p amail --locked --release performance_microbench -- --ignored --nocapture) | tee .temp/performance/cli-microbench.log
       - name: Preserve bounded CLI performance measurements
         if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && (inputs.target == 'checks' || inputs.target == 'staging') && contains(fromJSON('["refs/heads/codex/v0.2.0-billing","refs/heads/codex/v0.3.0-multitenant","refs/heads/codex/v0.3.1-semantic-consent"]'), github.ref)
         uses: actions/upload-artifact@v4
@@ -873,6 +890,7 @@ jobs:
         run: python -m pip install pywin32==312 websocket-client==1.9.2
       - name: Build tested amail binary on hosted Windows
         if: inputs.source_run == ''
+        working-directory: legacy
         run: |
           rustup show active-toolchain
           cargo test -p amail --locked --all-targets
@@ -969,6 +987,7 @@ jobs:
         working-directory: infra/tests/worker-boundary
         run: pnpm install --frozen-lockfile
       - name: Set up Rust Wasm target
+        working-directory: legacy
         run: |
           rustup show active-toolchain
           rustup target add wasm32-unknown-unknown
@@ -976,6 +995,8 @@ jobs:
         id: worker-dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          workspaces: legacy -> ../target
+          key: ${{ hashFiles('legacy/rust-toolchain.toml') }}
           shared-key: worker-dependencies-v1
           cache-bin: false
           cache-workspace-crates: false
@@ -984,6 +1005,7 @@ jobs:
       - name: Fingerprint the pinned public bundler compiler
         id: compiler
         shell: bash
+        working-directory: legacy
         run: |
           compiler=$({ rustc --version --verbose; cc --version; ldd --version; } | sha256sum | cut -d ' ' -f 1)
           echo "identity=$compiler" >> "$GITHUB_OUTPUT"
@@ -995,9 +1017,11 @@ jobs:
           key: worker-build-check-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.identity }}-0.8.5
       - name: Test shared trace schema when consumed by affected roles
         if: contains(fromJSON(needs.changes.outputs.worker_projects), 'crates/mail-worker') || contains(fromJSON(needs.changes.outputs.worker_projects), 'workers/trace-sink') || contains(fromJSON(needs.changes.outputs.worker_projects), 'workers/role-monitor')
+        working-directory: legacy
         run: cargo test -p amail-trace-schema --locked --all-targets
       - name: Test affected Rust Worker contracts
         shell: bash
+        working-directory: legacy
         run: |
           mapfile -t projects < <(jq -r '.[]' <<< "$WORKER_PROJECTS")
           for project in "${projects[@]}"; do
@@ -1005,12 +1029,14 @@ jobs:
           done
       - name: Install workers-rs bundler
         if: steps.worker-bundler-cache.outputs.cache-hit != 'true'
+        working-directory: legacy
         run: cargo install worker-build --version 0.8.5 --locked --root "$GITHUB_WORKSPACE/.cache/worker-build-check"
       - name: Use isolated pinned check bundler
         shell: bash
         run: echo "$GITHUB_WORKSPACE/.cache/worker-build-check/bin" >> "$GITHUB_PATH"
       - name: Build affected Worker targets once
         shell: bash
+        working-directory: legacy
         run: |
           mapfile -t projects < <(jq -r '.[]' <<< "$WORKER_PROJECTS")
           for project in "${projects[@]}"; do
@@ -1036,7 +1062,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p .temp/performance
-          cargo test -p amail-worker --locked --release performance_microbench -- --ignored --nocapture | tee .temp/performance/worker-microbench.log
+          (cd legacy && cargo test -p amail-worker --locked --release performance_microbench -- --ignored --nocapture) | tee .temp/performance/worker-microbench.log
       - name: Preserve bounded Worker performance measurements
         if: github.event_name == 'workflow_dispatch' && (inputs.target == 'checks' || inputs.target == 'staging') && contains(fromJSON('["refs/heads/codex/v0.2.0-billing","refs/heads/codex/v0.3.0-multitenant","refs/heads/codex/v0.3.1-semantic-consent"]'), github.ref)
         uses: actions/upload-artifact@v4
@@ -1154,7 +1180,7 @@ jobs:
         run: python infra/ci/changes.py test
       - name: Check private staging Identity inbox config
         if: github.event_name == 'workflow_dispatch'
-        run: python workers/identity-test-inbox/check_config.py
+        run: python legacy/workers/identity-test-inbox/check_config.py
       - name: Check staging isolation contract
         if: github.event_name == 'workflow_dispatch'
         run: python infra/deploy/check_staging.py
@@ -1193,7 +1219,7 @@ jobs:
       cancel-in-progress: false
     defaults:
       run:
-        working-directory: crates/mail-worker
+        working-directory: legacy/crates/mail-worker
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -1245,7 +1271,7 @@ jobs:
       - name: Install deploy tools
         run: |
           npm install --global wrangler@4.142.0
-          python -m pip install -r ../../infra/dns/requirements.txt
+          python -m pip install -r ../../../infra/dns/requirements.txt
       - name: Verify authoritative Email Sending DNS
         working-directory: .
         run: python infra/dns/verify_sending.py
@@ -1588,7 +1614,7 @@ jobs:
       cancel-in-progress: false
     defaults:
       run:
-        working-directory: crates/mail-worker
+        working-directory: legacy/crates/mail-worker
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -1637,13 +1663,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Verify staging resource isolation
-        run: python ../../infra/deploy/check_staging.py
+        run: python ../../../infra/deploy/check_staging.py
       - name: Install deploy tools
         run: |
           npm install --global wrangler@4.142.0
       - name: Install pinned DNS parser before temporary domain onboarding
         run: |
-          python -m pip install --only-binary=:all: -r ../../infra/dns/requirements.txt
+          python -m pip install --only-binary=:all: -r ../../../infra/dns/requirements.txt
       - name: Verify staging authoritative Email Sending DNS
         working-directory: .
         run: python infra/dns/verify_sending.py
@@ -1711,7 +1737,7 @@ jobs:
         env:
           AMAIL_TRACE_TOPOLOGY: ${{ needs.staging-trace-sink.outputs.rollout == 'legacy' && 'api-only' || 'api-scheduled' }}
           AMAIL_EXPECTED_TRACE_SINK_VERSION: ${{ needs.staging-trace-sink.outputs.sink_version }}
-        run: python crates/mail-worker/check_observability.py --realm staging --mode sink
+        run: python legacy/crates/mail-worker/check_observability.py --realm staging --mode sink
       - name: Replace scheduled-only maintenance with bounded legacy cutover
         if: needs.staging-trace-sink.outputs.reuse_api != 'true'
         id: maintenance
@@ -1760,7 +1786,7 @@ jobs:
       cancel-in-progress: false
     defaults:
       run:
-        working-directory: workers/mail-ingress
+        working-directory: legacy/workers/mail-ingress
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -1805,7 +1831,7 @@ jobs:
       cancel-in-progress: false
     defaults:
       run:
-        working-directory: workers/mail-events
+        working-directory: legacy/workers/mail-events
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -1900,26 +1926,26 @@ jobs:
       - name: Refuse deployment while any public test alias is routed
         shell: bash
         run: |
-          state=$(python workers/identity-test-inbox/ensure_route.py --all-absent)
+          state=$(python legacy/workers/identity-test-inbox/ensure_route.py --all-absent)
           if [ "$state" != absent ]; then
             echo '::error::Close every exact test route before replacing the inbox Worker'
             exit 1
           fi
       - name: Check private staging binding and no HTTP surface
-        run: python workers/identity-test-inbox/check_config.py --live
+        run: python legacy/workers/identity-test-inbox/check_config.py --live
       - name: Deploy staging Identity test inbox without routing rule
-        working-directory: workers/identity-test-inbox
+        working-directory: legacy/workers/identity-test-inbox
         run: wrangler deploy
       - name: Verify deployment did not open any test alias
         shell: bash
         run: |
-          state=$(python workers/identity-test-inbox/ensure_route.py --all-absent)
+          state=$(python legacy/workers/identity-test-inbox/ensure_route.py --all-absent)
           if [ "$state" != absent ]; then
             echo '::error::Inbox deployment unexpectedly changed Email Routing'
             exit 1
           fi
       - name: Read back deployed recipient allowlist and private bucket
-        run: python workers/identity-test-inbox/check_config.py --live --deployed
+        run: python legacy/workers/identity-test-inbox/check_config.py --live --deployed
 
   production-v031-inspect:
     name: Inspect exact v0.3.0 production predecessor for semantic cutover
@@ -2304,15 +2330,15 @@ jobs:
       - name: Deploy Queue-only trace consumer without secrets or HTTP route
         if: inputs.target == 'production-api-only-maintenance'
         id: sink
-        working-directory: workers/trace-sink
-        run: python ../../infra/deploy/deploy_trace_sink.py --target production
+        working-directory: legacy/workers/trace-sink
+        run: python ../../../infra/deploy/deploy_trace_sink.py --target production
       - name: Verify sink retained telemetry and private trigger boundary
         if: inputs.target == 'production-api-only-maintenance'
         env:
           AMAIL_EXPECTED_TRACE_SINK_VERSION: ${{ steps.sink.outputs.version }}
           AMAIL_TRACE_QUEUE_ID: ${{ steps.queues.outputs.queue_id }}
           AMAIL_TRACE_DLQ_ID: ${{ steps.queues.outputs.dlq_id }}
-        run: python crates/mail-worker/check_observability.py --realm production --mode sink
+        run: python legacy/crates/mail-worker/check_observability.py --realm production --mode sink
 
       - name: Verify new sink in unchanged strict API-only graph
         if: inputs.target == 'production-api-only-maintenance'
@@ -2409,15 +2435,15 @@ jobs:
       - name: Deploy Queue-only trace consumer without secrets or HTTP route
         if: steps.predecessor.outputs.reuse_sink != 'true'
         id: sink
-        working-directory: workers/trace-sink
-        run: python ../../infra/deploy/deploy_trace_sink.py --target staging
+        working-directory: legacy/workers/trace-sink
+        run: python ../../../infra/deploy/deploy_trace_sink.py --target staging
       - name: Verify sink retained telemetry and private trigger boundary
         env:
           AMAIL_EXPECTED_TRACE_SINK_VERSION: ${{ steps.predecessor.outputs.reuse_sink == 'true' && steps.predecessor.outputs.sink_version || steps.sink.outputs.version }}
           AMAIL_TRACE_QUEUE_ID: ${{ steps.predecessor.outputs.reuse_sink == 'true' && steps.predecessor.outputs.queue_id || steps.queues.outputs.queue_id }}
           AMAIL_TRACE_DLQ_ID: ${{ steps.predecessor.outputs.reuse_sink == 'true' && steps.predecessor.outputs.dlq_id || steps.queues.outputs.dlq_id }}
           AMAIL_TRACE_TOPOLOGY: ${{ steps.predecessor.outputs.rollout == 'legacy' && 'api-only' || 'api-scheduled' }}
-        run: python crates/mail-worker/check_observability.py --realm staging --mode sink
+        run: python legacy/crates/mail-worker/check_observability.py --realm staging --mode sink
       - name: Verify staging public sending remains held after sink readback
         run: python infra/operator/check_send_hold.py --target staging
 

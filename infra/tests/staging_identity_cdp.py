@@ -47,7 +47,7 @@ from acceptance_realm import AcceptanceRealm, STAGING
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMP = (ROOT / ".temp").resolve()
-ROUTE_HELPER = ROOT / "workers" / "identity-test-inbox" / "ensure_route.py"
+ROUTE_HELPER = ROOT / "legacy/workers" / "identity-test-inbox" / "ensure_route.py"
 LOGIN_ORIGIN = "https://login-staging.moesegfault.dev"
 ISSUER = "https://identity-staging.moesegfault.dev"
 MAIL_API = "https://mail-staging.moesegfault.dev"

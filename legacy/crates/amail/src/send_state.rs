@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn switching_accounts_cannot_reuse_or_read_the_primary_owners_intents() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let cfg = crate::telemetry::tests::config(temp.path());
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn profile_generations_isolate_receipts_and_unresolved_keys() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let cfg = crate::telemetry::tests::config(temp.path());
@@ -319,7 +319,7 @@ mod tests {
     /// Acceptance is discoverable before stdout; explicit acceptance cannot rotate a different intent.
     #[test]
     fn receipt_survives_output_loss_without_permanent_payload_dedup() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let cfg = crate::telemetry::tests::config(temp.path());
@@ -343,7 +343,7 @@ mod tests {
     /// Receipt discovery is bounded without dropping any unresolved attempt.
     #[test]
     fn accepted_receipts_are_bounded_at_one_hundred() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let cfg = crate::telemetry::tests::config(temp.path());
@@ -368,7 +368,7 @@ mod tests {
     /// An older CLI's unresolved key survives independent telemetry migration.
     #[test]
     fn reuses_legacy_key_until_definitive_acceptance() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let cfg = crate::telemetry::tests::config(temp.path());
@@ -388,7 +388,7 @@ mod tests {
     #[test]
     fn independent_writers_share_one_key_without_creating_event_tables() {
         use std::sync::{Arc, Barrier};
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let cfg = crate::telemetry::tests::config(temp.path());

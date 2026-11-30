@@ -12,9 +12,10 @@ import { Miniflare } from "miniflare";
 import { applyMigrations, seedResourceAccount } from "./migration-fixture.mjs";
 import { workerModuleRules } from "./worker-module-rules.mjs";
 import { draftZip } from "./accepted-race-zip.mjs";
+import { runtimeWrapper } from "./runtime-entry.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const worker = path.resolve(here, "../../../crates/mail-worker");
+const worker = path.resolve(here, "../../../legacy/crates/mail-worker");
 const issuer = "https://identity-staging.moesegfault.dev";
 const owner = "synthetic-http-cron-owner";
 const sender = "recovery-synthetic@mail-staging.moesegfault.dev";
@@ -51,12 +52,11 @@ async function barrierArrived(arrived, pending) {
 
 /** Exercise native HTTP admission, then Cron and optional public delete/real GC. */
 async function race(deleteBeforeResume, expireClaim = false, { noEmbeddingWork = false, hiddenAccepted = false } = {}) {
-  const entry = path.join(here, "accepted-race-entry.mjs");
   const arrived = deferred(), release = deferred();
   let sends = 0, barriers = 0, claims = 0, unexpected = 0, pending;
   const jwk = publicKey.export({ format: "jwk" });
   const options = { cf: false, workers: [{
-    name: "amail-accepted-race", modules: true, scriptPath: entry,
+    name: "amail-accepted-race", ...runtimeWrapper("accepted-race-entry.mjs"),
     modulesRoot: path.resolve(here, "../../.."), modulesRules: workerModuleRules,
     compatibilityDate: "2026-08-06",
     bindings: { RACE_CLAIM_BARRIER: expireClaim ? "1" : "0", IDENTITY_ISSUER: issuer, OIDC_CLIENT_ID: "amail-cli-staging",
@@ -103,7 +103,7 @@ async function race(deleteBeforeResume, expireClaim = false, { noEmbeddingWork =
     },
   }] };
   options.workers.push({ ...options.workers[0], name: "amail-accepted-maintenance",
-    scriptPath: path.join(here, "accepted-race-maintenance-entry.mjs") });
+    ...runtimeWrapper("accepted-race-maintenance-entry.mjs") });
   const mf = new Miniflare(options);
   try {
     const { MAIL_DB: db, MAIL_BODIES: bucket } = await mf.getBindings();
@@ -251,7 +251,7 @@ async function upgradedLegacyJournal({ enrolled = false, seedAfterUpgrade = fals
   const hash = createHash("sha256").update(bytes).digest("hex");
   const jwk = publicKey.export({ format: "jwk" });
   const mf = new Miniflare({ cf: false, workers: [{
-    name: "legacy-journal-upgrade", modules: true, scriptPath: path.join(here, "accepted-race-entry.mjs"),
+    name: "legacy-journal-upgrade", ...runtimeWrapper("accepted-race-entry.mjs"),
     modulesRoot: path.resolve(here, "../../.."), modulesRules: workerModuleRules,
     compatibilityDate: "2026-08-06", d1Databases: ["MAIL_DB"], r2Buckets: ["MAIL_BODIES"],
     bindings: { IDENTITY_ISSUER: issuer, OIDC_CLIENT_ID: "amail-cli-staging", MAIL_DOMAIN: "mail-staging.moesegfault.dev" },

@@ -35,7 +35,8 @@ class PromoteCandidateTests(unittest.TestCase):
             replaced = patch.object(release, name, value)
             replaced.start()
             self.addCleanup(replaced.stop)
-        (self.root / "rust-toolchain.toml").write_text('[toolchain]\nchannel="1.98.1"\n', encoding="utf-8")
+        (self.root / "legacy").mkdir()
+        (self.root / "legacy/rust-toolchain.toml").write_text('[toolchain]\nchannel="1.98.1"\n', encoding="utf-8")
         (self.root / "README.md").write_text("Public tagged manual\n", encoding="utf-8")
         (self.root / "LICENSE").write_text("Public license\n", encoding="utf-8")
         self.record: dict[str, Any] = {

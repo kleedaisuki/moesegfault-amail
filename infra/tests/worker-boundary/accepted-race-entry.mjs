@@ -1,6 +1,6 @@
 /** Test-only WorkerEntrypoint adapter; import the actual built Rust shim unchanged. */
-import MailApi from "../../../crates/mail-worker/entry/api.mjs";
-import MailMaintenance from "../../../crates/mail-worker/entry/maintenance.mjs";
+import MailApi from "../../../legacy/crates/mail-worker/entry/api.mjs";
+import MailMaintenance from "../../../legacy/crates/mail-worker/entry/maintenance.mjs";
 
 /** Match the admission transition, independently of lifetime CASE projections. */
 function isAcceptance(sql) {

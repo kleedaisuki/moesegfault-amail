@@ -13,6 +13,9 @@ on:
         type: string
         default: ""
 
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
 permissions:
   contents: read
   actions: read
@@ -60,6 +63,8 @@ jobs:
           version: 12.6.0
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
+          workspaces: legacy -> ../target
+          key: ${{ hashFiles('legacy/rust-toolchain.toml') }}
           shared-key: worker-dependencies-v1
           cache-bin: false
           cache-workspace-crates: false
@@ -69,10 +74,11 @@ jobs:
           path: .cache/worker-build-check
           key: device-worker-build-${{ runner.os }}-1.98.1-0.8.5
       - if: steps.bundler.outputs.cache-hit != 'true'
+        working-directory: legacy
         run: cargo install worker-build --version 0.8.5 --locked --root "$GITHUB_WORKSPACE/.cache/worker-build-check"
       - name: Build the Mail Worker once
-        working-directory: crates/mail-worker
-        run: ../../.cache/worker-build-check/bin/worker-build --release
+        working-directory: legacy/crates/mail-worker
+        run: ../../../.cache/worker-build-check/bin/worker-build --release
       - name: Check the actual device-code Worker bytes
         working-directory: infra/tests/worker-boundary
         run: |

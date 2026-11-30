@@ -9,9 +9,10 @@ import { Miniflare } from "miniflare";
 import { apiVersionHeaders } from "./api-version.mjs";
 import { applyMigrations, seedResourceAccount } from "./migration-fixture.mjs";
 import { workerModuleRules } from "./worker-module-rules.mjs";
+import { runtimeEntry } from "./runtime-entry.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const worker = path.join(root, "crates/mail-worker");
+const worker = path.join(root, "legacy/crates/mail-worker");
 const issuer = "https://identity-staging.moesegfault.dev";
 const mailDomain = "mail-staging.moesegfault.dev";
 const temporaryDomain = "tmpaddr-staging.moesegfault.dev";
@@ -34,7 +35,7 @@ async function fixture(run, { ambiguousCreates = 0, maintenance = false } = {}) 
   let creates = 0;
   const name = "v030-multitenant";
   const options = { cf: false, workers: [{
-    name, modules: true, scriptPath: path.join(worker, "entry/api.mjs"), modulesRoot: root,
+    name, modules: true, scriptPath: runtimeEntry("api"), modulesRoot: root,
     modulesRules: workerModuleRules, compatibilityDate: "2026-08-06",
     d1Databases: { MAIL_DB: "v030-shared-db" }, r2Buckets: { MAIL_BODIES: "v030-shared-r2" },
     bindings: { IDENTITY_ISSUER: issuer, OIDC_CLIENT_ID: "amail-cli-staging",
@@ -73,7 +74,7 @@ async function fixture(run, { ambiguousCreates = 0, maintenance = false } = {}) 
     },
   }] };
   if (maintenance) options.workers.push({ ...options.workers[0], name: `${name}-maintenance`,
-    scriptPath: path.join(worker, "entry/maintenance.mjs") });
+    scriptPath: runtimeEntry("maintenance") });
   const mf = new Miniflare(options);
   try {
     const db = await mf.getD1Database("MAIL_DB", name);

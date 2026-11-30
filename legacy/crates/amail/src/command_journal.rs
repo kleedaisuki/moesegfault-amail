@@ -344,7 +344,7 @@ mod tests {
 
     /// Dedicated synthetic state under the repository, never a real CLI home.
     fn fixture() -> (tempfile::TempDir, Runtime) {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let home = tempfile::tempdir_in(root).unwrap();
         let cfg = Runtime {

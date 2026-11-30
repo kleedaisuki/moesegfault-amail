@@ -40,10 +40,10 @@ from urllib.parse import quote
 
 CONFIRM = "RUN_FRESH_PRODUCTION_ONLINE"
 FOLDER = ROOT / ".temp/fresh-online"
-CONFIGS = {"api": "crates/mail-worker/wrangler.toml",
-           "maintenance": "crates/mail-worker/wrangler-maintenance.toml",
-           "mail_ingress": "workers/mail-ingress/wrangler.toml",
-           "mail_events": "workers/mail-events/wrangler.toml"}
+CONFIGS = {"api": "legacy/crates/mail-worker/wrangler.toml",
+           "maintenance": "legacy/crates/mail-worker/wrangler-maintenance.toml",
+           "mail_ingress": "legacy/workers/mail-ingress/wrangler.toml",
+           "mail_events": "legacy/workers/mail-events/wrangler.toml"}
 ADAPTERS = {"mail_ingress": "amail-inbound", "mail_events": "amail-events"}
 # Closed source-owned labels only: never project arbitrary exception arguments.
 ERROR_REASONS = {

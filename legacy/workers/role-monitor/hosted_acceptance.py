@@ -24,7 +24,7 @@ from uuid import UUID
 import acceptance as probe
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 GITHUB_API = "https://api.github.com"
 MAX_RESPONSE = 262_144
 JOB_NAME = "Deploy isolated staging role monitor"
@@ -291,7 +291,7 @@ def main() -> int:
     print("role_probe_gates=passed; deployed_version=pinned; external_freeze=attested", flush=True)
     try:
         result = subprocess.run(
-            [sys.executable, str(ROOT / "workers/role-monitor/acceptance.py"), "--confirm-staging-smtp"],
+            [sys.executable, str(ROOT / "legacy/workers/role-monitor/acceptance.py"), "--confirm-staging-smtp"],
             cwd=ROOT,
             check=False,
         )

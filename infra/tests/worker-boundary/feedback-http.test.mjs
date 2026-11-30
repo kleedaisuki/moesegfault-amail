@@ -8,9 +8,10 @@ import test from "node:test";
 import { Miniflare } from "miniflare";
 import { applyMigrations, seedResourceAccount } from "./migration-fixture.mjs";
 import { workerModuleRules } from "./worker-module-rules.mjs";
+import { runtimeEntry } from "./runtime-entry.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const worker = path.join(root, "crates/mail-worker");
+const worker = path.join(root, "legacy/crates/mail-worker");
 const issuer = "https://identity-staging.moesegfault.dev";
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const id = "a0000000-0000-4000-8000-000000000001";
@@ -30,7 +31,7 @@ test("feedback spaces preserve owner isolation, bounded discovery and stable con
   let unexpected = 0;
   const jwk = publicKey.export({ format: "jwk" });
   const mf = new Miniflare({ cf: false, workers: [{
-    name: "feedback-synthetic", modules: true, scriptPath: path.join(worker, "entry/api.mjs"),
+    name: "feedback-synthetic", modules: true, scriptPath: runtimeEntry("api"),
     modulesRoot: root, modulesRules: workerModuleRules, compatibilityDate: "2026-08-06",
     d1Databases: ["MAIL_DB"], bindings: { IDENTITY_ISSUER: issuer,
       OIDC_CLIENT_ID: "amail-cli-staging", MAIL_DOMAIN: "mail-staging.moesegfault.dev" },

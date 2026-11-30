@@ -35,7 +35,7 @@ PINS = {
     "amail-trace-sink": (None, "f401659a-d076-4c6a-bfe5-28d0e71698b1"),
 }
 ROLES = {"api": "amail-mail", "maintenance": "amail-mail-maintenance", "sink": "amail-trace-sink"}
-CONFIGS = {**prior.retained.CONFIGS, "sink": "workers/trace-sink/wrangler.toml"}
+CONFIGS = {**prior.retained.CONFIGS, "sink": "legacy/workers/trace-sink/wrangler.toml"}
 OWNERSHIP = "SELECT address,owner_iss,owner_sub,created_at FROM addresses ORDER BY address LIMIT 1000"
 FREE_INITIAL = "SELECT count(*) AS owners,coalesce(sum(plan!='free' OR currency!='USD' OR overage_budget_micros!=0),0) AS invalid FROM resource_accounts"
 
@@ -48,7 +48,7 @@ def unchanged_adapters() -> None:
         if result.stdout.splitlines() not in ([], [folder + "/Cargo.toml"]):
             raise ValueError("production_retained_source_changed")
         old = subprocess.check_output(["git", "show", ORIGIN_SOURCE + ":" + folder + "/Cargo.toml"], cwd=ROOT, text=True)
-        old, current = tomllib.loads(old), tomllib.loads((ROOT / folder / "Cargo.toml").read_text())
+        old, current = tomllib.loads(old), tomllib.loads((ROOT / "legacy" / folder / "Cargo.toml").read_text())
         old["package"].pop("version", None)
         current["package"].pop("version", None)
         if old != current:
@@ -148,7 +148,7 @@ def migrate(provider) -> dict:
     before = ownership(provider)
     prior.journal("migration", "intent")
     result = subprocess.run(["wrangler", "d1", "migrations", "apply", "MAIL_DB", "--remote"],
-        cwd=ROOT / "crates/mail-worker", capture_output=True, text=True, timeout=600, check=False)
+        cwd=ROOT / "legacy/crates/mail-worker", capture_output=True, text=True, timeout=600, check=False)
     if result.returncode or len(result.stdout) + len(result.stderr) > 1048576:
         raise ValueError("production_upgrade_migration_unverified")
     prior.journal("migration", "observed")

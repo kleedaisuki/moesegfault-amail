@@ -20,7 +20,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "infra/ci"))
-sys.path.insert(0, str(ROOT / "crates/mail-worker"))
+sys.path.insert(0, str(ROOT / "legacy/crates/mail-worker"))
 from fresh_bootstrap_contract import Epoch, Scope, REPO, ORIGINAL_DATABASE, ORIGINAL_BUCKET
 from fresh_bootstrap_scope import FreshProvider, create_scope, render_configs, reconcile_scope
 from fresh_bootstrap_readback import verify, verify_sink_reader, held_empty
@@ -182,7 +182,7 @@ def provision_trace_graph(provider) -> tuple[str, str]:
 
 def sink_config(folder: Path) -> Path:
     """Render the exact source sink with absolute entry and independent Issues off."""
-    source = ROOT / "workers/trace-sink/wrangler.toml"
+    source = ROOT / "legacy/workers/trace-sink/wrangler.toml"
     text = source.read_text(encoding="utf-8")
     if text.count('main = "entry/queue.mjs"') != 1:
         raise ValueError("fresh_sink_entry_unreviewed")

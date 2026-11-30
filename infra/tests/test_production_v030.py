@@ -141,12 +141,12 @@ class ProductionV030Tests(unittest.TestCase):
 
     def test_migration_preserves_owned_rows_and_never_uses_free_initialization(self) -> None:
         provider = Mock(account="a" * 32, token="synthetic")
-        expected = sorted(path.name for path in (ROOT / "crates/mail-worker/migrations").glob("*.sql"))[:17]
+        expected = sorted(path.name for path in (ROOT / "legacy/crates/mail-worker/migrations").glob("*.sql"))[:17]
         owned = {"private-mailbox": {"owner_sub": "private-owner", "created_at": 1}}
         # The historical writer stays frozen at its original 17-migration epoch.
         with tempfile.TemporaryDirectory(dir=ROOT / ".temp") as folder:
             historical = Path(folder)
-            migrations = historical / "crates/mail-worker/migrations"
+            migrations = historical / "legacy/crates/mail-worker/migrations"
             migrations.mkdir(parents=True)
             for name in expected:
                 (migrations / name).touch()

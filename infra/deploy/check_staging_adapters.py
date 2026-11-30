@@ -15,7 +15,7 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "crates/mail-worker"))
+sys.path.insert(0, str(ROOT / "legacy/crates/mail-worker"))
 sys.path.insert(0, str(ROOT / "infra/provider"))
 import check_observability as capture
 import check_trace_sink_isolation as isolation
@@ -167,7 +167,7 @@ def source_configs() -> dict[str, dict]:
     selected = {}
     for folder, name, main in (("mail-ingress", INGRESS, "entry/email.mjs"),
                                ("mail-events", EVENTS_WORKER, "entry/queue.mjs")):
-        path = ROOT / "workers" / folder / "wrangler.toml"
+        path = ROOT / "legacy/workers" / folder / "wrangler.toml"
         with path.open("rb") as source:
             root = tomllib.load(source)
         value = config_realm(path, "staging")
@@ -183,7 +183,7 @@ def source_configs() -> dict[str, dict]:
             raise ValueError("adapter_source_unreviewed")
         selected[name] = value
     ingress, events = selected[INGRESS], selected[EVENTS_WORKER]
-    api = config_realm(ROOT / "crates/mail-worker/wrangler.toml", "staging")
+    api = config_realm(ROOT / "legacy/crates/mail-worker/wrangler.toml", "staging")
     if (ingress.get("services") != [{"binding": "MAIL_API", "service": "amail-mail-staging"}]
             or ingress.get("vars") != {"MAIL_API_ORIGIN": f"https://{DOMAIN}"}
             or events.get("d1_databases") != [{key: api["d1_databases"][0][key]

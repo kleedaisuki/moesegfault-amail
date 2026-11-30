@@ -6,7 +6,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MIGRATIONS = ROOT / "crates/mail-worker/migrations"
+MIGRATIONS = ROOT / "legacy/crates/mail-worker/migrations"
 ISSUER = "https://identity-staging.moesegfault.dev"
 SUBJECT = "synthetic-grandfather-owner"
 

@@ -6,9 +6,10 @@ import test from "node:test";
 import { Log, LogLevel, Miniflare } from "miniflare";
 import { applyMigrations } from "./migration-fixture.mjs";
 import { workerModuleRules } from "./worker-module-rules.mjs";
+import { runtimeEntry } from "./runtime-entry.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const worker = path.join(root, "crates/mail-worker");
+const worker = path.join(root, "legacy/crates/mail-worker");
 const cron = "*/5 * * * *";
 const slot = 1_680_000_000_000;
 /** Real entries use shared native storage and fail-closed fixture egress. */
@@ -39,8 +40,8 @@ async function fixture(run) {
     },
   };
   const mf = new Miniflare({ cf: false, log: new Log(LogLevel.NONE), workers: [
-    { ...common, name: "api", scriptPath: path.join(worker, "entry/api.mjs") },
-    { ...common, name: "maintenance", scriptPath: path.join(worker, "entry/maintenance.mjs") },
+    { ...common, name: "api", scriptPath: runtimeEntry("api") },
+    { ...common, name: "maintenance", scriptPath: runtimeEntry("maintenance") },
   ] });
   try {
     const { MAIL_DB: db } = await mf.getBindings("maintenance");

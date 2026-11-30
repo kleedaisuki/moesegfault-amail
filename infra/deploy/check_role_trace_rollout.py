@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).parent))
-sys.path.insert(0, str(ROOT / "crates/mail-worker"))
+sys.path.insert(0, str(ROOT / "legacy/crates/mail-worker"))
 import check_observability as capture
 import ensure_trace_queues as queues
 import verify_role_monitor_staging as role
@@ -53,7 +53,7 @@ def serving_pins(account: str, token: str, expected: dict[str, str]) -> dict[str
 
 def route_absent() -> None:
     """Recheck the sole synthetic route immediately before replacement, without writing."""
-    result = subprocess.run([sys.executable, str(ROOT / "workers/role-monitor/staging_route.py")],
+    result = subprocess.run([sys.executable, str(ROOT / "legacy/workers/role-monitor/staging_route.py")],
                             cwd=ROOT, capture_output=True, text=True, check=False, timeout=90)
     if result.returncode != 0 or result.stdout.strip() != "absent":
         raise ValueError("synthetic_route_unverified")

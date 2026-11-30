@@ -53,7 +53,7 @@ def require_artifact(component: str) -> None:
         names = {path.relative_to(artifact.FOLDER).as_posix()
                  for path in artifact.FOLDER.rglob("*") if path.is_file()}
         if (value["files"] != hashes or names != set(hashes) | {"manifest.json"}
-                or artifact.files(artifact.ROOT) != hashes):
+                or artifact.files(artifact.ROOT / "legacy") != hashes):
             facts.reason = "artifact_file_integrity_mismatch"
             raise ValueError("artifact_file_integrity_mismatch")
         facts.reason = "same_run_artifact_verified"

@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { Miniflare } from "miniflare";
 import { workerModuleRules } from "./worker-module-rules.mjs";
+import { runtimeEntry } from "./runtime-entry.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const issuer = "https://identity-staging.moesegfault.dev";
@@ -77,7 +78,7 @@ async function fixture(run, { queueBinding = true } = {}) {
   };
   const api = {
     name: "api", modules: true,
-    scriptPath: path.join(root, "crates/mail-worker/entry/api.mjs"),
+    scriptPath: runtimeEntry("api"),
     modulesRoot: root, modulesRules: workerModuleRules, compatibilityDate: "2026-08-06",
     bindings: { IDENTITY_ISSUER: issuer, OIDC_CLIENT_ID: client }, outboundService,
     ...(queueBinding ? { queueProducers: { TRACE_EVENTS: "synthetic-capability-trace" } } : {}),

@@ -27,7 +27,7 @@ REQUIRED = frozenset({"CLI (ubuntu-latest)", "CLI (windows-latest)", "CLI (macos
                       "Build and unit-check Rust Worker modules", "OpenRouter 256D live contract",
                       "Assemble unpublished staging acceptance bundle"})
 ACCEPTANCE_JOB = "Verify accepted staging semantic user journey"
-CLOSURE = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "crates", "workers")
+CLOSURE = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "legacy", ".cargo", "crates", "workers")
 UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
 
 
@@ -231,7 +231,7 @@ def verify_installed() -> None:
     hashes = artifact.files(artifact.FOLDER)
     names = {path.relative_to(artifact.FOLDER).as_posix() for path in artifact.FOLDER.rglob("*") if path.is_file()}
     if (manifest["files"] != hashes or names != set(hashes) | {"manifest.json"}
-            or artifact.files(ROOT) != hashes):
+            or artifact.files(ROOT / "legacy") != hashes):
         raise ValueError("artifact_file_integrity_mismatch")
 
 

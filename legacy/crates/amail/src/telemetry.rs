@@ -411,7 +411,7 @@ pub(crate) mod tests {
     /// A complete schema must not contend with an unrelated reserved writer.
     #[test]
     fn modern_schema_check_does_not_reserve_writer() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let path = temp.path().join("telemetry.sqlite3");
@@ -433,7 +433,7 @@ pub(crate) mod tests {
     #[ignore = "opt-in hosted release performance measurement"]
     fn performance_microbench_schema() {
         assert!(!cfg!(debug_assertions), "microbench requires --release");
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let mut conn = Connection::open(temp.path().join("telemetry.sqlite3")).unwrap();
@@ -455,7 +455,7 @@ pub(crate) mod tests {
     /// Saturation/disconnection is definite before I/O and never consumes pending events.
     #[test]
     fn bounded_uploader_admission_failure_is_durable_and_preserves_pending_events() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let home = tempfile::tempdir_in(root).unwrap();
         let cfg = config(home.path());
@@ -545,7 +545,7 @@ pub(crate) mod tests {
     fn concurrent_legacy_upgrade_is_idempotent() {
         use std::sync::{Arc, Barrier};
 
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let path = temp.path().join("telemetry.sqlite3");
@@ -594,7 +594,7 @@ pub(crate) mod tests {
     /// Exact local clocks and observed failure phase do not change legacy wire fields.
     #[test]
     fn records_exact_time_and_phase_with_matching_trace_identity() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let cfg = config(temp.path());
@@ -628,7 +628,7 @@ pub(crate) mod tests {
     /// Multiple attempts share only an explicit local command UUID; wire stays unchanged.
     #[test]
     fn command_link_is_local_and_attempt_traces_remain_independent() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let home = tempfile::tempdir_in(root).unwrap();
         let cfg = config(home.path());
@@ -685,7 +685,7 @@ pub(crate) mod tests {
     /// Persistence latency cannot inflate the elapsed time captured at completion.
     #[test]
     fn journal_uses_frozen_attempt_duration_not_persistence_time() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.temp");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.temp");
         std::fs::create_dir_all(&root).unwrap();
         let temp = tempfile::tempdir_in(root).unwrap();
         let cfg = config(temp.path());

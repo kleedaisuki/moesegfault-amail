@@ -54,7 +54,7 @@ DEPLOY_STEP = "Deploy Queue-only trace consumer without secrets or HTTP route"
 SKIPPED = {"Deploy isolated staging mail API", "Deploy isolated Rust staging SMTP ingress",
            "Deploy isolated Rust staging lifecycle consumer", "Deploy isolated staging release site",
            "Deploy private staging Identity verification inbox"}
-RUNTIME = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain", ".cargo",
+RUNTIME = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "legacy", "rust-toolchain", ".cargo",
            "crates", "workers", "site", "infra/tests/worker-boundary")
 BROWSER_HARNESS = "site/scripts/browser-acceptance.mjs"
 CONTROL = {".github/workflows/ci.yml", "infra/deploy/staging_rollout.py",

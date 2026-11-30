@@ -20,7 +20,7 @@ import sys
 import time
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 MARKER = ROOT / ".temp" / "role-monitor-acceptance" / "route-open.marker"
 ORACLE_DIR = MARKER.parent
 ZONE = "6edff81c6ed02f412e70868076411a5e"
@@ -45,7 +45,7 @@ def load(name: str, relative: str):
     return module
 
 
-ROUTE = load("role_route", "workers/role-monitor/staging_route.py")
+ROUTE = load("role_route", "legacy/workers/role-monitor/staging_route.py")
 AUDIT = load("role_audit", "infra/deploy/verify_role_monitor_staging.py")
 SMTP = load("role_smtp", "infra/tests/staging_mail_e2e.py")
 

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { stripSqlLineComments } from "./sql-comments.mjs";
+import { migrationSource } from "./runtime-entry.mjs";
 
 /** Frame this repository's migrations as one-line statements for D1.exec(). */
 export function migrationStatements(sql) {
@@ -31,6 +32,7 @@ export function migrationStatements(sql) {
 
 /** Apply all history, or a contiguous slice for actual old-schema upgrade fixtures. */
 export async function applyMigrations(db, migrationsDir, { from = 1, through } = {}) {
+  migrationsDir = migrationSource(migrationsDir);
   const names = (await readdir(migrationsDir)).filter((name) => /^\d{4}_.*\.sql$/.test(name)).sort();
   assert.ok(names.length >= 8, "address scheduling migration is required");
   const last = through ?? names.length;
