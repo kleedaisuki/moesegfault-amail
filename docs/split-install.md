@@ -20,8 +20,9 @@ checks. A same-version standalone daemon can otherwise be reused by the new
 CLI, so checking `amaild --version` alone is not activation.
 
 Do not unpack a split archive over an existing installation or copy its two
-programs separately. Both programs require macOS 12 or later;
-keep the Rust installation on older macOS systems.
+programs separately. Both macOS programs declare 12.0 as their load minimum;
+the hosted acceptance runs on 15 or newer. Keep the Rust installation on
+older systems and use a side-by-side trial on macOS 12–14.
 
 ## Bash: Linux or macOS
 

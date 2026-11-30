@@ -371,6 +371,11 @@ applicable. Keep the original assets available; do not advertise the C#
 candidate as a drop-in upgrade for pre-12 macOS or lower the Mach-O marker
 without running the resulting runtime on the claimed older systems. See the
 [.NET supported OS matrix](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md).
+The 12.0 load command is distinct from support and runtime validation. The
+.NET 10 matrix checked on November 30, 2026 lists macOS 15, 26, and 27; the
+available hosted runners for this project likewise start at 15. The repository
+runner inventory had no self-hosted macOS host. Neither the 12.0 link target nor
+the successful modern jobs establish end-to-end behavior on 12–14.
 
 The pinned Native AOT 10.0.15 runtime's macOS object archives themselves carry
 the 12.0 deployment target on both architectures, including the bootstrapper,
