@@ -36,6 +36,7 @@ internal static class App
         try
         {
             var parsed = CommandLine.Parse(args);
+            Platform.RequireLosslessArguments(args);
             var output = new CommandOutput(Console.Out, Console.Error, parsed.Human, parsed.Machine);
             if (parsed.Name == "discover")
             {

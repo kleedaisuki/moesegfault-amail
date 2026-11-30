@@ -17,6 +17,38 @@ internal static partial class Platform
 
     internal static string ReadUtf8(string path) => StrictUtf8.GetString(File.ReadAllBytes(path));
 
+    internal static unsafe void RequireLosslessArguments(string[] args)
+    {
+        // The managed entry point has already decoded argv. Inspect native
+        // bytes only when it may have substituted the Unicode replacement character.
+        if (OperatingSystem.IsWindows() || !Array.Exists(args, static arg => arg.Contains('\uFFFD')))
+            return;
+        try
+        {
+            if (OperatingSystem.IsLinux())
+            {
+                ReadOnlySpan<byte> commandLine = File.ReadAllBytes("/proc/self/cmdline");
+                int programEnd = commandLine.IndexOf((byte)0);
+                if (programEnd >= 0)
+                    _ = StrictUtf8.GetCharCount(commandLine[(programEnd + 1)..]);
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                byte** argv = *GetArgumentsMac();
+                for (int i = 1; argv[i] != null; i++)
+                    _ = StrictUtf8.GetCharCount(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(argv[i]));
+            }
+        }
+        catch (DecoderFallbackException)
+        {
+            throw Machine.InvalidInput("command-line arguments contain non-UTF-8 bytes; use an exact UTF-8 path");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // procfs is optional; fail only when the substitution is proven.
+        }
+    }
+
     internal static unsafe string? GetUtf8Environment(string name)
     {
         try
@@ -371,6 +403,9 @@ internal static partial class Platform
 
     [LibraryImport("libc", EntryPoint = "_NSGetEnviron")]
     private static unsafe partial byte*** GetEnvironmentMac();
+
+    [LibraryImport("libc", EntryPoint = "_NSGetArgv")]
+    private static unsafe partial byte*** GetArgumentsMac();
 
     [LibraryImport("libc", EntryPoint = "posix_spawn")]
     private static unsafe partial int PosixSpawn(out int pid, byte* path, nint fileActions, nint attributes, byte** args, byte** environment);

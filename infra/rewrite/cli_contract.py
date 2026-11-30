@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import tempfile
 from typing import Any
 from zipfile import ZipFile
@@ -165,6 +166,26 @@ def compare_handoff(old: Cli, new: Cli) -> None:
     print("PASS cross-runtime daemon, profile, send state and ZIP handoff")
 
 
+def check_unix_path_boundary(cli: Cli) -> None:
+    if sys.platform not in ("linux", "darwin"):
+        return
+    literal = cli.home / "literal-\ufffd"
+    create_draft(cli.home).rename(literal)
+    archive = cli.home / "out.zip"
+    decoded_with_substitution = os.fsdecode(b"literal-\xff")
+    try:
+        result = cli.run("--machine", "pack", decoded_with_substitution, "--out", str(archive), code=1)
+        assert not result.stdout and not archive.exists()
+        rejected, = (json.loads(line) for line in result.stderr.splitlines())
+        assert rejected["data"]["code"] == "invalid_input"
+        assert cli.json("pack", str(literal), "--out", str(archive))["packed"]
+        with ZipFile(archive) as packed:
+            assert packed.read("body.txt") == (literal / "body.txt").read_bytes()
+    finally:
+        cli.stop()
+    print("PASS invalid Unix argv cannot select a different UTF-8 file")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, required=True)
@@ -181,6 +202,10 @@ def main() -> None:
         old, new = Cli(old_exe, home), Cli(new_exe, home)
         compare_offline(old, new, args.candidate_version)
         compare_handoff(old, new)
+    with tempfile.TemporaryDirectory(prefix="unix-argv-", dir=scratch) as directory:
+        home = Path(directory)
+        (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+        check_unix_path_boundary(Cli(new_exe, home))
 
 
 if __name__ == "__main__":
