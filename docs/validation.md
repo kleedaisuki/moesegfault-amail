@@ -380,8 +380,7 @@ The 0.4.1 C# candidate also restores unordered-list text previously dropped
 when HTML generators wrap or embed list content without a direct `li`.
 Fifteen actual draft ZIP fixtures compare exact text and untouched HTML with
 the public Rust binary. Ordered lists retain their different direct-item
-rule. This does not resolve an independent whitespace-only linked-text
-difference (Rust `AB`, C# `A B` around such an empty anchor).
+rule.
 
 The separate TypeScript search correction matches the pinned legacy
 [`regex-syntax` semantics](https://docs.rs/crate/regex-syntax/0.8.11) for
@@ -431,6 +430,26 @@ verified one provider acceptance, idempotent replay, feedback and
 self-delivery, then cleanup (`15413598779`). The refreshed offline production
 plan pins all three receipts, the verified staging versions and exact module
 bytes. It is not a production serving receipt.
+
+The next HTML-only candidate separately fixes an empty-link difference in
+both surfaces. `amail pack` matches the published Rust `html2text` 0.13
+behavior in 16 exact draft ZIP cases: a link with only direct whitespace
+disappears (`AB`), an anchor without `href` still separates text (`A B`),
+and surviving wrapped content can retain a link reference. In the Worker,
+31 relevant real Workerd inbound cases match the archived 0.16 renderer.
+The complete bundled ingress-to-archive fixture fails against the previously
+staged bytes (`A B`) and passes on the corrected bundle (`AB`), including an
+authenticated search hit and an HTML-only download (no synthesized
+`body.txt` member). Three malformed Worker block/anchor cases and one C#
+whitespace-only paragraph inside an anchor still differ in block layout.
+
+A controlled six-request v1 admission burst against the published Rust and
+the checked C# daemon independently returned pre-execution busy ACKs on both
+(9/30 and 10/30 respectively); every admitted request succeeded. The
+concurrent-start fixture now distinguishes that exact outcome, verifies
+rejected synthetic reads after the burst drains, and checks that the same
+daemon remains active. All other errors still fail the test. This does not
+identify the earlier macOS failure, which did not preserve stderr.
 
 ## v0.4.0 device login — published
 
