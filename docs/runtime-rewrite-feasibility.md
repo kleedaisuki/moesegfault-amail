@@ -204,6 +204,19 @@ retained, are in `.temp/rewrite-perf-current/paired-native-abi.json`.
 
 ### Follow-up: process floor, one-pass framing, and code size
 
+A direct authenticated v1 Probe (no new client process) measured **0.163 ms**
+median for Rust and **0.223 ms** for C# over 220 alternating loopback samples.
+That **0.060 ms** difference does not explain the fresh-process status medians,
+**5.38 ms** versus **21.01 ms**, on the same host. Sampled Native AOT startup
+identified `RehydrateData` (34/109 CPU samples); disabling it through the pinned
+[Native AOT target](https://github.com/dotnet/runtime/blob/v10.0.15/src/coreclr/nativeaot/BuildIntegration/Microsoft.NETCore.Native.targets#L244)
+moved work into the dynamic loader rather than removing it. Warm resident status
+improved only from 20.84 to 20.26 ms, the standard tar.gz grew 9.6%, and 40
+alternating absent-status launches with the executable's pages evicted grew
+from 64.93 to 75.59 ms median (shared libraries and OS caches could remain warm).
+The relative ELF relocation count rose from 4,363 to 164,468. Keep the current
+compiler default and the v1 framing.
+
 On the Debian 13 x64 host, a .NET 10.0.404 Native AOT process that does
 nothing took a median 4.71 ms over 90 rotating launches; one that only
 configures the same UTF-8 console and prints the version line took 5.03 ms.
