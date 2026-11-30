@@ -1,4 +1,5 @@
 name: TypeScript production Mail cutover
+run-name: TypeScript production Mail ${{ inputs.mode }}
 
 on:
   workflow_dispatch:
@@ -18,6 +19,10 @@ on:
         type: string
       reviewed_predecessor:
         description: Apply only; SHA-256 from a fresh inspection reviewed by the operator
+        required: false
+        type: string
+      reviewed_inspection:
+        description: Apply only; run ID of the successful inspection that produced this digest
         required: false
         type: string
 
@@ -44,6 +49,7 @@ jobs:
       CUTOVER_DIR: .temp/ci/rewrite-production
       CUTOVER_MODE: ${{ inputs.mode }}
       REVIEWED_PREDECESSOR: ${{ inputs.reviewed_predecessor }}
+      REVIEWED_INSPECTION: ${{ inputs.reviewed_inspection }}
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -63,11 +69,14 @@ jobs:
           import re
 
           predecessor = os.environ["REVIEWED_PREDECESSOR"]
+          inspection = os.environ["REVIEWED_INSPECTION"]
           mode = os.environ["CUTOVER_MODE"]
           if mode == "apply" and not re.fullmatch(r"[0-9a-f]{64}", predecessor):
               raise SystemExit("Apply needs the exact reviewed predecessor SHA-256")
-          if mode == "inspect" and predecessor:
-              raise SystemExit("Inspect does not take a reviewed predecessor")
+          if mode == "apply" and not re.fullmatch(r"[1-9][0-9]{0,19}", inspection):
+              raise SystemExit("Apply needs the original successful inspection run ID")
+          if mode == "inspect" and (predecessor or inspection):
+              raise SystemExit("Inspect does not take a reviewed predecessor or run")
 
           plan = json.loads(Path("infra/release/typescript-production-plan.json").read_text(encoding="utf-8"))
           if (plan.get("schema") != "amail-typescript-production-plan/v1"
@@ -94,7 +103,15 @@ jobs:
       - name: Rehearse the operation without provider credentials
         run: |
           AMAIL_REWRITE_REHEARSAL_BUNDLE="$CUTOVER_DIR/bundle" \
-            python -m unittest infra.rewrite.test_production_cutover
+            python -m unittest infra.rewrite.test_production_cutover \
+              infra.rewrite.test_cutover_journal infra.rewrite.test_cutover_admission
+      - name: Admit the reviewed inspection and prior operations
+        if: inputs.mode == 'apply'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m infra.rewrite.cutover_admission \
+            --inspection "$REVIEWED_INSPECTION" --predecessor "$REVIEWED_PREDECESSOR"
       - name: Verify the bundle and run the selected protected operation
         id: operation
         env:
@@ -153,7 +170,7 @@ jobs:
           path: ${{ env.CUTOVER_DIR }}/journal.jsonl
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
       - name: Preserve the version receipt after successful cutover
         if: ${{ success() && inputs.mode == 'apply' }}
         uses: actions/upload-artifact@v4
@@ -162,4 +179,4 @@ jobs:
           path: ${{ env.CUTOVER_DIR }}/receipt.json
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90

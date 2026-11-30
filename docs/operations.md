@@ -86,7 +86,8 @@ is manual, first-attempt only, and uses the protected `production` environment
 on trusted `main` and the existing production graph writer lock. When separately
 authorized, inspect with `mode=inspect` and `confirm=INSPECT_TYPESCRIPT_PRODUCTION`;
 review the predecessor checksum and version IDs from its journal. Apply accepts
-that exact freshly reviewed checksum, `mode=apply`,
+the exact reviewed checksum and the matching successful `reviewed_inspection`
+run ID from the same checked-out commit (within one hour), `mode=apply`,
 `confirm=APPLY_TYPESCRIPT_PRODUCTION`, and
 `freeze=FREEZE_PRODUCTION_GRAPH_WRITERS`. It replaces only existing Mail Worker
 versions, never the D1/R2 stores, migrations, public policy, Cron, Queue,
@@ -99,7 +100,11 @@ order in the plan; a failed or missing acknowledgement stops the run without
 retry or rollback. Consult the `deployment_requested` or `upload_requested`
 journal row and independently read the exact target before any subsequent
 write. An unchanged read just after timeout does not establish that a delayed
-operation cannot take effect. A completed run retains a separate serving
+operation cannot take effect. The apply gate checks the original GitHub run
+and prior operation journals while holding the writer lock; a fresh inspection
+cannot clear an unresolved earlier write. Missing or expired evidence is not a
+no-write result. Keep the original journals for a separately reviewed recovery;
+the hosted retention request is 90 days. A completed run retains a separate serving
 receipt for review and release admission; branch pushes never adopt it.
 The artifact's producer commit must remain an ancestor of trusted `main`;
 if repository integration rewrites that commit, re-admit a reachable producer.
