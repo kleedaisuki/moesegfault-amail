@@ -71,10 +71,6 @@ def load_record(path: Path = RECORD) -> dict[str, Any]:
                 and re.fullmatch(r"[a-f0-9]{64}", item["sha256"]) is not None
                 and re.fullmatch(r"sha256:[a-f0-9]{64}", item["artifact_digest"]) is not None,
                 "invalid original archive")
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=15).strip()
-    for source in value["sources"].values():
-        closure(source["source_sha"], head, INPUTS)
-    subprocess.run(["git", "diff", "--quiet", "HEAD", "--", *INPUTS], cwd=ROOT, check=True, timeout=30)
     return value
 
 
@@ -96,7 +92,10 @@ def check_source(key: str, source: dict[str, Any]) -> None:
 
 
 def admit(value: dict[str, Any]) -> None:
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=15).strip()
+    subprocess.run(["git", "diff", "--quiet", "HEAD", "--", *INPUTS], cwd=ROOT, check=True, timeout=30)
     for key, source in value["sources"].items():
+        closure(source["source_sha"], head, INPUTS)
         check_source(key, source)
     for item in value["archives"].values():
         source = value["sources"][item["source"]]
