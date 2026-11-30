@@ -79,11 +79,12 @@ def exercise(assets: Path, reference: Path, version: str, powershell: str) -> No
                 "AMAIL_CLIENT_ID": "synthetic", "PATH": str(previous_bin) + os.pathsep + os.environ.get("PATH", ""),
                 "AMAIL_INSTALL_USER_HOME": str(user), "AMAIL_INSTALL_STATE": str(home),
             }
-            environment["AMAIL_INSTALL_ORIGINAL_PATH"] = environment["PATH"]
             command(previous, environment, "config")
             before = command(previous, environment, "daemon", "status")
             environment["AMAIL_INSTALL_PREVIOUS_PID"] = str(before["pid"])
-            prefix = "Set-Variable -Name HOME -Value $env:AMAIL_INSTALL_USER_HOME -Force\n"
+            prefix = ("Set-Variable -Name HOME -Value $env:AMAIL_INSTALL_USER_HOME -Force\n"
+                      "$fixtureOriginalPath = $env:Path\n"
+                      "$ProgressPreference = 'SilentlyContinue'\n")
             if case == "success":
                 checks = r'''
 $ErrorActionPreference = 'Stop'
@@ -100,7 +101,7 @@ if ($state.pid -eq [int]$env:AMAIL_INSTALL_PREVIOUS_PID) { throw 'The previous d
 '''
                 checks += rollback + r'''
 
-if ($env:Path -cne $env:AMAIL_INSTALL_ORIGINAL_PATH) { throw 'Rollback did not restore PATH.' }
+if ($env:Path -cne $fixtureOriginalPath) { throw 'Rollback did not restore PATH.' }
 & $AMAILPreviewPrevious config | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'The previous installation no longer runs.' }
 $state = & $AMAILPreviewPrevious daemon status | ConvertFrom-Json
@@ -113,7 +114,7 @@ exit 0
             else:
                 checks = r'''
 $ErrorActionPreference = 'Stop'
-if ($AMAILPreviewBin -or $env:Path -cne $env:AMAIL_INSTALL_ORIGINAL_PATH) { throw 'An invalid package changed the selection.' }
+if ($AMAILPreviewBin -or $env:Path -cne $fixtureOriginalPath) { throw 'An invalid package changed the selection.' }
 $state = & $AMAILPreviewPrevious daemon status | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $state.pid -ne [int]$env:AMAIL_INSTALL_PREVIOUS_PID) { throw 'An invalid package stopped the previous daemon.' }
 if (Test-Path -LiteralPath (Join-Path $HOME '.amail\releases')) { throw 'An invalid checksum created an installation.' }
