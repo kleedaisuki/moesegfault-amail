@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 from dataclasses import dataclass
 import hashlib
 import json
@@ -71,14 +72,14 @@ def seed_send_state(cli: Cli) -> tuple[str, dict[str, str]]:
     receipt = {"id": "synthetic-local-mail", "idempotency_key": ACCEPTED_KEY,
                "interpretation": "past_api_acceptance_not_current_delivery",
                "schema": "amail.send-receipt.v1", "source": "local", "state": "accepted"}
-    with sqlite3.connect(cli.home / "telemetry.sqlite3") as db:
+    with closing(sqlite3.connect(cli.home / "telemetry.sqlite3")) as db, db:
         db.execute("INSERT INTO send_attempts(payload_hash,attempt_key) VALUES (?,?)", (digest, PENDING_KEY))
         db.execute("INSERT INTO send_receipts VALUES (?,?,?)", (ACCEPTED_KEY, json.dumps(receipt), 123456))
     return digest, receipt
 
 
 def assert_pending(home: Path, digest: str) -> None:
-    with sqlite3.connect(home / "telemetry.sqlite3") as db:
+    with closing(sqlite3.connect(home / "telemetry.sqlite3")) as db:
         assert db.execute("SELECT attempt_key,accepted FROM send_attempts WHERE payload_hash=?",
                           (digest,)).fetchone() == (PENDING_KEY, 0)
 

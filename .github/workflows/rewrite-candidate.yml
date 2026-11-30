@@ -219,6 +219,52 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  combined:
+    name: Isolated HTTPS journey using both checked runtime artifacts
+    needs: [native, cloudflare]
+    if: inputs.staging != 'inspect'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+          package_json_file: workers/ts/package.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: amail-native-aot-candidate-linux-x64-${{ github.sha }}
+          path: .temp/ci/rewrite/linux-candidate
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.cloudflare.outputs.artifact-id }}
+          path: .temp/ci/rewrite/workers/
+          merge-multiple: true
+      - name: Prove PKCE, protected storage, profile lease and archive semantics over HTTPS
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gnome-keyring
+          pnpm -C workers/ts install --frozen-lockfile
+          python infra/rewrite/worker_artifact.py verify
+          candidate=.temp/ci/rewrite/linux-candidate
+          (cd "$candidate" && sha256sum --check ./*.sha256 && tar -xzf ./*.tar.gz amail)
+          python infra/rewrite/combined.py --binary "$candidate/amail" \
+            --worker .temp/ci/rewrite/workers/api.mjs --migrations .temp/ci/rewrite/workers/mail-migrations
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amail-combined-runtime-journey-${{ github.sha }}
+          path: .temp/ci/rewrite/combined-result.json
+          if-no-files-found: error
+          retention-days: 14
+
   staging:
     name: Inspect or replace the existing staging Worker versions
     needs: cloudflare
@@ -308,10 +354,7 @@ jobs:
       - name: Install the exact Windows package and browser fixture
         shell: bash
         run: |
-          cd .temp/ci/rewrite/installation
-          sha256sum --check ./*.sha256
-          unzip -q ./*.zip
-          cd "$GITHUB_WORKSPACE"
+          (cd .temp/ci/rewrite/installation && sha256sum --check ./*.sha256 && unzip -q ./*.zip)
           tools=.temp/ci/rewrite/browser
           npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --package-lock=false playwright@1.51.1
           node "$tools/node_modules/playwright/cli.js" install chromium
