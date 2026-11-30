@@ -168,11 +168,12 @@ internal static class HtmlFallback
         return result.ToString();
     }
 
-    private static void Prefixed(IElement element, Lines output, List<string> links, int depth,
-        string first, string rest, bool block)
+    private static void Prefixed(INode node, Lines output, List<string> links, int depth,
+        string first, string rest, bool block, bool contentsOnly = true)
     {
         var sub = new Lines(Math.Max(1, output.Width - Measure(first)));
-        Children(element, sub, links, depth);
+        if (contentsOnly) Children(node, sub, links, depth);
+        else Visit(node, sub, links, depth);
         string[] result = sub.Finish();
         if (result.Length == 0) return;
         if (block) output.Block();
@@ -183,10 +184,14 @@ internal static class HtmlFallback
 
     private static void WriteList(IElement element, Lines output, List<string> links, int depth)
     {
-        var items = element.Children.Where(item => item.LocalName == "li").ToArray();
-        if (items.Length == 0) return;
-        output.Block();
         bool ordered = element.LocalName == "ol";
+        // html2text keeps every rendered unordered child, but only direct ordered list items.
+        INode[] children = element.ChildNodes.Where(node => ListNode(node, depth)).ToArray();
+        if (children.Length == 0) return;
+        INode[] items = ordered
+            ? children.Where(node => node is IElement { LocalName: "li" }).ToArray()
+            : children;
+        output.Block();
         if (!long.TryParse(element.GetAttribute("start"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long start))
             start = 1;
         int prefixWidth = ordered ? Math.Max(Number(start).Length, Number(unchecked(start + items.Length - 1)).Length) + 2 : 2;
@@ -194,9 +199,27 @@ internal static class HtmlFallback
         for (int i = 0; i < items.Length; i++)
         {
             string prefix = ordered ? (Number(unchecked(start + i)) + ".").PadRight(prefixWidth) : "* ";
-            Prefixed(items[i], output, links, depth, prefix, new string(' ', prefixWidth), block: false);
+            Prefixed(items[i], output, links, depth, prefix, new string(' ', prefixWidth), block: false,
+                contentsOnly: ordered);
         }
         output.Block();
+    }
+
+    private static bool ListNode(INode node, int depth)
+    {
+        if (node is IText) return true;
+        if (node is not IElement element) return false;
+        if (depth > 512) throw new InvalidDataException("HTML draft nesting is too deep");
+        return element.LocalName switch
+        {
+            "head" or "script" or "style" or "meta" or "link" or "input" or "wbr" or "hr" => false,
+            "img" => !string.IsNullOrEmpty(element.GetAttribute("src")) &&
+                !string.IsNullOrEmpty(element.GetAttribute("alt")),
+            "a" when element.HasAttribute("href") => VisibleLink(element),
+            "li" or "em" or "i" or "ins" or "strong" or "s" or "del" or "code" or
+                "h1" or "h2" or "h3" or "h4" or "pre" or "sup" or "br" => true,
+            _ => element.ChildNodes.Any(child => ListNode(child, depth + 1))
+        };
     }
 
     private static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);

@@ -219,6 +219,51 @@ def compare_preformatted_tabs(old: Cli, new: Cli) -> None:
     print("PASS HTML-only draft preformatted tabs, display widths, line breaks and wrap")
 
 
+def compare_html_lists(old: Cli, new: Cli) -> None:
+    cases = (
+        ("wrapped", "<ul><div><li>One</li></div><li>Two</li></ul>", "* One\n* Two\n"),
+        ("text", "<ul>Intro<li>One</li>between<li>Two</li>tail</ul>",
+         "* Intro\n* One\n* between\n* Two\n* tail\n"),
+        ("sibling", "<ul><li>One</li><ul><li>Nested</li></ul><li>Two</li></ul>",
+         "* One\n* * Nested\n* Two\n"),
+        ("styled", "<ul><strong>Alpha</strong><li>One</li></ul>", "* **Alpha**\n* One\n"),
+        ("blocks", "<ul><div>Alpha<p>Beta</p>Gamma</div><li>One</li></ul>",
+         "* Alpha\n  \n  Beta\n  \n  Gamma\n* One\n"),
+        ("spacing", "<ul> \n<!-- comment --><li></li><script>hidden</script><li>One</li> \n</ul>",
+         "* One\n"),
+        ("optional", "<ul><li>One<li>Two</ul>", "* One\n* Two\n"),
+        ("nested", "<ul><li>One<ul><li>Nested</li></ul></li><li>Two</li></ul>",
+         "* One\n  \n  * Nested\n* Two\n"),
+        ("ordered", "<ol>Intro<div><li>Hidden</li></div><li>One</li><ol><li>Hidden</li></ol><li>Two</li></ol>",
+         "1. One\n2. Two\n"),
+        ("hidden-context", "A<ul><script>hidden</script></ul>B", "AB\n"),
+        ("comment-context", "A<ul><!-- comment --></ul>B", "AB\n"),
+        ("empty-context", "A<ul></ul>B", "AB\n"),
+        ("empty-item-context", "A<ul><li></li></ul>B", "A\n\nB\n"),
+        ("space-context", "A<ul> </ul>B", "A\n\nB\n"),
+        ("ordered-filter-context", "A<ol><span>x</span></ol>B", "A\n\nB\n"),
+    )
+    draft = old.home / "html-lists"
+    draft.mkdir()
+    (draft / "manifest.toml").write_text(
+        'version=1\nfrom="a@example.test"\nto=["b@example.test"]\nsubject="List fallback"\n',
+        encoding="utf-8",
+    )
+    for index, cli in enumerate((old, new)):
+        try:
+            for name, html, expected in cases:
+                original = html.encode("utf-8")
+                (draft / "body.html").write_bytes(original)
+                archive = old.home / f"html-list-{index}-{name}.zip"
+                assert cli.json("pack", str(draft), "--out", str(archive))["packed"]
+                with ZipFile(archive) as packed:
+                    assert packed.read("body.txt") == expected.encode("utf-8"), name
+                    assert packed.read("body.html") == original
+        finally:
+            cli.stop()
+    print("PASS HTML-only draft retains malformed unordered-list content and legacy ordered-list filtering")
+
+
 def check_unix_path_boundary(cli: Cli) -> None:
     if sys.platform not in ("linux", "darwin"):
         return
@@ -306,6 +351,7 @@ def main() -> None:
         compare_offline(old, new, args.candidate_version)
         compare_handoff(old, new)
         compare_preformatted_tabs(old, new)
+        compare_html_lists(old, new)
     if sys.platform in ("linux", "darwin"):
         for executable in (old_exe, new_exe):
             with tempfile.TemporaryDirectory(prefix="unix-argv-", dir=scratch) as directory:
