@@ -97,6 +97,7 @@ export default class Fixture extends MailApi {
     const displayedRecipient = '"person, family"@example.test';
     const text = "A界🙂".repeat(12_000);
     const attachment = Buffer.from([1, 2, 3, 4, 5]);
+    const encodedAttachment = attachment.subarray(0, 2).toString("base64") + attachment.subarray(2).toString("base64");
     const mime = [
       `From:\tFixture <${sender}>`, `To:\t${displayedRecipient}`, "Subject:\tIntegration fixture",
       "Message-ID: <integration-fixture@example.test>", "MIME-Version: 1.0",
@@ -105,7 +106,7 @@ export default class Fixture extends MailApi {
       "Content-Transfer-Encoding: 8bit", "", text,
       "--fixture", "Content-Type: application/octet-stream",
       'Content-Disposition: attachment; filename="sample.bin"',
-      "Content-Transfer-Encoding: base64", "", attachment.toString("base64"), "--fixture--", "",
+      "Content-Transfer-Encoding: base64", "", encodedAttachment, "--fixture--", "",
     ].join("\r\n");
 
     const delivered = await deliver(mime);
@@ -156,11 +157,11 @@ export default class Fixture extends MailApi {
     assert.equal(new TextDecoder().decode(zip["body.txt"]), text);
     assert.deepEqual(Buffer.from(zip["assets/1-sample.bin"]), attachment);
 
-    const deliverHtml = (subject, id, html) => deliver([
+    const deliverMime = (subject, id, type, body) => deliver([
       `From: ${sender}`, `To: ${recipient}`, `Subject: ${subject}`,
-      `Message-ID: <${id}@example.test>`, "MIME-Version: 1.0", "Content-Type: text/html; charset=utf-8",
-      "", html,
+      `Message-ID: <${id}@example.test>`, "MIME-Version: 1.0", `Content-Type: ${type}`, "", body,
     ].join("\r\n"));
+    const deliverHtml = (subject, id, html) => deliverMime(subject, id, "text/html; charset=utf-8", html);
     const htmlOnly = await deliverHtml("HTML-only linked text", "linked-text",
       '<p>A<a href="https://example.test/"> \r\n </a>B</p>');
     assert.equal(htmlOnly.status, 200, await htmlOnly.text());
@@ -189,6 +190,18 @@ export default class Fixture extends MailApi {
     const tableZip = unzipSync(new Uint8Array(await tableArchive.arrayBuffer()));
     assert.equal(new TextDecoder().decode(tableZip["body.html"]),
       '<p>A<a href="https://example.test" rel="noopener noreferrer"></a></p><table></table>B<p></p>');
+
+    const emptyMultipart = await deliverMime("Empty multipart", "empty-multipart", 'multipart/mixed; boundary="empty"',
+      "Preamble\r\n--empty--\r\n");
+    assert.equal(emptyMultipart.status, 200, await emptyMultipart.text());
+    const emptyRow = await db.prepare(`SELECT id,attachment_count FROM messages WHERE owner_iss=?1
+      AND owner_sub=?2 AND subject='Empty multipart'`).bind(issuer, owner).first();
+    assert.equal(emptyRow.attachment_count, 0);
+    const emptyArchive = await access(`/v1/messages/${emptyRow.id}/archive`, { session });
+    assert.equal(emptyArchive.status, 200);
+    const emptyZip = unzipSync(new Uint8Array(await emptyArchive.arrayBuffer()));
+    assert.deepEqual(Object.keys(emptyZip).sort(), ["body.txt", "manifest.toml"]);
+    assert.equal(emptyZip["body.txt"].length, 0);
 
     const generation = () => db.prepare("SELECT generation FROM search_generations WHERE owner_iss=?1 AND owner_sub=?2")
       .bind(issuer, owner).first("generation");

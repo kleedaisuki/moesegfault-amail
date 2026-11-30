@@ -313,7 +313,9 @@ function multipart(body: Bytes, token: string): {preamble: Bytes; children: Byte
       }
       if (start !== undefined) children.push(body.subarray(start, end));
       else preamble = body.subarray(0, end);
-      if (body[line + boundary.length] === 45 && body[line + boundary.length + 1] === 45) {
+      // mailparse starts a child after the first delimiter's LF, even when
+      // that delimiter is closed. Later closed delimiters terminate children.
+      if (start !== undefined && body[line + boundary.length] === 45 && body[line + boundary.length + 1] === 45) {
         return {preamble, children};
       }
       if (lf === body.length) return {preamble, children};
@@ -406,8 +408,21 @@ export function mimeBody(part: MimePart): Bytes {
   const encoding = header(part, "content-transfer-encoding")?.toLowerCase();
   switch (encoding) {
     case "base64": {
-      const encoded = latin1(part.body).replace(/[\t\n\v\f\r ]/g, "");
-      return Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+      // mailparse requires complete padded quanta, but permits successive
+      // padded strings and nonzero trailing bits in each one.
+      const encoded = latin1(part.body).replace(/[\t\n\f\r ]/g, "");
+      if (encoded.length % 4 !== 0) throw new Error("invalid_mime");
+      let start = 0, decoded = "";
+      for (let padding = encoded.indexOf("="); padding >= 0; padding = encoded.indexOf("=", start)) {
+        const remainder = (padding - start) % 4;
+        const end = remainder === 2 && encoded[padding + 1] === "=" ? padding + 2 :
+          remainder === 3 ? padding + 1 : -1;
+        if (end < 0) throw new Error("invalid_mime");
+        decoded += atob(encoded.slice(start, end));
+        start = end;
+      }
+      decoded += atob(encoded.slice(start));
+      return Uint8Array.from(decoded, c => c.charCodeAt(0));
     }
     case "quoted-printable": return quotedPrintable(part.body);
     default: return part.body;

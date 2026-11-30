@@ -8,6 +8,52 @@ const compiled = await build({entryPoints: ["src/archive.ts"], bundle: true, wri
 const {inboundArchive, parseDraft} = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].contents).toString("base64")}`);
 const text = (bytes) => Buffer.from(bytes).toString("utf8");
 
+test("empty multipart containers retain legacy child defaults without phantom container assets", async () => {
+  for (const kind of ["mixed", "alternative", "related", "digest"]) {
+    for (const preamble of ["", "Preamble\r\n"]) {
+      const source = `Content-Type: multipart/${kind}; boundary=test\r\n\r\n${preamble}--test--\r\n`;
+      const result = await inboundArchive(strToU8(source), "empty-part", "2026-10-03T00:00:00Z");
+      const files = unzipSync(result.archive);
+      assert.equal(result.bodyText, "", kind);
+      assert.equal(result.hasText, true, kind);
+      assert.equal(result.hasHtml, false, kind);
+      assert.equal(text(files["body.txt"]), "", kind);
+      const manifest = parseToml(text(files["manifest.toml"]));
+      assert.deepEqual(manifest.assets.map(asset => ({...asset})), result.metadata.attachments.map(({cid, ...asset}) =>
+        cid === null ? asset : {...asset, cid}), kind);
+      if (kind === "digest") {
+        assert.equal(result.metadata.attachments.length, 1);
+        assert.equal(result.metadata.attachments[0].content_type, "message/rfc822");
+        assert.equal(files["assets/1-part-1"].length, 0);
+      } else {
+        assert.deepEqual(result.metadata.attachments, []);
+        assert.deepEqual(Object.keys(files), ["manifest.toml", "body.txt"]);
+      }
+    }
+  }
+  const eof = await inboundArchive(strToU8("Content-Type: multipart/mixed; boundary=test\r\n\r\n--test--"),
+    "delimiter-eof", "2026-10-03T00:00:00Z");
+  assert.equal(eof.metadata.attachments[0].content_type, "multipart/mixed", "no LF means no child was opened");
+});
+
+test("MIME base64 requires padded quanta while retaining concatenated strings and trailing bits", async () => {
+  const decode = (body) => inboundArchive(strToU8("Content-Type: text/plain; charset=utf-8\r\n" +
+    "Content-Transfer-Encoding: base64\r\n\r\n" + body), "encoded-body", "2026-10-03T00:00:00Z");
+  for (const [body, expected] of [
+    ["", ""], ["SGVsbG8=", "Hello"], ["QUJD", "ABC"], ["QR==", "A"], ["QUJ=", "AB"],
+    ["QQ==Qg==", "AB"], ["QQ==QkNE", "ABCD"], ["QUI=Qw==", "ABC"],
+    ["QQ==\r\nQg==", "AB"], ["SGVs\t\n\f\r bG8=", "Hello"],
+  ]) {
+    const result = await decode(body);
+    assert.equal(result.bodyText, expected, JSON.stringify(body));
+    assert.equal(text(unzipSync(result.archive)["body.txt"]), expected);
+    assert.deepEqual(result.metadata.attachments, []);
+  }
+  for (const body of ["SGVsbG8", "QQ", "QQ=", "Q", "QQ===", "=QQ=", "====", "Q=JD", "SGVs\vbG8=", "SGVs!bG8="]) {
+    await assert.rejects(decode(body), undefined, JSON.stringify(body));
+  }
+});
+
 test("inbound MIME retains first bodies and exact inline assets and validated reply context", async () => {
   const bytes = strToU8([
     'From: =?utf-8?Q?Caf=C3=A9?= <author@example.org>',
