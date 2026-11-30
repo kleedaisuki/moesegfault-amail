@@ -298,14 +298,18 @@ def runtime_metadata(api: Cloudflare, role: Role, version: str, runtime: dict[st
     return {key: metadata.get(key, runtime.get(key)) for key in keys}
 
 
-def check_uploaded_module(value: dict[str, Any], version: str, body: dict[str, Any]) -> None:
+def module_matches(value: dict[str, Any], version: str, body: dict[str, Any]) -> bool:
     modules = value.get("modules")
     module = body["modules"][0]
-    if (value.get("id") != version or value.get("main_module") != body["main_module"]
-            or not isinstance(modules, list) or len(modules) != 1 or not isinstance(modules[0], dict)
-            or modules[0].get("name") != module["name"]
-            or modules[0].get("content_type") not in ("application/javascript+module", "text/javascript+module")
-            or modules[0].get("content_base64") != module["content_base64"]):
+    return (value.get("id") == version and value.get("main_module") == body["main_module"]
+            and isinstance(modules, list) and len(modules) == 1 and isinstance(modules[0], dict)
+            and modules[0].get("name") == module["name"]
+            and modules[0].get("content_type") in ("application/javascript+module", "text/javascript+module")
+            and modules[0].get("content_base64") == module["content_base64"])
+
+
+def check_uploaded_module(value: dict[str, Any], version: str, body: dict[str, Any]) -> None:
+    if not module_matches(value, version, body):
         raise StageError("uploaded_module_not_tested_bytes")
 
 
@@ -576,6 +580,11 @@ def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool)
         bindings, _ = contracts[name]
         runtime = runtimes[name]
         body = upload_body(role, previous[name], bindings, runtime, checked_module(role, sums), source)
+        active = previous[name].version_id
+        if module_matches(api.uploaded_module(name, active), active, body):
+            candidates[name] = active
+            journal.emit("version_reused", role=name, version_id=active)
+            continue
         journal.emit("upload_requested", role=name)
         version = api.upload(name, body)
         journal.emit("upload_returned", role=name, version_id=version)
@@ -583,7 +592,8 @@ def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool)
         candidates[name] = version
 
     current = previous.copy()
-    activate(api, journal, names, current, candidates, names, source["run_id"])
+    changed = tuple(name for name in names if candidates[name] != current[name].version_id)
+    activate(api, journal, names, current, candidates, changed, source["run_id"])
     verify_graph(api, journal, scope, roles, current, domains, topology, queues, catalog)
 
 

@@ -256,9 +256,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends gnome-keyring
           pnpm -C workers/ts install --frozen-lockfile
           python infra/rewrite/worker_artifact.py verify
-          candidate=.temp/ci/rewrite/linux-candidate
-          (cd "$candidate" && sha256sum --check ./*.sha256 && tar -xzf ./*.tar.gz amail)
-          python infra/rewrite/combined.py --binary "$candidate/amail" \
+          python infra/rewrite/native_artifact.py install linux-x64 0.4.0 .temp/ci/rewrite/linux-candidate .temp/ci/rewrite/installed-linux
+          python infra/rewrite/combined.py --binary .temp/ci/rewrite/installed-linux/amail \
             --worker .temp/ci/rewrite/workers/api.mjs --migrations .temp/ci/rewrite/workers/mail-migrations
       - name: Show bounded synthetic fixture diagnostics
         if: failure()
@@ -416,7 +415,7 @@ jobs:
       - name: Install the exact Windows package and browser fixture
         shell: bash
         run: |
-          (cd .temp/ci/rewrite/installation && sha256sum --check ./*.sha256 && unzip -q ./*.zip)
+          python infra/rewrite/native_artifact.py install win-x64 0.4.0 .temp/ci/rewrite/installation .temp/ci/rewrite/installed-windows
           tools=.temp/ci/rewrite/browser
           npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --package-lock=false playwright@1.51.1
           node "$tools/node_modules/playwright/cli.js" install chromium
@@ -438,7 +437,7 @@ jobs:
           STAGING_E2E_USERNAME: ${{ secrets.STAGING_E2E_USERNAME }}
           STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
         run: |
-          node scripts/staging_device_journey.mjs --binary .temp/ci/rewrite/installation/amail.exe \
+          node scripts/staging_device_journey.mjs --binary .temp/ci/rewrite/installed-windows/amail.exe \
             --browser-module .temp/ci/rewrite/browser/node_modules/playwright/index.mjs \
             --output .temp/ci/rewrite/staging-journey
       - name: Require that the same versions served the whole journey

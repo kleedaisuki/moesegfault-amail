@@ -44,7 +44,35 @@ def package(rid: str, version: str, staged: Path, assets: Path) -> None:
                 payload.add(source, arcname=name, recursive=False)
     with archive.open("rb") as payload:
         digest = hashlib.file_digest(payload, "sha256").hexdigest()
-    (assets / f"{archive.name}.sha256").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+    (assets / f"{archive.name}.sha256").write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
+
+
+def install(rid: str, version: str, assets: Path, output: Path) -> None:
+    """Restore only the verified executable, accepting either checksum line ending."""
+    executable = "amail.exe" if rid == "win-x64" else "amail"
+    archive = assets / f"amail-v{version}-{ASSETS[rid][0]}"
+    checksum = archive.with_name(archive.name + ".sha256")
+    if (archive.is_symlink() or not archive.is_file() or archive.stat().st_size > 128 * 1024 * 1024
+            or checksum.is_symlink() or not checksum.is_file() or checksum.stat().st_size > 256):
+        raise ValueError("native package or checksum is missing or oversized")
+    with archive.open("rb") as payload:
+        digest = hashlib.file_digest(payload, "sha256").hexdigest()
+    if checksum.read_text(encoding="ascii").splitlines() != [f"{digest}  {archive.name}"]:
+        raise ValueError("native archive does not match its producer checksum")
+    output.mkdir(parents=True, exist_ok=False)
+    binary = output / executable
+    if rid == "win-x64":
+        with zipfile.ZipFile(archive) as payload:
+            binary.write_bytes(payload.read(executable))
+    else:
+        with tarfile.open(archive, "r:gz") as payload:
+            entry = payload.getmember(executable)
+            data = payload.extractfile(entry) if entry.isfile() else None
+            if data is None:
+                raise ValueError("native executable is not a regular tar entry")
+            with data, binary.open("wb") as target:
+                shutil.copyfileobj(data, target)
+    binary.chmod(0o755)
 
 
 def main() -> None:
@@ -59,11 +87,18 @@ def main() -> None:
     packaging.add_argument("version", choices=("0.4.0",))  # v0.4.0 wire parity candidate, not a published tag.
     packaging.add_argument("staged", type=Path)
     packaging.add_argument("assets", type=Path)
+    installing = tasks.add_parser("install")
+    installing.add_argument("rid", choices=ASSETS)
+    installing.add_argument("version", choices=("0.4.0",))
+    installing.add_argument("assets", type=Path)
+    installing.add_argument("output", type=Path)
     args = parser.parse_args()
     if args.task == "stage":
         stage(args.rid, args.publish, args.output)
-    else:
+    elif args.task == "package":
         package(args.rid, args.version, args.staged, args.assets)
+    else:
+        install(args.rid, args.version, args.assets, args.output)
 
 
 if __name__ == "__main__":

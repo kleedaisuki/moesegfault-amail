@@ -38,6 +38,7 @@ class Provider:
         self.deployments: list[str] = []
         self.reads = 0
         self.stale_predecessor = self.corrupted_upload = self.ambiguous = False
+        self.active_matches = False
 
     def serving(self, role: str) -> staging.Pin:
         assert role == ROLE
@@ -72,7 +73,14 @@ class Provider:
         return NEXT.version_id
 
     def uploaded_module(self, role: str, version: str) -> dict[str, Any]:
-        assert role == ROLE and version == NEXT.version_id
+        assert role == ROLE
+        if version == OLD.version_id:
+            contents = MODULE if self.active_matches else b"export default {};"
+            return {"id": version, "main_module": f"{ROLE}.mjs", "modules": [{
+                "name": f"{ROLE}.mjs", "content_type": "application/javascript+module",
+                "content_base64": base64.b64encode(contents).decode("ascii"),
+            }]}
+        assert version == NEXT.version_id
         # A response carrying different bytes cannot become active.
         module = self.upload_body["modules"][0].copy()
         if self.corrupted_upload:
@@ -146,6 +154,13 @@ class StagingTests(unittest.TestCase):
             self.run_candidate()
         self.assertEqual(self.provider.uploads, [ROLE])
         self.assertEqual(self.provider.deployments, [])
+
+    def test_already_serving_checked_bytes_do_not_require_new_versions(self) -> None:
+        self.provider.active_matches = True
+        self.run_candidate()
+        self.assertEqual(self.provider.uploads, [])
+        self.assertEqual(self.provider.deployments, [])
+        self.assertEqual(self.milestones()[-2:], ["version_reused", "deployment_verified"])
 
     def test_acceptance_requires_the_same_run_and_serving_version(self) -> None:
         self.run_candidate()
