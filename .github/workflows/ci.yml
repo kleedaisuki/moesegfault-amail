@@ -130,6 +130,30 @@ jobs:
       scope: ${{ inputs.rewrite_scope }}
     secrets: inherit
 
+  rewrite-staging-mime-diagnose:
+    name: Read back the failed staging MIME fixture
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.target == 'rewrite-staging' &&
+      inputs.confirm == 'INSPECT_AMAIL_STAGING_MIME_46479817756' &&
+      github.ref == 'refs/heads/codex/runtime-rewrite'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: staging
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify only the known fixture route and D1 aggregate
+        env:
+          STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_EMAIL_ROUTING_TOKEN: ${{ secrets.CF_EMAIL_ROUTING_TOKEN }}
+          CLOUDFLARE_ZONE_ID: 6edff81c6ed02f412e70868076411a5e
+        run: python3 infra/tests/staging_mime_diagnose.py
+
   device-backend:
     name: Device-code backend release
     permissions:
