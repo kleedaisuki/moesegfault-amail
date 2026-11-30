@@ -787,7 +787,7 @@ def witness_coordinates(confirmation: str) -> dict[str, str]:
     source = WITNESS_PRODUCER["source_sha"]
     choice = confirmation.removesuffix(f"_{run}")
     choices = {f"WITNESS_AMAIL_TYPESCRIPT_{scope}" for scope in ("MAIL", "INBOUND", "SEND", "RUST")}
-    if choice not in choices and confirmation != "RUN_AMAIL_SPLIT_STAGING":
+    if choice not in choices and confirmation not in {"RUN_AMAIL_SPLIT_STAGING", "RUN_AMAIL_STANDALONE_STAGING"}:
         raise StageError("staging_witness_confirmation_required_for_current_artifact")
     executable = RUST_WINDOWS_SHA256 if choice == "WITNESS_AMAIL_TYPESCRIPT_RUST" else WITNESS_WINDOWS_SHA256
     return {"run": run, "source": source, "windows_sha256": executable,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ REQUIRED_JOBS = {
     "Isolated HTTPS journey using both checked runtime artifacts",
     "Exercise the shipped Windows executable on the new staging runtime",
 }
+STAGING_PINS = {"WITNESS_PRODUCER", "WITNESS_MANIFEST_SHA256"}
 
 
 def digest(path: Path) -> str:
@@ -48,6 +50,22 @@ def github(path: str) -> dict[str, Any]:
     return json.loads(result)
 
 
+def original_staging(sha: str) -> dict[str, Any]:
+    # Read the pins from the accepted checkout, not today's staging epoch.
+    raw = subprocess.check_output(["git", "show", f"{sha}:infra/rewrite/staging.py"], cwd=ROOT, timeout=30)
+    pins: dict[str, Any] = {}
+    for node in ast.parse(raw).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if name in STAGING_PINS:
+                if name in pins:
+                    raise ValueError("ambiguous historical staging pin")
+                pins[name] = ast.literal_eval(node.value)
+    if pins.keys() != STAGING_PINS:
+        raise ValueError("missing historical staging pins")
+    return pins["WITNESS_PRODUCER"] | {"manifest_sha256": pins["WITNESS_MANIFEST_SHA256"]}
+
+
 def admit_source(run: str, evidence: Path) -> None:
     if re.fullmatch(r"[1-9][0-9]{0,19}", run) is None:
         raise ValueError("invalid original split candidate run")
@@ -65,18 +83,19 @@ def admit_source(run: str, evidence: Path) -> None:
     passed = {job["name"].rsplit(" / ", 1)[-1] for job in jobs if job["conclusion"] == "success"}
     if listing["total_count"] != len(jobs) or not REQUIRED_JOBS <= passed:
         raise ValueError("the original run did not pass platform, HTTPS and live staging checks")
-    # Do not relabel an old live witness with the current staging pins.
-    for args in (("merge-base", "--is-ancestor", sha, "HEAD"),
-                 ("diff", "--quiet", sha, "HEAD", "--", "infra/rewrite/staging.py")):
-        subprocess.run(["git", *args], cwd=ROOT, timeout=30, check=True)
+    subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], cwd=ROOT, timeout=30, check=True)
+    original_site = subprocess.check_output(["git", "show", f"{sha}:site/package.json"], cwd=ROOT, timeout=30)
+    version = json.loads(original_site)["version"]
+    archive_name("linux-x64", version, "split")
     source = {"kind": "hosted", "source_sha": sha, "run_id": run, "run_attempt": "1"}
     evidence.parent.mkdir(parents=True, exist_ok=True)
-    evidence.write_text(json.dumps(source), encoding="utf-8")
+    evidence.write_text(json.dumps({"candidate": source, "staging_worker": original_staging(sha)}), encoding="utf-8")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-        print(f"run={run}\nsha={sha}", file=output)
+        print(f"run={run}\nsha={sha}\nversion={version}", file=output)
 
 
-def assemble(artifacts: Path, version: str, output: Path, scratch: Path, source: dict[str, Any]) -> None:
+def assemble(artifacts: Path, version: str, output: Path, scratch: Path, evidence: dict[str, Any]) -> None:
+    source = evidence["candidate"]
     if source.get("kind") != "hosted" or source.get("run_attempt") != "1":
         raise ValueError("the split preview requires first-attempt hosted evidence")
     sha = source["source_sha"]
@@ -97,8 +116,7 @@ def assemble(artifacts: Path, version: str, output: Path, scratch: Path, source:
         raise ValueError("split preview acceptance differs from the checked run")
 
     record = {"schema": "amail-native-aot-split-preview/v1", "publication": "unpublished-preview",
-              "candidate": source, "version": version, "staging_worker": WITNESS_PRODUCER | {
-                  "manifest_sha256": WITNESS_MANIFEST_SHA256}}
+              "candidate": source, "version": version, "staging_worker": evidence["staging_worker"]}
     packages: dict[str, Any] = {}
     streams: list[Path] = []
     with tempfile.TemporaryDirectory(prefix="split-preview-", dir=scratch) as temporary:
@@ -148,8 +166,11 @@ def main() -> None:
         parser.error("--version, --artifacts and --output are required for assembly")
     if not args.output.resolve().is_relative_to(scratch):
         parser.error("output must stay within the project .temp")
-    assemble(args.artifacts, args.version, args.output, scratch,
-             load(args.evidence) if args.evidence else provenance())
+    evidence = load(args.evidence) if args.evidence else {
+        "candidate": provenance(),
+        "staging_worker": WITNESS_PRODUCER | {"manifest_sha256": WITNESS_MANIFEST_SHA256},
+    }
+    assemble(args.artifacts, args.version, args.output, scratch, evidence)
 
 
 if __name__ == "__main__":
