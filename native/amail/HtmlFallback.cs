@@ -126,11 +126,12 @@ internal static class HtmlFallback
     private static void Linked(IElement element, Lines output, List<string> links, int depth)
     {
         string? href = element.GetAttribute("href");
-        if (href is null || !VisibleLink(element))
+        if (href is null)
         {
             Children(element, output, links, depth);
             return;
         }
+        if (!VisibleLink(element)) return;
         links.Add(href);
         int reference = links.Count;
         output.Text("[");
@@ -140,18 +141,27 @@ internal static class HtmlFallback
 
     private static bool VisibleLink(IElement root)
     {
-        var pending = new Stack<INode>();
-        pending.Push(root);
-        while (pending.TryPop(out var node))
+        // html2text tests the projected children shallowly: a whitespace text
+        // child is empty, but a container retaining that text is not.
+        foreach (var node in root.ChildNodes)
         {
             if (node is IText text && !string.IsNullOrWhiteSpace(text.Data)) return true;
             if (node is IElement element)
             {
-                if (element.LocalName is "script" or "style" or "head") continue;
-                if (element.LocalName == "img" && !string.IsNullOrEmpty(element.GetAttribute("src")) &&
-                    !string.IsNullOrEmpty(element.GetAttribute("alt"))) return true;
+                if (element.LocalName is "script" or "style" or "head" or "link" or "meta" or "hr" or "input" or "wbr" or "br") continue;
+                if (element.LocalName == "img")
+                {
+                    if (!string.IsNullOrEmpty(element.GetAttribute("src")) &&
+                        !string.IsNullOrWhiteSpace(element.GetAttribute("alt"))) return true;
+                    continue;
+                }
+                if (element.LocalName == "ol")
+                {
+                    if (element.Children.Any(child => child.LocalName == "li")) return true;
+                    continue;
+                }
+                if (element.ChildNodes.Any(child => ListNode(child, 0))) return true;
             }
-            foreach (var child in node.ChildNodes) pending.Push(child);
         }
         return false;
     }

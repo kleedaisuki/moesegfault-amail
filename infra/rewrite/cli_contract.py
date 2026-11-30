@@ -264,6 +264,49 @@ def compare_html_lists(old: Cli, new: Cli) -> None:
     print("PASS HTML-only draft retains malformed unordered-list content and legacy ordered-list filtering")
 
 
+def compare_html_links(old: Cli, new: Cli) -> None:
+    reference = "\n\n[1]: https://example.test\n"
+    cases = (
+        ("space", 'A<a href="https://example.test"> \n </a>B', "AB\n"),
+        ("empty", 'A<a href="https://example.test"></a>B', "AB\n"),
+        ("nbsp", 'A<a href="https://example.test">&nbsp;</a>B', "AB\n"),
+        ("no-href", "A<a> \n </a>B", "A B\n"),
+        ("text", 'A<a href="https://example.test"> Link </a>B', "A[ Link ][1]B" + reference),
+        ("span-space", 'A<a href="https://example.test"><span> </span></a>B', "A[ ][1]B" + reference),
+        ("strong-space", 'A<a href="https://example.test"><strong> </strong></a>B',
+         "A[** **][1]B" + reference),
+        ("strong-empty", 'A<a href="https://example.test"><strong></strong></a>B', "AB\n"),
+        ("span-empty", 'A<a href="https://example.test"><span></span></a>B', "AB\n"),
+        ("hidden", 'A<a href="https://example.test"><script>hidden</script></a>B', "AB\n"),
+        ("nested-text", 'A<a href="https://example.test"><span><b>Text</b></span></a>B',
+         "A[Text][1]B" + reference),
+        ("break", 'A<a href="https://example.test"><br></a>B', "AB\n"),
+        ("image-space", 'A<a href="https://example.test"><img src="x" alt=" "></a>B', "AB\n"),
+        ("empty-block", 'A<a href="https://example.test"><div></div></a>B', "AB\n"),
+        ("space-block", 'A<a href="https://example.test"><div> </div></a>B', "A[\n][1]B" + reference),
+        ("span-break", 'A<a href="https://example.test"><span><br></span></a>B', "A[\n][1]B" + reference),
+    )
+    draft = old.home / "html-links"
+    draft.mkdir()
+    (draft / "manifest.toml").write_text(
+        'version=1\nfrom="a@example.test"\nto=["b@example.test"]\nsubject="Link fallback"\n',
+        encoding="utf-8",
+    )
+    for index, cli in enumerate((old, new)):
+        try:
+            for name, html, expected in cases:
+                original = html.encode("utf-8")
+                (draft / "body.html").write_bytes(original)
+                archive = old.home / f"html-link-{index}-{name}.zip"
+                assert cli.json("pack", str(draft), "--out", str(archive))["packed"]
+                with ZipFile(archive) as packed:
+                    assert packed.read("body.txt") == expected.encode("utf-8"), name
+                    assert packed.read("body.html") == original
+        finally:
+            cli.stop()
+    print("PASS HTML-only draft preserves shallow empty-anchor projection and href-less whitespace")
+
+
 def check_unix_path_boundary(cli: Cli) -> None:
     if sys.platform not in ("linux", "darwin"):
         return
@@ -352,6 +395,7 @@ def main() -> None:
         compare_handoff(old, new)
         compare_preformatted_tabs(old, new)
         compare_html_lists(old, new)
+        compare_html_links(old, new)
     if sys.platform in ("linux", "darwin"):
         for executable in (old_exe, new_exe):
             with tempfile.TemporaryDirectory(prefix="unix-argv-", dir=scratch) as directory:
