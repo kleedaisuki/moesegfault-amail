@@ -89,18 +89,30 @@ export class EmbeddingDeferred extends Error {
   }
 }
 
+function providerField(source: unknown, name: string): unknown {
+  // Serde's JSON struct decoder also supports its positional form.
+  if (Array.isArray(source)) return source.length === 1 ? source[0] : undefined;
+  if (source && typeof source === "object" && Object.hasOwn(source, name)) return (source as Record<string, unknown>)[name];
+  return undefined;
+}
+
 function normalize(body: unknown): number[] {
-  const result = body as { data?: { embedding?: unknown }[] } | undefined;
-  const values = Array.isArray(result?.data) ? result.data[0]?.embedding : null;
-  if (!Array.isArray(values) || values.length !== VECTOR_DIMENSIONS) throw new ProviderFailure("provider_malformed");
-  let squares = 0;
-  for (const value of values as unknown[]) {
-    if (typeof value !== "number" || !Number.isFinite(value)) throw new ProviderFailure("provider_malformed");
-    squares += value * value;
+  const data = providerField(body, "data");
+  if (!Array.isArray(data) || data.length === 0) throw new ProviderFailure("provider_malformed");
+  let values: number[] = [];
+  for (const [index, current] of data.entries()) {
+    const embedding = providerField(current, "embedding");
+    if (!Array.isArray(embedding) || !embedding.every(value => typeof value === "number" && Number.isFinite(value))) {
+      throw new ProviderFailure("provider_malformed");
+    }
+    if (index === 0) values = embedding as number[];
   }
+  if (values.length !== VECTOR_DIMENSIONS) throw new ProviderFailure("provider_malformed");
+  let squares = 0;
+  for (const value of values) squares += value * value;
   const norm = Math.sqrt(squares);
   if (!Number.isFinite(norm) || norm <= 1e-12) throw new ProviderFailure("provider_malformed");
-  return values.map((value: number) => Math.fround(value / norm));
+  return values.map(value => Math.fround(value / norm));
 }
 
 function failure(status: number): FailureCode {

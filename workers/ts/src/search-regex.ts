@@ -4,7 +4,7 @@ import { extraCaseFolds, isUnicodeWord, perlClass, scalarRanges, unicodeClass, t
 export type Predicate = (value: string) => boolean;
 
 const whitespace = /\p{White_Space}/u;
-const punctuation = /^[!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~]$/;
+const asciiClasses = new Set("alnum alpha ascii blank cntrl digit graph lower print punct space upper word xdigit".split(" "));
 const hex = /^[0-9a-f]+$/i;
 const asciiWord = (point: number): boolean =>
   point >= 48 && point <= 57 || point >= 65 && point <= 90 || point === 95 || point >= 97 && point <= 122;
@@ -33,9 +33,29 @@ function program(compiled: RE2JS): Program {
   if (!Array.isArray(prog.inst) || !Number.isInteger(prog.start) || !prog.inst.every(inst => inst.op >= Op.Alt && inst.op <= Op.AnyNotNl)) {
     throw new Error("unexpected re2js instruction layout");
   }
-  const cost = prog.inst.reduce((size, inst) => size + 32 + inst.runes.byteLength, 0);
+  const cost = prog.inst.reduce((size, inst) => size + 32 + (inst.op === Op.Rune && inst.runes.length > 2 ? inst.runes.byteLength : 0), 0);
   if (cost > 1 << 20) throw new Error("regex program exceeds limit");
   return prog;
+}
+
+function boundedDfa(compiled: RE2JS): Predicate {
+  const re2 = compiled.re2();
+  const getDfa = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(re2), "dfa")?.get;
+  if (!getDfa) throw new Error("unsupported re2js lazy DFA");
+  let initialized = false;
+  // Preserve native RE2's fast literal, prefilter and one-pass choices.
+  // Bound only the DFA actually used by the pattern, not an eager duplicate.
+  Object.defineProperty(re2, "dfa", {
+    get(): typeof re2.dfa {
+      const dfa = getDfa.call(re2) as typeof re2.dfa;
+      if (!initialized) {
+        dfa.maxMem = dfa.stateBudget = dfa.memBudget = 1 << 20;
+        initialized = true;
+      }
+      return dfa;
+    },
+  });
+  return value => compiled.test(value);
 }
 
 function consume(inst: Instruction, point: number): boolean {
@@ -54,6 +74,14 @@ function emptyContext(previous: number, next: number): number {
 }
 
 type Boundary = (previous: number, next: number) => boolean;
+interface Expression { text: string; instructions: number; repeatProduct: number }
+const compose = (text: string, instructions: number, repeatProduct = 1): Expression => {
+  // RE2's own syntax cap is much larger than the mail API contract. Bound
+  // expansions before handing them to its compiler; the compiled-byte check
+  // above still decides admission at the normal threshold.
+  if (instructions > 65_536) throw new Error("regex program exceeds limit");
+  return { text, instructions, repeatProduct };
+};
 
 function thompson(prog: Program, assertions: Map<number, Boundary>): Predicate {
   return (text: string): boolean => {
@@ -188,10 +216,10 @@ class Translator {
   compile(): Predicate {
     const source = this.group({
       fold: this.fold, unicode: true, extended: false, multiline: false, dotAll: false, crlf: false,
-    }, false);
-    const compiled = RE2JS.compile(source);
+    }, 0);
+    const compiled = RE2JS.compile(source.text);
     const prog = program(compiled);
-    if (this.boundaries.size === 0) return value => compiled.test(value);
+    if (this.boundaries.size === 0) return boundedDfa(compiled);
     const ids = new Map<number, Boundary>();
     for (const [name, predicate] of this.boundaries) {
       const id = compiled.re2().namedGroups[name];
@@ -231,12 +259,13 @@ class Translator {
     return result;
   }
 
-  private group(start: Mode, nested: boolean): string {
+  private group(start: Mode, depth: number): Expression {
+    if (depth > 250) throw new Error("expression nests too deeply");
     let mode = start;
-    let result = "";
-    let atom: string | null = null;
+    let result = compose("", 0);
+    let atom: Expression | null = null;
     const advance = () => {
-      if (atom !== null) result += atom;
+      if (atom !== null) result = compose(result.text + atom.text, result.instructions + atom.instructions, Math.max(result.repeatProduct, atom.repeatProduct));
       atom = null;
     };
     while (this.index < this.pattern.length) {
@@ -244,13 +273,14 @@ class Translator {
       if (this.index === this.pattern.length) break;
       const character = this.pattern[this.index++];
       if (character === ")") {
-        if (!nested) throw new Error("unopened regex group");
+        if (depth === 0) throw new Error("unopened regex group");
         advance();
         return result;
       }
       if ("*+?{".includes(character)) {
         if (atom === null) throw new Error("missing repetition operand");
-        atom = character === "{" ? this.repetition(atom, mode) : `(?:${atom})${character}`;
+        atom = character === "{" ? this.repetition(atom, mode)
+          : compose(`(?:${atom.text})${character}`, atom.instructions + 2, atom.repeatProduct);
         if (this.pattern[this.index] === "?") ++this.index;
         continue;
       }
@@ -262,7 +292,7 @@ class Translator {
           this.index += option[0].length;
           if ((option[1] === "" && option[2] === ")") || option[1].endsWith("-")) throw new Error("invalid flags");
           if (option[2] === ")") mode = this.mode(option[1], mode);
-          else atom = `(?:${this.group(this.mode(option[1], mode), true)})`;
+          else atom = this.groupAtom(this.mode(option[1], mode), depth + 1);
           continue;
         }
         const named = /^\?P?<([^<>]+)>/.exec(remaining);
@@ -276,28 +306,33 @@ class Translator {
         } else if (remaining.startsWith("?")) throw new Error("unsupported group syntax");
         // Search only tests existence. User captures have no observable values
         // and removing them avoids imposing RE2's narrower capture-name syntax.
-        atom = `(?:${this.group(mode, true)})`;
+        atom = this.groupAtom(mode, depth + 1);
         continue;
       }
-      if (character === "[") atom = emitRanges(this.class(mode));
-      else if (character === "\\") atom = this.escape(mode, false);
+      if (character === "[") atom = compose(emitRanges(this.class(mode, depth + 1)), 1);
+      else if (character === "\\") atom = compose(this.escape(mode, false), 3);
       else if (character === ".") {
         if (!mode.unicode) throw new Error("byte wildcard permits invalid UTF-8");
-        atom = mode.dotAll ? "[\\x{0}-\\x{10ffff}]" : mode.crlf ? "[^\\r\\n]" : ".";
-      } else if (character === "^" || character === "$") atom = this.anchor(character, mode);
-      else if (character === "|") result += character;
+        atom = compose(mode.dotAll ? "[\\x{0}-\\x{10ffff}]" : mode.crlf ? "[^\\r\\n]" : ".", 1);
+      } else if (character === "^" || character === "$") atom = compose(this.anchor(character, mode), 3);
+      else if (character === "|") result = compose(result.text + character, result.instructions + 1, result.repeatProduct);
       else {
         const point = this.pattern.codePointAt(this.index - 1)!;
         if (point > 0xffff) ++this.index;
-        atom = this.literal(point, mode, false);
+        atom = compose(this.literal(point, mode, false), 1);
       }
     }
-    if (nested) throw new Error("unclosed regex group");
+    if (depth !== 0) throw new Error("unclosed regex group");
     advance();
     return result;
   }
 
-  private repetition(atom: string, mode: Mode): string {
+  private groupAtom(mode: Mode, depth: number): Expression {
+    const group = this.group(mode, depth);
+    return compose(`(?:${group.text})`, Math.max(1, group.instructions), group.repeatProduct);
+  }
+
+  private repetition(atom: Expression, mode: Mode): Expression {
     let limit = "";
     while (this.index < this.pattern.length) {
       this.skip(mode);
@@ -308,15 +343,23 @@ class Translator {
         const min = Number(counts[1]);
         const max = counts[2] === undefined ? min : counts[2] === "" ? Infinity : Number(counts[2]);
         if (min > max || min > 0xffff_ffff || max !== Infinity && max > 0xffff_ffff) throw new Error("invalid repetition");
-        if (max <= 1000 || max === Infinity && min <= 1000) return `(?:${atom}){${limit}}`;
-        return this.largeRepeat(atom, min, max);
+        const instructions = max === Infinity ? (min + 1) * atom.instructions + 2
+          : max * atom.instructions + max - min;
+        if (instructions > 65_536) throw new Error("regex program exceeds limit");
+        const upper = max === Infinity ? min : max;
+        const chunkSize = Math.floor(1000 / atom.repeatProduct);
+        if (upper <= chunkSize) {
+          const range = min === max ? String(min) : `${min},${max === Infinity ? "" : max}`;
+          return compose(`(?:${atom.text}){${range}}`, Math.max(instructions, 1), Math.max(1, upper) * atom.repeatProduct);
+        }
+        return compose(this.largeRepeat(atom.text, min, max, chunkSize), Math.max(instructions, 1), chunkSize * atom.repeatProduct);
       }
       limit += next;
     }
     throw new Error("unclosed repetition");
   }
 
-  private largeRepeat(atom: string, min: number, max: number): string {
+  private largeRepeat(atom: string, min: number, max: number, chunkSize: number): string {
     if (min > 32_768 || max !== Infinity && max > 32_768) throw new Error("regex program exceeds limit");
     let uses = 0;
     const piece = () => {
@@ -331,10 +374,16 @@ class Translator {
       return `(?:${copied})`;
     };
     const repeat = (count: number, optional: boolean): string => {
-      const q = Math.trunc(count / 1000);
-      const r = count % 1000;
-      const lower = optional ? "0," : "";
-      return (q ? `(?:${piece()}{${lower}1000}){${q}}` : "") + (r ? `${piece()}{${lower}${r}}` : "");
+      let text = "";
+      // RE2 checks the product of nested repeats, not just individual counts.
+      // Concatenation preserves the accepted lengths without exceeding it.
+      for (let left = count; left > 0;) {
+        const n = Math.min(left, chunkSize);
+        const item = piece();
+        text += n === 1 ? optional ? `${item}?` : item : `${item}{${optional ? "0," : ""}${n}}`;
+        left -= n;
+      }
+      return text;
     };
     const required = repeat(min, false);
     const rest = max === Infinity ? `${piece()}*` : repeat(max - min, true);
@@ -360,18 +409,37 @@ class Translator {
     return emitRanges(foldedAscii([[point, point]]));
   }
 
-  private wordBoundary(character: "b" | "B", mode: Mode): string {
-    const reader = mode.unicode ? isUnicodeWord : asciiWord;
-    if (character === "B") return this.assert((before, after) => reader(before) === reader(after));
-    const suffix = /^\{(start(?:-half)?|end(?:-half)?)\}/.exec(this.pattern.slice(this.index));
-    this.index += suffix?.[0].length ?? 0;
-    switch (suffix?.[1]) {
-      case "start": return this.assert((before, after) => !reader(before) && reader(after));
-      case "end": return this.assert((before, after) => reader(before) && !reader(after));
-      case "start-half": return this.assert(before => !reader(before));
-      case "end-half": return this.assert((_before, after) => !reader(after));
-      default: return this.assert((before, after) => reader(before) !== reader(after));
+  private wordBoundary(character: "b" | "B" | "<" | ">", mode: Mode): string {
+    const word = mode.unicode ? isUnicodeWord : asciiWord;
+    if (character === "B") return this.assert((before, after) => word(before) === word(after));
+    const original = this.index;
+    let suffix = character === "<" ? "start" : character === ">" ? "end" : "";
+    if (character === "b" && this.pattern[this.index] === "{") {
+      ++this.index;
+      this.skip(mode);
+      if (/^[A-Za-z-]/.test(this.pattern[this.index] ?? "")) {
+        suffix = this.braced(mode);
+        if (!["start", "end", "start-half", "end-half"].includes(suffix)) throw new Error("invalid word boundary");
+      } else this.index = original;
     }
+    switch (suffix) {
+      case "start": return this.assert((before, after) => !word(before) && word(after));
+      case "end": return this.assert((before, after) => word(before) && !word(after));
+      case "start-half": return this.assert(before => !word(before));
+      case "end-half": return this.assert((_before, after) => !word(after));
+      default: return this.assert((before, after) => word(before) !== word(after));
+    }
+  }
+
+  private braced(mode: Mode): string {
+    let text = "";
+    while (this.index < this.pattern.length) {
+      this.skip(mode);
+      const character = this.pattern[this.index++];
+      if (character === "}") return text;
+      text += character;
+    }
+    throw new Error("unclosed brace");
   }
 
   private scalar(character: "x" | "u" | "U", mode: Mode): number {
@@ -400,16 +468,23 @@ class Translator {
   private escape(mode: Mode, inside: boolean, ranges?: (value: Range[]) => void): string {
     const esc = this.pattern[this.index++];
     if (!esc) throw new Error("incomplete regex escape");
-    if (!inside && (esc === "b" || esc === "B")) return this.wordBoundary(esc, mode);
+    if (!inside && (esc === "b" || esc === "B" || esc === "<" || esc === ">")) return this.wordBoundary(esc, mode);
     if (!inside && ["A", "z"].includes(esc)) return `\\${esc}`;
     if (esc === "x" || esc === "u" || esc === "U") return this.literal(this.scalar(esc, mode), mode, inside);
     if (esc === "p" || esc === "P") {
       if (!mode.unicode) throw new Error("Unicode property in byte mode");
       this.skip(mode);
-      const suffix = /^(?:\{([^}]+)\}|([^\p{White_Space}]))/u.exec(this.pattern.slice(this.index));
-      if (!suffix) throw new Error("missing Unicode property");
-      this.index += suffix[0].length;
-      const parsed = unicodeClass(suffix[1] ?? suffix[2]);
+      let raw: string;
+      if (this.pattern[this.index] === "{") {
+        ++this.index;
+        raw = this.braced(mode);
+      } else {
+        const point = this.pattern.codePointAt(this.index);
+        if (point === undefined || point === 92) throw new Error("missing Unicode property");
+        raw = String.fromCodePoint(point);
+        this.index += raw.length;
+      }
+      const parsed = unicodeClass(raw);
       return this.emitClass(parsed.ranges, mode, (esc === "P") !== parsed.negate, ranges);
     }
     const lower = esc.toLowerCase();
@@ -424,7 +499,7 @@ class Translator {
     const special = { a: 7, f: 12, t: 9, n: 10, r: 13, v: 11 };
     const point = special[esc as keyof typeof special];
     if (point !== undefined) return this.literal(point, mode, inside);
-    if (punctuation.test(esc) || whitespace.test(esc)) return this.literal(esc.codePointAt(0)!, mode, inside);
+    if (esc.charCodeAt(0) <= 127 && !/[a-z0-9<>]/i.test(esc)) return this.literal(esc.charCodeAt(0), mode, inside);
     throw new Error("unknown regex escape");
   }
 
@@ -437,7 +512,8 @@ class Translator {
     return "";
   }
 
-  private class(mode: Mode): Range[] {
+  private class(mode: Mode, depth: number): Range[] {
+    if (depth > 250) throw new Error("expression nests too deeply");
     this.skip(mode);
     const negated = this.pattern[this.index] === "^";
     if (negated) ++this.index;
@@ -446,8 +522,11 @@ class Translator {
     let text = "";
     let previous = "";
     let first = true;
-    const flushText = () => {
+    let afterCompound = false;
+    const flushText = (beforeCompound = false) => {
       if (!text) return;
+      if ((afterCompound && text.startsWith("-") && (text.length > 1 || beforeCompound))
+        || (beforeCompound && text.length > 1 && text.endsWith("-"))) throw new Error("invalid character range");
       operand.push(...readClass(text, mode));
       text = "";
     };
@@ -455,6 +534,7 @@ class Translator {
       flushText();
       const right = union(operand);
       operand = [];
+      afterCompound = false;
       if (ranges === null) ranges = right;
       else if (previous === "&&") ranges = intersect(ranges, right);
       else if (previous === "--") ranges = difference(ranges, right);
@@ -477,16 +557,18 @@ class Translator {
         ++this.index;
       } else if (character === "[") {
         const ascii = /^:(\^?)([a-z]+):\]/.exec(this.pattern.slice(this.index));
-        flushText();
-        if (ascii) {
+        flushText(true);
+        if (ascii && asciiClasses.has(ascii[2])) {
           const basic = readClass(`[:${ascii[2]}:]`, mode);
           operand.push(...(ascii[1] ? difference(scalarRanges, basic) : basic));
           this.index += ascii[0].length;
-        } else operand.push(...this.class(mode));
+        } else operand.push(...this.class(mode, depth + 1));
+        afterCompound = true;
       } else if (character === "\\") {
         const escaped = this.escape(mode, true, value => {
-          flushText();
+          flushText(true);
           operand.push(...value);
+          afterCompound = true;
         });
         text += escaped;
       } else text += character === "]" ? "\\x{5d}" : character;

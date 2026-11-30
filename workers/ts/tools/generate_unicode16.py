@@ -114,7 +114,9 @@ def generate(folder: Path) -> str:
         "encodedWord": ("string", load_data(folder, "perl_word")["PERL_WORD"]),
         "encodedCaseFolds": ("string", fold),
     }
-    return header + "\n".join(
+    license_text = (folder / "LICENSE-UNICODE").read_text(encoding="utf-8")
+    notice = "COPYRIGHT AND PERMISSION NOTICE" + license_text.split("COPYRIGHT AND PERMISSION NOTICE", 1)[1]
+    return header + "/*!\n" + notice.rstrip() + "\n*/\n" + "\n".join(
         f"export const {name}: {annotation} = {json.dumps(data, sort_keys=True, indent=2, ensure_ascii=True)};"
         for name, (annotation, data) in objects.items()
     ) + "\n"

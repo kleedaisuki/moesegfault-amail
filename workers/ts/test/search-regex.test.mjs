@@ -14,7 +14,8 @@ const { compileText } = await import(`data:text/javascript;base64,${Buffer.from(
 
 test("Rust-compatible search assertions and character sets survive TypeScript compilation", () => {
   const cases = [
-    [/\bкот\b/u.source, "Кот!", "котик", false],
+    [String.raw`\bкот\b`, "Кот!", "котик", false],
+    [String.raw`\<кот\>`, "Кот!", "котик", false],
     [String.raw`\b{start}é\b{end}`, "!é!", "éx", true],
     [String.raw`(?-u:\w)`, "K", "K", false],
     ["[a-z&&[^aeiou]]", "B", "A", false],
@@ -23,6 +24,8 @@ test("Rust-compatible search assertions and character sets survive TypeScript co
     [String.raw`\p{Age=3.0}`, "a", "🫠", true],
     ["(?P<é>ñ)", "ñ", "n", true],
     ["a{1001}", "a".repeat(1001), "a".repeat(1000), true],
+    ["a{4096}", "a".repeat(4096), "a", true],
+    ["(?:a{128}){32}", "a".repeat(4096), "a", true],
     ["x++", "xxx", "yyy", true],
     ["(?Rm)^hello$", "x\rhello\r\n", "hello!", true],
     ["(?x) a[ b ](?-x: )# comment\nc", "ab c", "abc", true],
@@ -45,4 +48,6 @@ test("non-regex queries preserve Rust simple Unicode case folding", () => {
 test("unsupported backtracking grammar still rejects rather than delegating to JS RegExp", () => {
   assert.throws(() => compileText("(?=a)a", true, true));
   assert.throws(() => compileText(String.raw`(a)\1`, true, true));
+  assert.throws(() => compileText(String.raw`[a-\w]`, true, true));
+  assert.throws(() => compileText("(?:a{1000}){1000}", true, true));
 });
