@@ -96,6 +96,8 @@ internal sealed record CommandLine(
     internal static CommandLine Parse(string[] args)
     {
         bool human = false, machine = false, positional = false;
+        // Match clap's per-subcommand duplicate scope for inherited global options.
+        bool humanAtLevel = false, machineAtLevel = false;
         string? name = null, action = null;
         Shape? shape = null;
         List<string> operands = [];
@@ -108,11 +110,11 @@ internal sealed record CommandLine(
                 switch (token)
                 {
                     case "--human":
-                        if (human) throw new CommandSyntax("the argument '--human' cannot be used multiple times");
-                        human = true; continue;
+                        if (humanAtLevel) throw new CommandSyntax("the argument '--human' cannot be used multiple times");
+                        human = humanAtLevel = true; continue;
                     case "--machine":
-                        if (machine) throw new CommandSyntax("the argument '--machine' cannot be used multiple times");
-                        machine = true; continue;
+                        if (machineAtLevel) throw new CommandSyntax("the argument '--machine' cannot be used multiple times");
+                        machine = machineAtLevel = true; continue;
                     case "--": positional = true; continue;
                     case "-h": case "--help":
                         throw new DisplayText(HelpText.Read(name is null ? [] : action is null ? [name] : [name, action]));
@@ -124,9 +126,12 @@ internal sealed record CommandLine(
                     continue;
                 }
             }
+            if (positional && shape is null)
+                throw ArgumentInsteadOfCommand(name, token);
             if (name is null)
             {
                 name = token;
+                humanAtLevel = machineAtLevel = false;
                 if (name == "help")
                     throw new DisplayText(HelpText.Read(args[(i + 1)..]));
                 Commands.TryGetValue(name, out shape);
@@ -139,6 +144,7 @@ internal sealed record CommandLine(
                 if (token == "help")
                     throw new DisplayText(HelpText.Read([name, .. args[(i + 1)..]]));
                 action = token;
+                humanAtLevel = machineAtLevel = false;
                 if (!Commands.TryGetValue($"{name} {action}", out shape))
                     throw new CommandSyntax($"unrecognized subcommand '{action}'", $"amail {name} [OPTIONS] <COMMAND>");
                 continue;
@@ -162,6 +168,17 @@ internal sealed record CommandLine(
     }
 
     private static bool HasActions(string name) => Commands.Keys.Any(key => key.StartsWith(name + " ", StringComparison.Ordinal));
+
+    private static CommandSyntax ArgumentInsteadOfCommand(string? group, string token)
+    {
+        bool known = token == "help" || (group is null
+            ? Commands.ContainsKey(token) || HasActions(token)
+            : Commands.ContainsKey($"{group} {token}"));
+        string message = known
+            ? $"unexpected argument '{token}' found\n\n  tip: subcommand '{token}' exists; to use it, remove the '--' before it"
+            : $"unrecognized subcommand '{token}'";
+        return new CommandSyntax(message, group is null ? "amail [OPTIONS] <COMMAND>" : $"amail {group} [OPTIONS] <COMMAND>");
+    }
 
     private static void ParseOption(string[] args, ref int i, Shape? shape, Dictionary<string, List<string>> options, string? name, string? action)
     {

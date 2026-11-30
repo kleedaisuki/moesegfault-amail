@@ -57,6 +57,20 @@ def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
     assert new.run("--version").stdout == f"amail {candidate_version}\n"
     for topic in ((), *((topic,) for topic in TOPICS)):
         assert old.json("discover", *topic) == new.json("discover", *topic), topic
+    for cli in (old, new):
+        assert cli.json("--machine", "discover", "--machine") == cli.json("discover")
+        assert json.loads(cli.run("--human", "discover", "--human").stdout) == cli.json("discover")
+        assert cli.json("discover", "--", "auth") == cli.json("discover", "auth")
+        assert cli.json("--machine", "daemon", "--machine", "status", "--machine") == {"running": False}
+        for arguments in (("--machine", "--machine", "discover"),
+                          ("discover", "--machine", "--machine"),
+                          ("daemon", "--machine", "--machine", "status"),
+                          ("--machine", "--", "discover"),
+                          ("--machine", "daemon", "--", "status")):
+            result = cli.run(*arguments, code=1)
+            assert not result.stdout
+            failure, = (json.loads(line) for line in result.stderr.splitlines())
+            assert failure["data"]["code"] == "invalid_arguments"
     envelopes: list[list[dict[str, Any]]] = []
     for cli in (old, new):
         result = cli.run("--machine", "discover", "bad-topic", code=1)
