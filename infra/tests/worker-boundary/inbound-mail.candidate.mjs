@@ -91,10 +91,11 @@ export default class Fixture extends MailApi {
     await db.prepare(`INSERT INTO addresses(address,local_part,owner_iss,owner_sub,slot,state,created_at)
       VALUES(?1,'fixture',?2,?3,0,'active',0)`).bind(recipient, issuer, owner).run();
     const sender = "fixture-sender@example.test";
+    const displayedRecipient = '"person, family"@example.test';
     const text = "A界🙂".repeat(12_000);
     const attachment = Buffer.from([1, 2, 3, 4, 5]);
     const mime = [
-      `From: Fixture <${sender}>`, `To: ${recipient}`, "Subject: Integration fixture",
+      `From:\tFixture <${sender}>`, `To:\t${displayedRecipient}`, "Subject:\tIntegration fixture",
       "Message-ID: <integration-fixture@example.test>", "MIME-Version: 1.0",
       'Content-Type: multipart/mixed; boundary="fixture"', "",
       "--fixture", "Content-Type: text/plain; charset=utf-8",
@@ -143,7 +144,7 @@ export default class Fixture extends MailApi {
     assert.equal(meta.from, `Fixture <${sender}>`);
     assert.equal(meta.subject, "Integration fixture");
     assert.equal(meta.read, false);
-    assert.deepEqual(meta.to, [recipient]);
+    assert.deepEqual(meta.to, [displayedRecipient]);
     assert.equal(meta.attachments[0].filename, "sample.bin");
 
     const archive = await access(`${route}/archive`, { session });

@@ -65,6 +65,22 @@ test("malformed or duplicate relations remain unknown while their legacy raw ide
   }
 });
 
+test("archived MIME removes leading header padding and preserves bare quoted recipients", async () => {
+  const recipient = '"person, family"@example.org';
+  const mime = strToU8([
+    'From:\tSender <author@example.org>', `To:\t${recipient}`,
+    'Subject:\tQuarterly report', '\twith figures', '', 'text',
+  ].join("\r\n"));
+  const result = await inboundArchive(mime, "receipt-4", "2026-10-03T00:00:00Z");
+  const manifest = parseToml(text(unzipSync(result.archive)["manifest.toml"]));
+  assert.equal(result.sender, "Sender <author@example.org>");
+  assert.equal(result.subject, "Quarterly report with figures");
+  assert.deepEqual(result.to, [recipient]);
+  assert.equal(manifest.from, result.sender);
+  assert.equal(manifest.subject, result.subject);
+  assert.deepEqual(manifest.to, result.to);
+});
+
 test("MIME normalizes quoted-printable transport lines and honors the legacy charset aliases", async () => {
   const input = [
     "Subject: Demo", "Content-Type: text/plain; charset=iso8859_1",

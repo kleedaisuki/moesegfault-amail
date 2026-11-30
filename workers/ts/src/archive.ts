@@ -205,12 +205,19 @@ export interface InboundArchive {
   metadata: Metadata;
 }
 
+function inboundRecipients(value: string): string[] {
+  // The legacy parser preserves a bare quoted local-part as the raw To field.
+  if (value.startsWith('"') && /^"(?:[^"\\]|\\.)*"@(?:[a-zA-Z\d.-]+|\[[^\]]+\])[ \t]*$/.test(value)) {
+    return [value];
+  }
+  const parsed = addressParser(value, {flatten: true});
+  return parsed.some(entry => !entry.address) ? [value] : parsed.flatMap(entry => entry.address ?? []);
+}
+
 export async function inboundArchive(raw: Uint8Array<ArrayBuffer>, id: string, receivedAt: string): Promise<InboundArchive> {
   const {root, leaves} = readMime(raw);
   const sender = header(root, "from") ?? "";
-  const rawTo = header(root, "to") ?? "";
-  const parsedTo = addressParser(rawTo, {flatten: true});
-  const to = parsedTo.some(entry => !entry.address) ? [rawTo] : parsedTo.flatMap(entry => entry.address ?? []);
+  const to = inboundRecipients(header(root, "to") ?? "");
   const subject = header(root, "subject") ?? "";
   const message_id = header(root, "message-id") ?? "";
   const relations = receiptRelationHeaders(root);

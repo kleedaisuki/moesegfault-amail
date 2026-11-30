@@ -66,7 +66,7 @@ function decodeCharset(bytes: Uint8Array, label: string, preserveBom: boolean): 
 function headerValue(bytes: Uint8Array): string {
   let value: string;
   try { value = decodeUtf8(bytes); } catch { value = latin1(bytes); }
-  return decodeWords(value.replace(/\r?\n[ \t]+/g, " "));
+  return decodeWords(value.replace(/^\p{White_Space}+/u, "").replace(/\r?\n[ \t]+/g, " "));
 }
 
 export type MimePart = {
