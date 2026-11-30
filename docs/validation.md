@@ -4,6 +4,28 @@ This is the single current acceptance ledger. Historical reviews/experiments are
 in Git history, not competing current-state documents. Evidence recorded on
 2026-10-02 is not a fresh inventory or permission to repeat production actions.
 
+## Runtime rewrite — staging candidate
+
+The five active Mail staging roles switched from Rust/Wasm to the TypeScript
+candidate in [run 46446922811](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46446922811).
+The original checked source `fe0c37dacab9d4b6a9dfa84ef446b67f4d6c14cc` and
+[producer run 46444908316](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46444908316)
+supplied the five already-uploaded and verified modules. The initial deployment
+stopped after the trace-sink POST because its response did not have the
+serving-list shape. Readback proved that exact sink version was already serving;
+the resume never uploaded again or replayed that POST. It switched only events,
+API, ingress and maintenance, then verified all five active versions plus
+domains, queue ownership, capture settings and Cron. The immutable recovery
+receipt is artifact `15392466629`. No schema, bindings, routes, queues, or
+production resources were changed. The independent role monitor and Identity
+test inbox were not switched by this operation.
+
+The producer passed the seven-role Worker contracts, five native Native AOT
+runner jobs, Windows Chromium approval/device credential flows, and the
+isolated combined HTTPS journey. The recovery's actual staging Windows step
+stopped at checksum parsing before invoking the client; it was not a hosted
+real-user acceptance result. Published Rust v0.4.0 remains the public release.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)

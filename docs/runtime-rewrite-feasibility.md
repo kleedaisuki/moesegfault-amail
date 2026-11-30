@@ -158,6 +158,15 @@ mutation; explicit mark/delete wrote the expected D1 state. The fixture
 rejected all nonfixture provider egress. The script and digest-bound receipt,
 where retained, are under `.temp/cli-rewrite/`.
 
+The same journey also passed in both mixed combinations: published Rust CLI
+with the TypeScript Worker, and candidate C# CLI with the checksum-verified
+Rust Mail Worker from [device backend producer 42070608438](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/42070608438),
+artifact `13435962042`. This exercises HTTP v2 independently of which runtime
+switches first. Direct MIME ingest into the old Worker established the HTML-only
+search text baseline; after the TypeScript renderer correction, 21 fixtures
+matched byte for byte, including nested tables, row/column spans, list breaks,
+inline code, link footnotes, and wide Unicode text.
+
 The final service keeps asynchronous admission and workers but uses bounded
 synchronous loopback I/O in the short-lived native frontend. Offline discovery
 can write the shipped JSONL directly; the experimental version fast path was
