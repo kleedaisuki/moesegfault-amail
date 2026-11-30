@@ -393,7 +393,31 @@ Rust result codes and exact hit IDs in all seven queries, including the
 three upcoming live SMTP search cases. A direct engine comparison matched
 23,040 counted-grammar and 1,288 curated syntax trials. Type checking and
 the 16 Worker component tests passed. This is separate from the preceding
-0.4.1 native preview and does not attest deployment.
+0.4.1 native preview.
+
+The [0.4.1 split candidate](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46493322425)
+passed all five native targets, the isolated HTTPS journey, real Windows
+device and ownership-scoped inbound use, and assembly. The documented
+PowerShell install/rollback itself selected the physical new `amaild.exe`,
+then restored the old binary and exactly the preceding PATH of the same
+PowerShell process. Wrong and missing checksums left the old daemon running.
+The [unpublished split preview](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46493322425/artifacts/15414285720)
+matches all five original archives byte for byte. Both macOS programs still
+declare macOS 12.0 as their minimum.
+
+The subsequent [regex rollout](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46493992013)
+changed only `api.mjs` out of 35 artifact members. The Worker deployment job
+verified version `d2013c0a-0044-4b6d-99dc-9c6c961266b4` on staging and retained
+the other four active Mail versions. The same hosted Worker bytes match
+archived Rust at the Workerd HTTP boundary. That run does not qualify as
+an accepted five-platform native producer: an independent macOS arm64
+first-use `profile list` race exited 1 without captured stderr, although both
+0.4.1 previews with the same native inputs passed that runner. A bounded
+Linux replay (60 clean homes, six simultaneous clients on one CPU per
+home) did not reproduce it. The fixture now reports bounded synthetic
+stderr rather than masking the reason; no runtime retry or relaxation was
+added. The previous offline production plan is not evidence for the
+new staged bytes.
 
 ## v0.4.0 device login — published
 
