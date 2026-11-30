@@ -119,6 +119,7 @@ jobs:
        inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316' ||
        inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_MAIL_46447704811' ||
        inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_INBOUND_46447704811' ||
+       inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_SEND_46447704811' ||
        inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811') &&
       (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main')
     permissions:

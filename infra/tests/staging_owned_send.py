@@ -59,7 +59,8 @@ def owner_subject(account: str, token: str, address: str) -> str:
         raise mail.ProbeFailure("owned_send_owner_read_failed") from None
 
 
-def prepare(binary: Path, env: dict[str, str], task: Path, address: str, title: str) -> tuple[str, Path]:
+def prepare(binary: Path, env: dict[str, str], task: Path, address: str, title: str,
+            *, recovery_nonce: str | None = None) -> tuple[str, Path]:
     """Persist a fresh logical UUID and the exact native-packed ZIP before submission."""
     task.mkdir(exist_ok=False)
     draft = task / "draft"
@@ -69,7 +70,8 @@ def prepare(binary: Path, env: dict[str, str], task: Path, address: str, title: 
     (draft / "body.txt").write_text("Protected staging self-notification acceptance.\n", encoding="utf-8")
     archive = task / "intent.zip"
     one(binary, env, "pack", str(draft), "-o", str(archive))
-    key = str(uuid.uuid4())
+    key = str(uuid.uuid4() if recovery_nonce is None else
+              uuid.uuid5(uuid.NAMESPACE_URL, f"amail:staging:owned-send:v1:{recovery_nonce}"))
     intent = {"schema": "amail.staging-owned-intent.v1", "idempotency_key": key,
               "archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(), "title": title,
               "mailbox": address}
@@ -243,7 +245,7 @@ def retire(binary: Path, env: dict[str, str], zone: str, route_token: str,
     raise mail.ProbeFailure("owned_send_cleanup_alias_unverified")
 
 
-def verify_task_counts(account: str, token: str, address: str, title: str) -> None:
+def verify_task_counts(account: str, token: str, address: str, title: str, *, managed: bool = False) -> None:
     """Corroborate soft deletion and at-most-one submission using exact alias counts."""
     import urllib.request
     sql = ("SELECT COUNT(*) AS total, "
@@ -251,10 +253,10 @@ def verify_task_counts(account: str, token: str, address: str, title: str) -> No
            "COALESCE(SUM(CASE WHEN subject!=?2 OR direction NOT IN ('inbound','outbound') THEN 1 ELSE 0 END),0) AS unexpected, "
            "COALESCE(SUM(CASE WHEN direction='inbound' THEN 1 ELSE 0 END),0) AS inbound, "
            "COALESCE(SUM(CASE WHEN direction='outbound' THEN 1 ELSE 0 END),0) AS outbound "
-           "FROM messages WHERE address=?1")
+           "FROM messages WHERE address=?1 AND (?3=0 OR subject=?2)")
     req = urllib.request.Request(
         f"{mail.API}/accounts/{account}/d1/database/{mail.ACCOUNT_DB}/query",
-        data=json.dumps({"sql": sql, "params": [address, title]}).encode(),
+        data=json.dumps({"sql": sql, "params": [address, title, int(managed)]}).encode(),
         headers={"x-amail-api-version": "2", "Authorization": "Bearer " + token, "Content-Type": "application/json"}, method="POST")
     try:
         with mail.control_open(req, timeout=25) as response:
@@ -282,15 +284,16 @@ def verify_task_counts(account: str, token: str, address: str, title: str) -> No
 
 
 def cleanup(binary: Path, env: dict[str, str], zone: str, route_token: str, account: str,
-            token: str, address: str, title: str, key: str | None) -> None:
+            token: str, address: str, title: str, key: str | None, *, managed: bool = False) -> None:
     """Close ingress first; delete exact task messages, never revoke accepted journals."""
     primary = None
+    if not managed:
+        try:
+            retire(binary, env, zone, route_token, account, token, address)
+        except Exception:
+            primary = mail.ProbeFailure("owned_send_cleanup_alias_unverified")
     try:
-        retire(binary, env, zone, route_token, account, token, address)
-    except Exception:
-        primary = mail.ProbeFailure("owned_send_cleanup_alias_unverified")
-    try:
-        # Allow already queued ingress to settle after route removal.
+        # Allow already queued ingress to settle before inspecting this intent.
         if key:
             time.sleep(30)
         found = inventory(binary, env, address, title)
@@ -316,7 +319,7 @@ def cleanup(binary: Path, env: dict[str, str], zone: str, route_token: str, acco
             mail.amail_not_found(binary, env, "get", target)
             mail.check(succeeded, "owned_send_cleanup_delete_unverified")
         mail.check(not inventory(binary, env, address, title), "owned_send_cleanup_mail_remaining")
-        verify_task_counts(account, token, address, title)
+        verify_task_counts(account, token, address, title, managed=managed)
     except Exception:
         primary = mail.acceptance_failure(primary, mail.ProbeFailure("owned_send_cleanup_messages_unverified"))
     if primary:
@@ -343,10 +346,48 @@ def grant_failure_reason(error: Exception) -> str:
     return "owned_send_grant_unverified"
 
 
-def execute(binary: Path, home: Path, run_dir: Path, nonce: str) -> None:
+def managed_preflight(binary: Path, env: dict[str, str], zone: str, route_token: str,
+                      token: str, address: str) -> None:
+    """Use a current permanent fixture without creating addresses or accepting overage."""
+    owned = [row for row in mail.amail(binary, env, "address", "list", failure="owned_send_preflight")
+             if row.get("address") == address]
+    mail.check(len(owned) == 1 and owned[0].get("kind") == "mail" and owned[0].get("state") == "active"
+               and owned[0].get("generation") == "" and owned[0].get("expires_at") is None,
+               "owned_send_managed_baseline_unverified")
+    mail.assert_staging_sender(zone, token)
+    mail.assert_route(zone, route_token, address, True)
+    status = one(binary, env, "sending-status")
+    billing = status.get("billing", {})
+    allowance = billing.get("outbound", {}).get("remaining_included")
+    mail.check(status.get("policy") == {"state": "held", "code": "send_held"}
+               and type(allowance) is int and allowance >= 1 and billing.get("overage", {}).get("enabled") is False,
+               "owned_send_included_allowance_or_hold_unverified")
+
+
+def verify_consumption(account: str, token: str, subject: str, address: str, key: str, case: str) -> None:
+    """Bind this submit to exactly the transient grant without modifying gates."""
+    from direct_contact_health import DatabaseClient, one_row
+
+    row = one_row(DatabaseClient(account, token, "staging").query(
+        "SELECT canary_used_by, "
+        "(SELECT COUNT(*) FROM send_policy WHERE scope='global' AND owner_iss='*' AND owner_sub='*' AND state='held') AS held "
+        "FROM send_release_gates WHERE id=1 AND canary_owner_iss=?1 AND canary_owner_sub=?2 "
+        "AND canary_recipient_sha256=?3 AND case_ref=?4",
+        [mail.ISSUER, subject, hashlib.sha256(address.encode("ascii")).hexdigest(), case],
+    ))
+    mail.check(row == {"canary_used_by": key, "held": 1}, "owned_send_grant_consumption_unverified")
+
+
+def execute(binary: Path, home: Path, run_dir: Path, nonce: str, *, managed_local: str | None = None) -> None:
     """Run at most one new provider submission under the guarded self-only grant."""
-    mail.check(os.environ.get("AMAIL_STAGING_CANARY_CONFIRM") == "RUN_STAGING_OWNED_SEND_V020",
+    managed = managed_local is not None
+    confirmation = "RUN_STAGING_REWRITE_OWNED_SEND" if managed else "RUN_STAGING_OWNED_SEND_V020"
+    mail.check(os.environ.get("AMAIL_STAGING_CANARY_CONFIRM") == confirmation,
                "owned_send_confirmation_required")
+    if managed_local is not None:
+        mail.check(re.fullmatch(r"semantic-[a-f0-9]{16}", managed_local) is not None
+                   and os.environ.get("GITHUB_REF") == "refs/heads/codex/runtime-rewrite"
+                   and os.environ.get("GITHUB_RUN_ATTEMPT") == "1", "owned_send_managed_context_invalid")
     mail.check(bool(re.fullmatch(r"[a-f0-9]{16}", nonce)), "owned_send_nonce_invalid")
     binary, home, run_dir = map(lambda p: mail.inside_temp(str(p)), (binary, home, run_dir))
     account, token = os.environ.get("CLOUDFLARE_ACCOUNT_ID", ""), os.environ.get("CLOUDFLARE_API_TOKEN", "")
@@ -354,38 +395,51 @@ def execute(binary: Path, home: Path, run_dir: Path, nonce: str) -> None:
     mail.check(bool(re.fullmatch(r"[a-f0-9]{32}", account)) and bool(token)
                and bool(re.fullmatch(r"[a-f0-9]{32}", zone)) and bool(route_token), "owned_send_credentials_missing")
     env = mail.cli_env(home)
-    part, title = f"send-{nonce}", f"amail-owned-send-{nonce}"
+    part, title = managed_local or f"send-{nonce}", f"amail-owned-send-{nonce}"
     address = f"{part}@{mail.DOMAIN}"
-    mail.assert_address_creation_preflight(mail.amail(binary, env, "address", "list", failure="owned_send_preflight"),
-                                           mail.cf_rules(zone, route_token), address)
+    if managed:
+        managed_preflight(binary, env, zone, route_token, token, address)
+    else:
+        mail.assert_address_creation_preflight(mail.amail(binary, env, "address", "list", failure="owned_send_preflight"),
+                                               mail.cf_rules(zone, route_token), address)
     attempted, submitted, key, primary = False, False, None, None
     saved_archive = None
     acceptance_proven = False
     try:
-        attempted = True
-        result = one(binary, env, "address", "add", part)
-        mail.check(result.get("address") == address, "owned_send_alias_mismatch")
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            rows = mail.amail(binary, env, "address", "list", failure="owned_send_alias_readback")
-            if len([r for r in rows if r.get("address") == address and r.get("state") == "active"]) == 1:
-                break
-            time.sleep(3)
+        if managed:
+            lease = one(binary, env, "mailbox", "acquire", address, "--mode", "write")
+            mail.check(lease.get("address") == address and lease.get("generation") == ""
+                       and lease.get("mode") == "write", "owned_send_managed_lease_unverified")
+            attempted = True
+            mail.assert_route(zone, route_token, address, True)
+            mail.check(not inventory(binary, env, address, title), "owned_send_fixture_already_present")
         else:
-            raise mail.ProbeFailure("owned_send_alias_activation_timeout")
-        mail.assert_route(zone, route_token, address, True)
+            attempted = True
+            result = one(binary, env, "address", "add", part)
+            mail.check(result.get("address") == address, "owned_send_alias_mismatch")
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline:
+                rows = mail.amail(binary, env, "address", "list", failure="owned_send_alias_readback")
+                if len([r for r in rows if r.get("address") == address and r.get("state") == "active"]) == 1:
+                    break
+                time.sleep(3)
+            else:
+                raise mail.ProbeFailure("owned_send_alias_activation_timeout")
+            mail.assert_route(zone, route_token, address, True)
+            # Only freshly created literal routes need a propagation grace.
+            time.sleep(60)
+            mail.assert_route(zone, route_token, address, True)
         subject = owner_subject(account, token, address)
-        # Give verified literal-route propagation a bounded grace, not a retry send.
-        time.sleep(60)
-        mail.assert_route(zone, route_token, address, True)
-        key, archive = prepare(binary, env, run_dir / "owned-send", address, title)
+        key, archive = prepare(binary, env, run_dir / "owned-send", address, title,
+                               recovery_nonce=nonce if managed else None)
         saved_archive, recovery = preserve_intent(archive, key, nonce)
         operator = str(mail.ROOT / "infra" / "operator")
         if operator not in sys.path:
             sys.path.insert(0, operator)
         from grant_canary import grant_staging_owned
+        case = f"staging-owned-{nonce}"
         try:
-            grant_staging_owned(account, token, address, subject, f"staging-owned-{nonce}")
+            grant_staging_owned(account, token, address, subject, case, managed_local=managed_local)
         except Exception as error:
             raise mail.ProbeFailure(grant_failure_reason(error)) from None
         submitted = True
@@ -397,6 +451,8 @@ def execute(binary: Path, home: Path, run_dir: Path, nonce: str) -> None:
         before = detail(binary, env, target, address, title, "outbound")
         provider = before["metadata"].get("provider_id")
         mail.check(isinstance(provider, str) and bool(provider), "owned_send_provider_id_missing")
+        if managed:
+            verify_consumption(account, token, subject, address, key, case)
         acceptance_proven = True
         # The exact original ZIP remains private until the complete probe succeeds.
         update_recovery(recovery, {"id": target, "provider_id": provider, "state": "accepted"})
@@ -436,9 +492,18 @@ def execute(binary: Path, home: Path, run_dir: Path, nonce: str) -> None:
     finally:
         if attempted:
             try:
-                cleanup(binary, env, zone, route_token, account, token, address, title, key if submitted else None)
+                if not managed or submitted:
+                    cleanup(binary, env, zone, route_token, account, token, address, title, key if submitted else None,
+                            managed=managed)
             except mail.ProbeFailure as error:
                 primary = mail.acceptance_failure(primary, error)
+            if managed:
+                try:
+                    released = one(binary, env, "mailbox", "release", address)
+                    mail.check(released.get("released") is True, "owned_send_managed_lease_release_unverified")
+                    mail.assert_route(zone, route_token, address, True)
+                except mail.ProbeFailure as error:
+                    primary = mail.acceptance_failure(primary, error)
     if primary:
         raise primary
     if acceptance_proven and saved_archive is not None:

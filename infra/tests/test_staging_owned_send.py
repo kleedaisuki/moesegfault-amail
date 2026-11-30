@@ -107,6 +107,33 @@ class OwnedSendTests(unittest.TestCase):
                 probe.cleanup(Path("native"), {}, "zone", "route", "account", "token", "self", "title", None)
         retire.assert_called_once()
 
+    def test_managed_cleanup_preserves_baseline_and_unverified_mail(self) -> None:
+        """A different message masquerading under the search scope cannot be deleted."""
+        with patch.object(probe, "retire") as retire, \
+             patch.object(probe, "inventory", return_value={"found": {"direction": "inbound"}}), \
+             patch.object(probe, "detail", side_effect=probe.mail.ProbeFailure("message_unverified")), \
+             patch.object(probe.mail, "cleanup_delete_once") as delete:
+            with self.assertRaisesRegex(probe.mail.ProbeFailure, "cleanup_messages"):
+                probe.cleanup(Path("native"), {}, "zone", "route", "account", "token", "self", "title", None,
+                              managed=True)
+        retire.assert_not_called()
+        delete.assert_not_called()
+
+    def test_managed_preflight_refuses_paid_or_unavailable_recipient(self) -> None:
+        """The sent fixture consumes included quota, never overage or an open policy."""
+        address = "self@mail-staging.moesegfault.dev"
+        address_rows = [{"address": address, "kind": "mail", "state": "active", "generation": "", "expires_at": None}]
+        status = {"policy": {"state": "held", "code": "send_held"},
+                  "billing": {"outbound": {"remaining_included": 1}, "overage": {"enabled": False}}}
+        with patch.object(probe.mail, "amail", return_value=address_rows), \
+             patch.object(probe.mail, "assert_staging_sender"), \
+             patch.object(probe.mail, "assert_route"), patch.object(probe, "one", return_value=status):
+            probe.managed_preflight(Path("native"), {}, "zone", "routing", "token", address)
+            for remaining, overage in ((0, False), (1, True)):
+                status["billing"] = {"outbound": {"remaining_included": remaining}, "overage": {"enabled": overage}}
+                with self.assertRaisesRegex(probe.mail.ProbeFailure, "included_allowance_or_hold"):
+                    probe.managed_preflight(Path("native"), {}, "zone", "routing", "token", address)
+
     def test_same_key_replay_requires_positive_acceptance_and_preserves_ids(self):
         """Unknown never invokes send; accepted replay uses the original byte archive/key."""
         with patch.object(probe, "one") as cli:

@@ -1,4 +1,4 @@
-"""Run native Identity login and real inbound-mail acceptance on a hosted Windows runner.
+"""Run native Identity login and scoped real mail acceptance on a hosted Windows runner.
 
 The already verified synthetic account is supplied through staging Environment
 Secrets. This module never registers an account, accepts a person's credential,
@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TEMP = (ROOT / ".temp").resolve()
 BUILT_BINARY = ROOT / "target" / "debug" / "amail.exe"
 CONFIRMATION = "RUN_STAGING_E2E"
+REWRITE_SEND_CONFIRMATION = "RUN_STAGING_REWRITE_OWNED_SEND"
 
 
 class HostedProbeError(Exception):
@@ -228,18 +229,32 @@ def execute() -> None:
 
     username, password = validate_environment()
     source = selected_binary()
-    rewrite_digest = os.environ.get("AMAIL_REWRITE_INBOUND_SHA256", "")
+    inbound_digest = os.environ.get("AMAIL_REWRITE_INBOUND_SHA256", "")
+    outbound_digest = os.environ.get("AMAIL_REWRITE_OUTBOUND_SHA256", "")
+    send_confirmation = os.environ.get("AMAIL_STAGING_CANARY_CONFIRM", "")
+    rewrite_digest = inbound_digest or outbound_digest
+    if outbound_digest and (
+        inbound_digest or send_confirmation != REWRITE_SEND_CONFIRMATION
+        or os.environ.get("GITHUB_REF") != "refs/heads/codex/runtime-rewrite"
+        or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
+    ):
+        raise HostedProbeError("rewrite_outbound_scope_invalid")
     if rewrite_digest:
         if (not re.fullmatch(r"[a-f0-9]{64}", rewrite_digest)
                 or not re.fullmatch(r"[0-9]+", os.environ.get("GITHUB_RUN_ID", ""))
                 or os.environ.get("GITHUB_REF") not in {"refs/heads/codex/runtime-rewrite", "refs/heads/main"}
+                or bool(inbound_digest and send_confirmation)
                 or any(os.environ.get(name) for name in (
-                    "AMAIL_STAGING_CANARY_CONFIRM", "AMAIL_STAGING_BILLING_CONFIRM", "AMAIL_STAGING_SEMANTIC_CONFIRM",
+                    "AMAIL_STAGING_BILLING_CONFIRM", "AMAIL_STAGING_SEMANTIC_CONFIRM",
                 ))):
-            raise HostedProbeError("rewrite_inbound_scope_invalid")
+            raise HostedProbeError("rewrite_candidate_scope_invalid")
         with source.open("rb") as stream:
             if not hmac.compare_digest(hashlib.file_digest(stream, "sha256").hexdigest(), rewrite_digest):
-                raise HostedProbeError("rewrite_inbound_binary_digest_mismatch")
+                raise HostedProbeError("rewrite_binary_digest_mismatch")
+    managed_local = None
+    if outbound_digest:
+        from staging_semantic_e2e import managed_baseline_local
+        managed_local = managed_baseline_local(username, password)
     nonce = recoverable_run_nonce(password)
     if TEMP != ROOT / ".temp":
         raise HostedProbeError("repo_temp_redirected")
@@ -283,16 +298,17 @@ def execute() -> None:
         os.environ["AMAIL_TEST_RUN_NONCE"] = nonce
         argv = sys.argv
         try:
-            sys.argv = [
-                "staging_mail_e2e.py", "--confirm-staging",
-                "--home", str(home), "--amail", str(binary),
-            ]
-            try:
-                outcome = staging_mail_e2e.main(temporary=bool(rewrite_digest))
-            except staging_mail_e2e.ProbeFailure as error:
-                raise HostedProbeError(f"mail_{safe_stage_code(error)}") from None
-            if outcome != 0:
-                raise HostedProbeError("inbound_acceptance_failed")
+            if not outbound_digest:
+                sys.argv = [
+                    "staging_mail_e2e.py", "--confirm-staging",
+                    "--home", str(home), "--amail", str(binary),
+                ]
+                try:
+                    outcome = staging_mail_e2e.main(temporary=bool(inbound_digest))
+                except staging_mail_e2e.ProbeFailure as error:
+                    raise HostedProbeError(f"mail_{safe_stage_code(error)}") from None
+                if outcome != 0:
+                    raise HostedProbeError("inbound_acceptance_failed")
             if os.environ.get("GITHUB_REF") in {"refs/heads/codex/v0.3.0-multitenant",
                     "refs/heads/codex/v0.3.1-semantic-consent"}:
                 import staging_v030_profiles
@@ -309,13 +325,13 @@ def execute() -> None:
                     raise HostedProbeError("profiles_evidence_shape_invalid")
                 (TEMP / "staging-v030-evidence.json").write_text(
                     json.dumps(profile_evidence, sort_keys=True), encoding="utf-8")
-            send_confirmation = os.environ.get("AMAIL_STAGING_CANARY_CONFIRM", "")
             if send_confirmation:
-                if send_confirmation != "RUN_STAGING_OWNED_SEND_V020":
+                expected = REWRITE_SEND_CONFIRMATION if outbound_digest else "RUN_STAGING_OWNED_SEND_V020"
+                if send_confirmation != expected:
                     raise HostedProbeError("owned_send_confirmation_invalid")
                 import staging_owned_send
                 try:
-                    staging_owned_send.execute(binary, home, run_dir, nonce)
+                    staging_owned_send.execute(binary, home, run_dir, nonce, managed_local=managed_local)
                 except staging_mail_e2e.ProbeFailure as error:
                     raise HostedProbeError(f"mail_{safe_stage_code(error)}") from None
         finally:
@@ -338,11 +354,12 @@ def execute() -> None:
         evidence = TEMP / "ci/rewrite/staging-journey/acceptance.json"
         evidence.parent.mkdir(parents=True, exist_ok=True)
         evidence.write_text(json.dumps({
-            "schema": "amail-rewrite-staging-inbound/v1",
+            "schema": "amail-rewrite-staging-outbound/v1" if outbound_digest else "amail-rewrite-staging-inbound/v1",
             "run_id": os.environ["GITHUB_RUN_ID"],
             "binary_sha256": rewrite_digest,
-            "mailbox_kind": "tmpaddr",
-            "outcome": "native_pkce_smtp_zip_search_delete_and_cleanup_verified",
+            "mailbox_kind": "managed_permanent" if outbound_digest else "tmpaddr",
+            "outcome": ("native_pkce_one_provider_acceptance_idempotent_replay_feedback_self_delivery_and_cleanup_verified"
+                        if outbound_digest else "native_pkce_smtp_zip_search_delete_and_cleanup_verified"),
         }, sort_keys=True) + "\n", encoding="utf-8")
 
 
@@ -357,7 +374,8 @@ def main() -> int:
     except Exception:
         print("staging_hosted_e2e_failed:unexpected_failure", file=sys.stderr)
         return 1
-    print("staging_hosted_native_login_and_inbound_mail_verified")
+    print("staging_hosted_native_login_and_outbound_mail_verified" if os.environ.get("AMAIL_REWRITE_OUTBOUND_SHA256")
+          else "staging_hosted_native_login_and_inbound_mail_verified")
     return 0
 
 

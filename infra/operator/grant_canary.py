@@ -16,6 +16,7 @@ import urllib.request
 from send_control import CASE, DATABASES
 
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+REWRITE_OWNED_CONFIRM = "RUN_STAGING_REWRITE_OWNED_SEND"
 SQL = (
     "UPDATE send_release_gates SET canary_owner_iss=?1,canary_owner_sub=?2,"
     "canary_recipient_sha256=?3,canary_expires_at=unixepoch()+900,"
@@ -31,24 +32,33 @@ OWNED_SQL = SQL + (
 )
 
 
-def grant_staging_owned(account: str, token: str, address: str, subject: str, case: str) -> dict:
+def grant_staging_owned(account: str, token: str, address: str, subject: str, case: str,
+                        *, managed_local: str | None = None) -> dict:
     """Grant the current hosted run's own self-recipient once, without replacing a live slot.
 
     This staging-only mode is additional to the established main operator wrapper.
-    The alias nonce is the protected synthetic journey's run-bound nonce, never an
-    arbitrary recipient input. An ambiguous query is not replayed. Accepted send
-    journals and old grant audit rows are preserved; global sending stays held.
+    Use a run-owned alias or the rewrite harness's credential-derived managed
+    baseline. An ambiguous query is not replayed; global sending stays held.
     """
     from direct_contact_health import DatabaseClient, one_row
     import ensure_role_forwarding as forwarding
     nonce = os.getenv("AMAIL_TEST_RUN_NONCE", "")
     actor = os.getenv("GITHUB_ACTOR", "")
     routing = os.getenv("CF_EMAIL_ROUTING_TOKEN", "")
-    if (os.getenv("GITHUB_ACTIONS") != "true"
-            or os.getenv("GITHUB_REF") != "refs/heads/codex/v0.2.0-billing"
-            or os.getenv("AMAIL_STAGING_CANARY_CONFIRM") != "RUN_STAGING_OWNED_SEND_V020"
+    ref = os.getenv("GITHUB_REF")
+    confirmation = os.getenv("AMAIL_STAGING_CANARY_CONFIRM")
+    if managed_local is None:
+        context = (ref == "refs/heads/codex/v0.2.0-billing"
+            and confirmation == "RUN_STAGING_OWNED_SEND_V020"
+            and address == f"send-{nonce}@mail-staging.moesegfault.dev")
+    else:
+        context = (ref == "refs/heads/codex/runtime-rewrite"
+            and os.getenv("GITHUB_RUN_ATTEMPT") == "1" and confirmation == REWRITE_OWNED_CONFIRM
+            and re.fullmatch(r"semantic-[a-f0-9]{16}", managed_local) is not None
+            and address == f"{managed_local}@mail-staging.moesegfault.dev"
+            and case == f"staging-owned-{nonce}")
+    if (os.getenv("GITHUB_ACTIONS") != "true" or not context
             or not re.fullmatch(r"[a-f0-9]{16}", nonce)
-            or address != f"send-{nonce}@mail-staging.moesegfault.dev"
             or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", actor)
             or not isinstance(subject, str) or not 1 <= len(subject) <= 256 or "\n" in subject
             or not CASE.fullmatch(case) or not routing

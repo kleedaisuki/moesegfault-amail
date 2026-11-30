@@ -45,13 +45,35 @@ class StagingCanaryTests(unittest.TestCase):
             self.writes += 1
         return {"meta": {"changes": self.connection.total_changes - before}, "results": results}
 
-    def invoke(self):
+    def invoke(self, *, managed_local: str | None = None, case: str = "staging-123") -> dict:
         """Run only the new guarded mode; original operator main is untouched."""
         with patch.dict(os.environ, self.environment, clear=True), \
              patch.object(health, "DatabaseClient") as client, \
              patch.object(forwarding, "rules", return_value=[self.rule]):
             client.return_value.query.side_effect = self.query
-            return grant.grant_staging_owned("c" * 32, "synthetic-token", self.address, "synthetic-sub", "staging-123")
+            return grant.grant_staging_owned("c" * 32, "synthetic-token", self.address, "synthetic-sub", case,
+                                             managed_local=managed_local)
+
+    def test_managed_rewrite_requires_exact_baseline_and_original_attempt(self) -> None:
+        """The reviewed baseline grants once; different aliases/attempts never write."""
+        local = "semantic-" + "c" * 16
+        self.address = f"{local}@mail-staging.moesegfault.dev"
+        self.connection.execute("UPDATE addresses SET address=?", (self.address,))
+        self.rule["matchers"][0]["value"] = self.address
+        self.environment.update(GITHUB_REF="refs/heads/codex/runtime-rewrite", GITHUB_RUN_ATTEMPT="2",
+                                AMAIL_STAGING_CANARY_CONFIRM=grant.REWRITE_OWNED_CONFIRM)
+        case = "staging-owned-" + "a" * 16
+        with self.assertRaisesRegex(ValueError, "context_unverified"):
+            self.invoke(managed_local=local, case=case)
+        self.environment["GITHUB_RUN_ATTEMPT"] = "1"
+        with self.assertRaisesRegex(ValueError, "context_unverified"):
+            self.invoke(managed_local="semantic-" + "d" * 16, case=case)
+        with self.assertRaisesRegex(ValueError, "context_unverified"):
+            self.invoke(managed_local=local, case="staging-owned-" + "b" * 16)
+        self.assertEqual(self.writes, 0)
+        result = self.invoke(managed_local=local, case=case)
+        self.assertEqual((result["held"], result["live"], result["case_ref"]), (1, 1, case))
+        self.assertEqual(self.writes, 1)
 
     def test_own_self_recipient_preserves_global_hold(self):
         """Exact ownership/routing produces one short-lived pinned grant."""
