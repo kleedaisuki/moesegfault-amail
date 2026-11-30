@@ -650,6 +650,39 @@ Device login, denial, Billing cancel and cleanup passed for both layouts.
 The production, GitHub Release and public site jobs were skipped. The
 published release remains Rust v0.4.0.
 
+Source `73007c0` corrected parent traversal after Unix symbolic links.
+The prior C# preview split reads and writes between the
+lexical and kernel-resolved directories: `pack` could report the configured
+path while writing its ZIP to the lexical sibling. The reference comparison
+now seeds distinct state and draft files in both directories and verifies
+daemon/profile handoff, the exact printed path, ZIP bytes, unpacking, and an
+untouched lexical sibling. On Linux it also checks a byte-named physical
+directory behind a Unicode logical name. Independent review found that
+opening a directory to check its type incorrectly required list access; the
+follow-up `6a01a63` uses the runtime's native stat shim and adds a
+searchable/writable, non-listable parent to the comparison.
+
+Both Linux x64 Native AOT layouts passed the reference contract locally.
+The isolated HTTPS journey additionally ran with its state and archive
+inputs reached via `lexical/link/../home`: the link targets a directory
+beside the real home, while the lexical home has a conflicting config.
+The fixture passed all twelve checks (including untouched lexical state),
+covering credentials, sync/read/export, send recovery, and Rust rollback
+against the already-staged API module. No Worker build or deployment
+was necessary for this native-only change.
+
+The [final rehearsal](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46527331263)
+built both layouts of all five targets and assembled the
+[checksummed preview](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46527331263/artifacts/15428794614).
+The exact hosted Linux x64 split archive (client `ef2e4cba996a…`,
+daemon `e12e8d285f21…`) also passed the twelve-check symlink journey.
+The [Windows standalone receipt](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46527331263/artifacts/15430038360)
+and [split receipt](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46527331263/artifacts/15431850001)
+record successful actual staging device login, denial, Billing cancel and
+cleanup. The three executable hashes match the final checksummed preview.
+Public Release, production and public site jobs were skipped. This does not
+add runtime evidence for macOS 12–14.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)

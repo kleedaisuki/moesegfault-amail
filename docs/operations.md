@@ -133,6 +133,11 @@ versions, never the D1/R2 stores, migrations, public policy, Cron, Queue,
 direct-forward routes, or independent role monitor. It does not publish a tag
 or change the site. No staging or source-only workflow can invoke it.
 
+The direct-only production admission explicitly requires the dormant
+role-monitor script to be absent. Its TypeScript module and independent staging
+proof are retained; creating that production role is a topology change,
+not part of this language-only cutover.
+
 Before activation it uploads all candidates without serving them and checks
 module bytes and inherited runtime bindings. Activation follows the named
 order in the plan; a failed or missing acknowledgement stops the run without

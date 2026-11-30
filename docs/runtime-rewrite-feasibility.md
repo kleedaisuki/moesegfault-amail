@@ -459,3 +459,19 @@ An existing legacy database can migrate from a byte-named source, but the
 legacy snapshot destination still requires Unicode. On a filesystem refusing
 the raw name, the command must fail rather than touching a similarly named
 Unicode directory.
+
+On Unix, parent components must be resolved after following an earlier
+symbolic link. The [.NET path implementation](https://raw.githubusercontent.com/dotnet/runtime/v10.0.15/src/libraries/System.Private.CoreLib/src/System/IO/Path.Unix.cs)
+collapses parent components lexically before some managed filesystem calls,
+whereas [kernel pathname lookup](https://man7.org/linux/man-pages/man7/path_resolution.7.html)
+follows the link first. Mixing the two sent configuration, locks and ZIP
+publication to different directories even when stdout reported success.
+`RuntimeConfig` now keeps the configured home spelling for v1 IPC and JSON,
+and resolves an exceptional state path once per process before local access.
+The daemon binds accepted requests to that resolved state path. For archive
+inputs and outputs, the existing byte-native filesystem path also handles
+parent traversal. Ordinary paths and Windows retain their existing paths
+through managed I/O.
+Directory checks on the native path inspect metadata rather than opening a
+directory for reading: search and write permissions suffice to create a
+known child, even when listing the parent is disallowed.
