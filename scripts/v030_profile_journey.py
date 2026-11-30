@@ -39,7 +39,9 @@ class Journey:
             [str(self.binary), *args], cwd=ROOT, env=self.environment(terminal), capture_output=True,
             text=True, timeout=35, check=False)
         if (completed.returncode == 0) != success:
-            raise AssertionError(f"{' '.join(args[:2])}: unexpected exit {completed.returncode}")
+            # The fixture has no real credential, service origin, alias or mail.
+            detail = completed.stderr.strip()[:1024]
+            raise AssertionError(f"{' '.join(args[:2])}: unexpected exit {completed.returncode}: {detail}")
         if not success:
             return {}
         value: Any = json.loads(completed.stdout)
