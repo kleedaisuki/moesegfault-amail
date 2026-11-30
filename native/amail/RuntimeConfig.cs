@@ -1,0 +1,217 @@
+using System.Text.Json.Serialization;
+using Microsoft.Data.Sqlite;
+using Tomlyn;
+using Tomlyn.Model;
+using Tomlyn.Serialization;
+
+namespace Amail;
+
+internal sealed record DaemonConfig(
+    [property: JsonPropertyName("max_concurrency")] int MaxConcurrency = 4,
+    [property: JsonPropertyName("start_timeout_seconds")] int StartTimeoutSeconds = 15);
+
+internal sealed record RuntimeConfig(
+    [property: JsonPropertyName("api_base")] string ApiBase,
+    [property: JsonPropertyName("issuer")] string Issuer,
+    [property: JsonPropertyName("client_id")] string ClientId,
+    [property: JsonPropertyName("redirect_uri")] string RedirectUri,
+    [property: JsonPropertyName("home")] string Home,
+    [property: JsonPropertyName("yolo")] bool Yolo,
+    [property: JsonPropertyName("daemon")] DaemonConfig Daemon)
+{
+    internal static RuntimeConfig Load()
+    {
+        string? explicitHome = Environment.GetEnvironmentVariable("AMAIL_HOME");
+        string? homeDirectory = explicitHome is null ? UserHome() : null;
+        string home = explicitHome ?? Path.Combine(homeDirectory!, ".amail");
+        if (!Path.IsPathFullyQualified(home))
+            home = Path.Combine(Environment.CurrentDirectory, home);
+        Platform.CreatePrivateDirectory(home);
+        if (homeDirectory is not null)
+            MigrateLegacy(LegacyDirectory(homeDirectory), home);
+        Directory.CreateDirectory(Path.Combine(home, "bin"));
+
+        string path = Path.Combine(home, "config.toml");
+        TomlTable file = [];
+        TomlTable options = [];
+        bool yolo = false;
+        long concurrency = 4, timeout = 15;
+        string api, issuer, clientId, redirectUri;
+        try
+        {
+            if (File.Exists(path))
+                file = TomlSerializer.Deserialize(Platform.ReadUtf8(path), ConfigTomlContext.Default.TomlTable)
+                    ?? throw new InvalidDataException("expected a TOML table");
+            options = Value(file, "daemon", options);
+            yolo = Value(file, "yolo", yolo);
+            concurrency = UnsignedOption(options, "max_concurrency", concurrency);
+            timeout = UnsignedOption(options, "start_timeout_seconds", timeout);
+            api = Setting(file, "api_base", "AMAIL_API_BASE", "https://mail.moesegfault.dev");
+            issuer = Setting(file, "issuer", "AMAIL_ISSUER", "https://identity.moesegfault.dev");
+            clientId = Setting(file, "client_id", "AMAIL_CLIENT_ID", "amail-cli");
+            redirectUri = Setting(file, "redirect_uri", "AMAIL_REDIRECT_URI", "http://127.0.0.1/callback");
+        }
+        catch (Exception error) when (error is InvalidDataException or TomlException)
+        {
+            throw new InvalidDataException($"parsing {path}", error);
+        }
+        if (concurrency is < 1 or > 32)
+            throw new InvalidDataException("daemon.max_concurrency must be 1..32");
+        if (timeout is < 1 or > 120)
+            throw new InvalidDataException("daemon.start_timeout_seconds must be 1..120");
+
+        return new RuntimeConfig(
+            HttpsOrigin("api_base", api), HttpsOrigin("issuer", issuer), clientId, redirectUri, home, yolo,
+            new DaemonConfig((int)concurrency, (int)timeout));
+    }
+
+    internal void RequireOAuth()
+    {
+        if (ClientId.Length == 0)
+            throw new InvalidDataException("Identity native client registration missing: set AMAIL_CLIENT_ID (or config.toml)");
+    }
+
+    internal void RequireCallback()
+    {
+        RequireOAuth();
+        Uri uri = ParseUri("redirect_uri", RedirectUri);
+        if (uri.Scheme != "http" || uri.Host != "127.0.0.1" || uri.AbsolutePath != "/callback"
+            || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+            throw new InvalidDataException("redirect_uri must be a registered http://127.0.0.1[:port]/callback");
+    }
+
+    private static string Setting(TomlTable table, string key, string variable, string fallback)
+    {
+        // TOML still has to deserialize even when an environment value wins.
+        string value = Value(table, key, fallback);
+        return Platform.GetUtf8Environment(variable) ?? value;
+    }
+
+    private static T Value<T>(TomlTable table, string key, T fallback)
+    {
+        if (!table.TryGetValue(key, out object? value))
+            return fallback;
+        return value is T typed ? typed : throw new InvalidDataException($"invalid value for {key}");
+    }
+
+    private static long UnsignedOption(TomlTable table, string key, long fallback)
+    {
+        long value = Value(table, key, fallback);
+        return value >= 0 ? value : throw new InvalidDataException($"invalid value for daemon.{key}");
+    }
+
+    private static Uri ParseUri(string name, string value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out Uri? uri))
+            throw new InvalidDataException($"invalid {name}");
+        return uri;
+    }
+
+    private static string HttpsOrigin(string name, string value)
+    {
+        Uri uri = ParseUri(name, value);
+        if (uri.Scheme != "https" || uri.Host.Length == 0 || uri.AbsolutePath != "/"
+            || uri.Query.Length != 0 || uri.Fragment.Length != 0 || uri.UserInfo.Length != 0)
+            throw new InvalidDataException($"{name} must be an HTTPS origin");
+        return value.TrimEnd('/');
+    }
+
+    private static string UserHome()
+    {
+        if (!OperatingSystem.IsWindows()
+            && Environment.GetEnvironmentVariable("HOME") is { Length: > 0 } home)
+            return home;
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return profile.Length != 0 ? profile : throw new IOException("cannot determine the user home directory");
+    }
+
+    private static string? LegacyDirectory(string userHome)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            return local.Length == 0 || roaming.Length == 0 ? null : Path.Combine(local, "moesegfault", "amail", "data");
+        }
+        if (OperatingSystem.IsMacOS())
+            return Path.Combine(userHome, "Library", "Application Support", "dev.moesegfault.amail");
+        string? xdg = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        string data = xdg is not null && Path.IsPathFullyQualified(xdg) ? xdg : Path.Combine(userHome, ".local", "share");
+        return Path.Combine(data, "amail");
+    }
+
+    private static void MigrateLegacy(string? legacy, string home)
+    {
+        if (legacy is null || legacy == home || !Directory.Exists(legacy))
+            return;
+        string complete = Path.Combine(home, ".legacy-migration-complete");
+        if (File.Exists(complete))
+            return;
+        using var migrationLock = Platform.Lock(Path.Combine(home, "migration.lock"));
+        if (File.Exists(complete))
+            return;
+
+        string pending = Path.Combine(home, ".legacy-migration-pending");
+        string[] databases = ["auth.sqlite3", "telemetry.sqlite3"];
+        bool resuming = File.Exists(pending);
+        if (!resuming && Array.Exists(databases, name => File.Exists(Path.Combine(home, name))))
+            throw new IOException("legacy amail state and initialized ~/.amail both exist; retain both and set AMAIL_HOME explicitly before migrating");
+
+        using var refreshLock = Platform.TryLock(Path.Combine(legacy, "refresh.lock"))
+            ?? throw new IOException("close older amail processes before migrating local state");
+        if (!resuming)
+            WriteMarker(pending);
+        foreach (string name in databases)
+        {
+            string source = Path.Combine(legacy, name);
+            if (File.Exists(source))
+                Snapshot(source, Path.Combine(home, $".migration-{name}"), Path.Combine(home, name));
+        }
+
+        string oldConfig = Path.Combine(legacy, "config.toml");
+        string newConfig = Path.Combine(home, "config.toml");
+        if (File.Exists(oldConfig) && !File.Exists(newConfig))
+        {
+            using var target = Platform.CreatePrivateFile(newConfig);
+            using var input = File.OpenRead(oldConfig);
+            input.CopyTo(target);
+            target.Flush(flushToDisk: true);
+        }
+        WriteMarker(complete);
+        File.Delete(pending);
+    }
+
+    private static void Snapshot(string source, string staged, string destination)
+    {
+        File.Delete(staged);
+        using (var database = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = source,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+            DefaultTimeout = 5,
+        }.ToString()))
+        {
+            database.Open();
+            using var command = database.CreateCommand();
+            command.CommandText = "VACUUM INTO $destination";
+            command.Parameters.AddWithValue("$destination", staged);
+            command.ExecuteNonQuery();
+        }
+        Platform.ProtectFile(staged);
+        using (var snapshot = File.Open(staged, FileMode.Open, FileAccess.Write))
+            snapshot.Flush(flushToDisk: true);
+        // A pending marker admits this overwrite only for a prior interrupted migration.
+        File.Move(staged, destination, overwrite: true);
+    }
+
+    private static void WriteMarker(string path)
+    {
+        using var marker = Platform.CreatePrivateFile(path);
+        marker.Write("amail local-state migration v1\n"u8);
+        marker.Flush(flushToDisk: true);
+    }
+}
+
+[TomlSerializable(typeof(TomlTable))]
+internal partial class ConfigTomlContext : TomlSerializerContext;

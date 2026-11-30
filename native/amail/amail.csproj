@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>amail</AssemblyName>
+    <Version>0.4.0</Version>
+    <PublishAot>true</PublishAot>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- AOT restores include the target's native compiler package. -->
+    <_DependencyLockFlavor Condition="'$(PublishAot)' != 'true'">managed</_DependencyLockFlavor>
+    <_DependencyLockFlavor Condition="'$(_DependencyLockFlavor)' == '' and '$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_DependencyLockFlavor>
+    <_DependencyLockFlavor Condition="'$(_DependencyLockFlavor)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</_DependencyLockFlavor>
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/packages/$(_DependencyLockFlavor).lock.json</NuGetLockFilePath>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.14" />
+    <PackageReference Include="SQLitePCLRaw.provider.e_sqlite3" Version="2.1.11" />
+    <PackageReference Include="Tomlyn" Version="2.10.1" />
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.95.2" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.8" />
+    <PackageReference Include="AngleSharp" Version="1.11.0" />
+    <EmbeddedResource Include="Resources/*" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SqliteNativeLibrary)' != ''">
+    <DirectPInvoke Include="e_sqlite3" />
+    <NativeLibrary Include="$(SqliteNativeLibrary)" />
+  </ItemGroup>
+  <Target Name="RequireStaticSqlite" BeforeTargets="Publish" Condition="'$(SqliteNativeLibrary)' == '' and '$(PublishAot)' == 'true'">
+    <Error Text="Set SqliteNativeLibrary to the static SQLite archive for the target platform." />
+  </Target>
+</Project>

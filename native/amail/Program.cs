@@ -1,0 +1,356 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Amail;
+
+internal sealed record CommandContext(
+    RuntimeConfig Config,
+    CommandLine Line,
+    CommandOutput Output,
+    string Cwd,
+    string Terminal,
+    OwnerAuth Auth,
+    ProfileSession Session,
+    ProfileStore Profiles,
+    ActiveProfile? Active,
+    Guid? CommandId,
+    Telemetry Telemetry,
+    CancellationToken Cancellation,
+    OutboundDraft? PreparedDraft)
+{
+    internal string Resolve(string path) => Path.IsPathFullyQualified(path) ? path : Path.Combine(Cwd, path);
+}
+
+internal static class App
+{
+    internal const string Version = "0.4.0";
+
+    public static async Task<int> Main(string[] args)
+    {
+        Console.OutputEncoding = new UTF8Encoding(false);
+        Console.Out.NewLine = "\n";
+        Console.Error.NewLine = "\n";
+        bool machine = Machine.Requested(args);
+        try
+        {
+            var parsed = CommandLine.Parse(args);
+            var output = new CommandOutput(Console.Out, Console.Error, parsed.Human, parsed.Machine);
+            if (parsed.Name == "discover")
+            {
+                HelpText.Discover(output, parsed.Positionals.FirstOrDefault());
+                return 0;
+            }
+            SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_e_sqlite3());
+            var config = RuntimeConfig.Load();
+            bool enabled = Telemetry.EnabledFromEnvironment;
+            switch (parsed.Name, parsed.Action)
+            {
+                case ("_daemon", _):
+                    await Daemon.ServeAsync(config, RunDaemonAsync,
+                        () => InitializeProfiles(config), () => SweepProfiles(config));
+                    break;
+                case ("daemon", "status"):
+                    output.Emit(Daemon.Status(config));
+                    break;
+                case ("daemon", "stop"):
+                    Daemon.Stop(config);
+                    output.Emit(new JsonObject { ["stopped"] = true });
+                    break;
+                case ("_telemetry-flush", _):
+                    var auth = new OwnerAuth(config);
+                    await new Telemetry(config, enabled, machine, output.Stderr, auth.AccessTokenAsync)
+                        .FlushAsync(Guid.TryParse(parsed.Option("attempt-id"), out var id) ? id : null);
+                    break;
+                default:
+                    return Daemon.Forward(config, args, enabled);
+            }
+            return 0;
+        }
+        catch (DisplayText display)
+        {
+            (display.Code == 0 ? Console.Out : Console.Error).Write(display.Text);
+            return display.Code;
+        }
+        catch (CommandSyntax syntax)
+        {
+            if (machine)
+            {
+                Machine.Event(Console.Error, "error", Machine.ErrorRecord(
+                    new CommandFailure("invalid_arguments", "fix_input", syntax.Diagnostic)));
+                return 1;
+            }
+            Console.Error.Write(syntax.Diagnostic);
+            return 2;
+        }
+        catch (Exception error)
+        {
+            new CommandOutput(Console.Out, Console.Error, false, machine).Error(error);
+            return 1;
+        }
+    }
+
+    private static ProfileStore OpenProfiles(RuntimeConfig config) =>
+        new(config.Home, config.ApiBase, config.Issuer, config.ClientId, null);
+
+    private static void InitializeProfiles(RuntimeConfig config)
+    {
+        using var store = OpenProfiles(config);
+    }
+
+    private static void SweepProfiles(RuntimeConfig config)
+    {
+        using var store = OpenProfiles(config);
+        store.SweepAll();
+    }
+
+    private static async Task<int> RunDaemonAsync(DaemonRequest request, TextWriter stdout, TextWriter stderr,
+        CancellationToken disconnected)
+    {
+        bool machine = Machine.Requested(request.Arguments);
+        try
+        {
+            if (request.Arguments.Length == 0)
+                throw new CommandSyntax("a subcommand is required");
+            var line = CommandLine.Parse(request.Arguments[1..]);
+            var output = new CommandOutput(stdout, stderr, line.Human, machine);
+            await RunInvocationAsync(request, line, output, disconnected);
+            return 0;
+        }
+        catch (CommandSyntax syntax)
+        {
+            new CommandOutput(stdout, stderr, false, machine).Error(Machine.InvalidInput(syntax.Diagnostic));
+            return 1;
+        }
+        catch (Exception error)
+        {
+            new CommandOutput(stdout, stderr, false, machine).Error(error);
+            return 1;
+        }
+    }
+
+    private static async Task RunInvocationAsync(DaemonRequest request, CommandLine line, CommandOutput output,
+        CancellationToken disconnected)
+    {
+        var config = request.Config;
+        string terminal = request.Terminal;
+        string cwd = request.Cwd;
+        var draft = line.Name == "send" ? MailCommands.Prepare(Resolve(cwd, line.Positionals[0])) : null;
+        ProfileSession? scope = null;
+        var auth = new OwnerAuth(config, output.Raw, output.MachineMode ? output.Event : null,
+            disconnected, output.RawError, subject => scope?.ValidateAccount(subject));
+        var session = scope = new ProfileSession(config.Home, config.ApiBase, config.Issuer, config.ClientId,
+            auth.AccessTokenAsync);
+        if (File.Exists(Path.Combine(config.Home, "auth.sqlite3")))
+        {
+            session.SetAccount((await auth.StatusAsync())?.Subject);
+            new SendState(config.Home, session.AccountScope).BindAccount();
+        }
+
+        using var profiles = session.OpenStore();
+        ActiveProfile? active = await PrepareProfileAsync(config, line, output, profiles, session, terminal, cwd, draft);
+        var telemetry = new Telemetry(config, request.TelemetryEnabled, output.MachineMode, output.Stderr,
+            new OwnerAuth(config).AccessTokenAsync);
+        // Device login observes IPC disconnect. Other admitted operations must settle without replay.
+        var ctx = new CommandContext(config, line, output, cwd, terminal, auth, session, profiles, active, null,
+            telemetry, CancellationToken.None, draft);
+        if (line.Name is "mailbox" or "profile")
+        {
+            await ProfileCommands.RunAsync(ctx);
+            return;
+        }
+        if (line.Name == "semantic")
+        {
+            if (SemanticMutation(line) && active?.Name != "user")
+                throw new CommandFailure("user_profile_required", "activate_profile",
+                    "only the active user profile can change semantic search consent");
+            await MailCommands.RunAsync(ctx);
+            return;
+        }
+        telemetry.Initialize();
+        var journal = new OperationJournal(config.Home, request.TelemetryEnabled, output.Stderr);
+        await journal.RunAsync<int>(Kind(line), async id =>
+        {
+            await ExecuteAsync(ctx with { CommandId = id }, request.TelemetryEnabled);
+            return 0;
+        });
+    }
+
+    private static async Task<ActiveProfile?> PrepareProfileAsync(RuntimeConfig config, CommandLine line, CommandOutput output,
+        ProfileStore profiles, ProfileSession session, string terminal, string cwd, OutboundDraft? draft)
+    {
+        var active = profiles.PeekActive(terminal);
+        bool hosted = line.Name == "billing" || IsLogin(line) && line.Has("device-code");
+        if (active is null && (line.Name, line.Action) != ("profile", "activate") && !profiles.TerminalInitialized(terminal))
+        {
+            if (!config.Yolo && !hosted)
+                await BrowserApproval.AuthorizeAsync("profile.activate",
+                    "Activate the initial user profile; " + ApprovalSummary(line, cwd, draft), rawError: output.RawError);
+            active = profiles.Activate(terminal, "user");
+        }
+        else if (!config.Yolo && !SemanticMutation(line) && !hosted)
+        {
+            bool requestedUser = line.Name == "profile" && line.Action is ("activate" or "release")
+                && line.Positionals.FirstOrDefault() == "user";
+            if (active?.Name == "user" || requestedUser)
+                await BrowserApproval.AuthorizeAsync("operation", ApprovalSummary(line, cwd, draft), rawError: output.RawError);
+        }
+        if (active is not null)
+        {
+            session.Install(terminal, active);
+            profiles.Active(terminal);
+            if (!IsLogin(line) && !IsLogout(line) && (line.Name, line.Action) != ("profile", "release"))
+            {
+                try
+                {
+                    await session.PrepareActivityAsync(LocalOperation(line));
+                }
+                catch
+                {
+                    profiles.Deactivate(terminal);
+                    throw;
+                }
+            }
+        }
+        else if (line.Name != "profile")
+        {
+            throw new InvalidOperationException("profile_inactive: activate a profile for this terminal");
+        }
+        if (line.Name is "auth" or "login" or "logout" && active?.Name != "user")
+            throw new InvalidOperationException("user_profile_required: account authentication belongs to user");
+        return active;
+    }
+
+    private static bool LocalOperation(CommandLine c) => c.Name is "config" or "pack" or "unpack" or "send-receipts"
+        || c.Name == "send-status" && c.Has("local") || (c.Name, c.Action) is ("auth", "status") or ("profile", "status" or "deactivate");
+    private static bool IsLogin(CommandLine c) => c.Name == "login" || (c.Name, c.Action) == ("auth", "login");
+    private static bool IsLogout(CommandLine c) => c.Name == "logout" || (c.Name, c.Action) == ("auth", "logout");
+    private static bool SemanticMutation(CommandLine c) => c.Name == "semantic" && c.Action is "enable" or "disable";
+    private static string Resolve(string cwd, string path) => Path.IsPathFullyQualified(path) ? path : Path.Combine(cwd, path);
+
+    private static async Task ExecuteAsync(CommandContext ctx, bool enabled)
+    {
+        var line = ctx.Line;
+        var output = ctx.Output;
+        string First() => line.Positionals[0];
+        string Destination() => ctx.Resolve(line.Option("out")!);
+        switch (line.Name, line.Action)
+        {
+            case ("config", _):
+                var cfg = (JsonObject)JsonSerializer.SerializeToNode(ctx.Config, DaemonJson.Default.RuntimeConfig)!;
+                cfg["telemetry_enabled"] = enabled;
+                output.Emit(cfg);
+                return;
+            case ("send-receipts", _):
+                output.EmitItems(SendHistory(ctx).Receipts(line.Number("limit", 20)), "receipts");
+                return;
+            case ("send-status", _) when line.Has("local"):
+                output.Emit(SendHistory(ctx).Receipt(First()));
+                return;
+            case ("login", _) or ("auth", "login"):
+                await ctx.Auth.LoginAsync(line.Has("device-code"), line.Has("no-browser"));
+                output.Emit(new JsonObject { ["authenticated"] = true });
+                return;
+            case ("logout", _) or ("auth", "logout"):
+                await ctx.Auth.LogoutAsync();
+                output.Emit(new JsonObject { ["authenticated"] = false });
+                return;
+            case ("auth", "status"):
+                var tokens = await ctx.Auth.StatusAsync();
+                output.Emit(new JsonObject
+                {
+                    ["authenticated"] = tokens is not null, ["expires_at"] = tokens is null ? null : JsonValue.Create(tokens.ExpiresAt)
+                });
+                return;
+            case ("pack", _):
+                Archive.Pack(ctx.Resolve(First()), Destination());
+                output.Emit(new JsonObject { ["packed"] = true, ["path"] = Destination() });
+                return;
+            case ("unpack", _):
+                Archive.Unpack(Archive.ReadInbound(ctx.Resolve(First())), Destination());
+                output.Emit(new JsonObject { ["unpacked"] = true, ["path"] = Destination() });
+                return;
+            case ("discover", _):
+                HelpText.Discover(output, line.Positionals.FirstOrDefault());
+                return;
+            case ("_daemon" or "daemon" or "_telemetry-flush", _):
+                throw new InvalidOperationException("unreachable command");
+            default:
+                await MailCommands.RunAsync(ctx);
+                return;
+        }
+    }
+
+    private static SendState SendHistory(CommandContext ctx) =>
+        new(ctx.Config.Home, ctx.Session.AccountScope, ctx.Active?.Id, ctx.Active?.Name);
+
+    private static CommandKind? Kind(CommandLine line) => (line.Name, line.Action) switch
+    {
+        ("billing", "status") => CommandKind.BillingStatus,
+        ("billing", "subscribe") => CommandKind.BillingSubscribe,
+        ("billing", "manage") => CommandKind.BillingManage,
+        ("billing", "session") => CommandKind.BillingSession,
+        ("login", _) or ("auth", "login") => CommandKind.AuthLogin,
+        ("logout", _) or ("auth", "logout") => CommandKind.AuthLogout,
+        ("auth", "status") => CommandKind.AuthStatus,
+        ("address", "list") => CommandKind.AddressList,
+        ("address", "add") => CommandKind.AddressAdd,
+        ("address", "delete") => CommandKind.AddressDelete,
+        ("config", _) => CommandKind.Config,
+        ("pack", _) => CommandKind.Pack,
+        ("unpack", _) => CommandKind.Unpack,
+        ("sync", _) => CommandKind.Sync,
+        ("search", _) => CommandKind.Search,
+        ("get", _) => CommandKind.Get,
+        ("read", _) => CommandKind.Read,
+        ("mark", _) => CommandKind.Mark,
+        ("delete", _) => CommandKind.Delete,
+        ("send", _) => CommandKind.Send,
+        _ => null
+    };
+
+    private static string ApprovalSummary(CommandLine line, string cwd, OutboundDraft? draft)
+    {
+        string First() => line.Positionals[0];
+        string Destination() => Resolve(cwd, line.Option("out")!);
+        return (line.Name, line.Action) switch
+        {
+            ("profile", "create") => $"Create profile: {First()}",
+            ("profile", "activate") => $"Activate profile: {First()}",
+            ("profile", "release") => $"Release profile: {line.Positionals.FirstOrDefault() ?? "current"}",
+            ("profile", "deactivate") => "Deactivate this terminal; retain the profile reservation",
+            ("profile", "list") => "List profiles",
+            ("profile", "status") => "Show this terminal's profile",
+            ("send", _) when draft is not null =>
+                $"Send snapshot SHA256: {Convert.ToHexStringLower(SHA256.HashData(draft.Bytes))}\nFrom: {draft.Sender}\nRecipients ({draft.Recipients.Length}): {string.Join(", ", draft.Recipients)}\nArchive: {Resolve(cwd, First())}",
+            ("delete", _) => $"Delete message: {First()}",
+            ("read", _) => $"Download message {First()} to {Destination()}",
+            ("get", _) => $"Get message metadata: {First()}",
+            ("mark", _) => $"Mark message {First()} {(line.Has("read") ? "read" : "unread")}",
+            ("address", "add") => $"Register {First()}@{(line.Has("tmp") ? "tmpaddr.moesegfault.dev" : "mail.moesegfault.dev")}",
+            ("address", "delete") => $"Retire address: {First()}",
+            ("address", "list") => "List owned addresses",
+            ("mailbox", "acquire") => $"Acquire {line.Option("mode") ?? "read"} ownership: {First()}",
+            ("mailbox", "release") => $"Release mailbox ownership: {First()}",
+            ("mailbox", "export") => $"Export live history for {First()} to {Destination()}",
+            ("login", _) or ("auth", "login") => "Authenticate owner account in browser",
+            ("logout", _) or ("auth", "logout") => "Remove the owner's local account credentials",
+            ("auth", "status") => "Read owner authentication status",
+            ("pack", _) => $"Pack {Resolve(cwd, First())} to {Destination()}",
+            ("unpack", _) => $"Extract {Resolve(cwd, First())} to {Destination()}",
+            ("search", _) => "Search messages within the profile's acquired mailboxes",
+            ("sync", _) => "Synchronize messages within the profile's acquired mailboxes",
+            ("billing", _) => "Inspect or open human-authorized billing",
+            ("semantic", "status") => "Read account-wide semantic search status",
+            ("semantic", "enable") => "Enable account-wide semantic search and send all active mail to Voyage 4 via OpenRouter for background indexing",
+            ("semantic", "disable") => "Disable account-wide semantic search and new remote indexing requests; retain existing embeddings",
+            ("send-status", _) => "Inspect logical send status",
+            ("send-receipts", _) => "Read local accepted-send receipts",
+            ("sending-status", _) => "Inspect sending policy and resource quotas",
+            ("events" or "outcomes", _) => "Read owned mail delivery feedback",
+            ("config", _) => "Read non-secret configuration",
+            _ => "Run amail operation",
+        };
+    }
+}
