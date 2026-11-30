@@ -251,6 +251,15 @@ API protocol and D1 outbound readiness checks. The release workflow has no
 authority to upload, deploy or admit the Workers, and staging evidence cannot
 stand in for production.
 
+An offline handoff rehearsal used the exact checked Worker artifact from
+run `46515439009`. The cutover generated a receipt using the existing
+stateful mock provider; the release verifier consumed that receipt directly.
+It accepted the release-rehearsal source `6a01a63` and independently read back
+the deployment and module for all five roles in the fixture. Changed module
+bytes and partial traffic both failed admission. This exercises the
+receipt boundary between the two workflows without contacting production
+or creating the repository's production receipt.
+
 Historical Rust release gates cover all five native platforms and use
 rust-toolchain.toml. The default path builds/tests all five; reviewed candidate
 promotion can reuse the
