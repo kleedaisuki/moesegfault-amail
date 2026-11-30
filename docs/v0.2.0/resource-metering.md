@@ -79,6 +79,14 @@ Only successful Billing ingestion marks outbox delivery. That means
 `pending_settlement`, not collected money; Billing currently has no live payment
 processor and the service must not pretend otherwise.
 
+The native TypeScript outbox reader selects `CAST(quantity AS TEXT)` from D1 and
+puts the exact decimal digits on the Billing wire as a JSON number. D1 stores a
+signed 64-bit integer, but its [Worker binding](https://developers.cloudflare.com/d1/worker-api/#type-conversion)
+exposes integer columns as JavaScript numbers. Byte-seconds can exceed
+`2^53 - 1`; passing them through that binding as numbers either prevented the
+legacy Rust bridge from decoding the row or would round the immutable event.
+The stored quantity, event key, currency and acknowledgement rule are unchanged.
+
 ## Integration API
 
 `resource::Snapshot` contains lowercase plan, opaque billing_owner_id,

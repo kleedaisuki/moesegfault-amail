@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fixture, accepted, indexedText, text, sender, issuer } from "./outbound-recovery-fixture.mjs";
+import { seedSemanticConsent } from "./migration-fixture.mjs";
 
 /** Provider acceptance is never replayed; indexing replay preserves content and quota. */
 test("accepted 4MB stored ZIP converges exactly; repeated Cron is idempotent", async () => fixture(async ({ db, bucket, tick }) => {
@@ -140,12 +141,16 @@ test("legacy accepted repair clears vectors, revokes embedding lease and removes
   const replacement = "correct projection ".repeat(8000);
   await accepted(db, bucket, "legacy", replacement);
   await tick();
+  await seedSemanticConsent(db, issuer, "synthetic-recovery-owner");
   const oldVector = JSON.stringify([1, ...Array(255).fill(0)]);
-  await db.prepare("UPDATE messages SET body_text='obsolete projection',is_read=0,embedding_json=?1,embedding_model='qwen/qwen3-embedding-8b',embedding_dimensions=256,embedding_input_version=1,embedding_truncated=0,embedding_consent_generation=0 WHERE id='legacy'").bind(oldVector).run();
+  await db.prepare("UPDATE messages SET body_text='obsolete projection',is_read=0,embedding_json=?1,embedding_model='qwen/qwen3-embedding-8b',embedding_dimensions=256,embedding_input_version=1,embedding_truncated=0,embedding_consent_generation=1 WHERE id='legacy'").bind(oldVector).run();
   await db.exec("INSERT INTO message_text_chunks(message_id,chunk_index,body) VALUES('legacy',99,'obsolete suffix');");
   await db.exec("UPDATE send_requests SET state='accepted',index_next_attempt_at=0 WHERE message_id='legacy';");
-  await db.prepare("INSERT INTO embedding_work(message_id,owner_iss,owner_sub,received_at,attempts,lease_until,lease_token) VALUES('legacy',?1,?2,?3,7,?4,'synthetic-old-embedding-token')")
-    .bind("https://synthetic.invalid", "synthetic-recovery-owner", Date.now(), Date.now() + 900_000).run();
+  // The incremental embedding trigger already created the row; claim that row
+  // with the current consent fence, not a duplicate INSERT bypassing it.
+  const stale = await db.prepare("UPDATE embedding_work SET attempts=7,lease_until=?1,lease_token='synthetic-old-embedding-token',consent_lease_token='synthetic-old-embedding-token' WHERE message_id='legacy' RETURNING lease_token")
+    .bind(Date.now() + 900_000).first("lease_token");
+  assert.equal(stale, "synthetic-old-embedding-token");
   await tick();
   assert.equal(await indexedText(db, "legacy"), replacement);
   const message = await db.prepare("SELECT is_read,embedding_json,embedding_model,embedding_dimensions,embedding_input_version,embedding_truncated FROM messages WHERE id='legacy'").first();

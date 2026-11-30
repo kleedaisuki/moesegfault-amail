@@ -1,0 +1,171 @@
+/** Actual Email → private API → D1/R2 → authenticated archive journey. */
+import assert from "node:assert/strict";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import test from "node:test";
+import { apiVersionHeaders } from "./api-version.mjs";
+import { applyMigrations, seedResourceAccount } from "./migration-fixture.mjs";
+import { migrationSource, runtimeEntry } from "./runtime-entry.mjs";
+
+const workerDependencies = createRequire(new URL("../../../workers/ts/package.json", import.meta.url));
+const { unzipSync } = workerDependencies("fflate");
+// The inherited Rust fixture runtime predates the deployed compatibility date.
+const wranglerDependencies = createRequire(workerDependencies.resolve("wrangler/package.json"));
+const { Miniflare, convertV4MiniflareOptions } = wranglerDependencies("miniflare");
+const artifact = process.env.AMAIL_WORKER_CANDIDATE;
+if (!artifact) throw new Error("Set AMAIL_WORKER_CANDIDATE to the checked bundle directory.");
+
+const owner = "synthetic-ingress-owner";
+const issuer = "https://identity-staging.moesegfault.dev";
+const mailDomain = "mail-staging.moesegfault.dev";
+const recipient = `fixture@${mailDomain}`;
+const origin = "https://private.example.test";
+const ingressOrigin = "https://ingress.example.test";
+const ingressSecret = "synthetic-ingress-fixture-secret-32B";
+function compatibilityDate(role) {
+  const config = JSON.parse(readFileSync(path.join(artifact, `${role}.json`), "utf8"));
+  return config.env?.staging?.compatibility_date ?? config.compatibility_date;
+}
+
+test("multipart Email round-trips through the candidate, and R2 does not bypass a revoked lease", async () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = publicKey.export({ format: "jwk" });
+  const authorize = (sub) => {
+    const header = { alg: "RS256", kid: "fixture" };
+    const claims = { iss: issuer, sub, aud: "amail-cli-staging", token_use: "access",
+      exp: Math.floor(Date.now() / 1000) + 300 };
+    const input = [header, claims].map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).join(".");
+    return `Bearer ${input}.${sign("RSA-SHA256", Buffer.from(input), privateKey).toString("base64url")}`;
+  };
+  const mf = new Miniflare(convertV4MiniflareOptions({ cf: false, unsafeTriggerHandlers: true, workers: [
+    {
+      name: "mail-api", routes: ["private.example.test/*"],
+      compatibilityDate: compatibilityDate("api"), modulesRoot: artifact,
+      d1Databases: ["MAIL_DB"], r2Buckets: ["MAIL_BODIES"],
+      bindings: { INGRESS_SECRET: ingressSecret, IDENTITY_ISSUER: issuer,
+        OIDC_CLIENT_ID: "amail-cli-staging", MAIL_DOMAIN: mailDomain },
+      modules: [
+        { type: "ESModule", path: path.join(artifact, "inbound-test-entry.mjs"), contents: `
+import MailApi from "./api.mjs";
+export default class Fixture extends MailApi {
+  async fetch(request) {
+    if (request.headers.get("x-fixture-revoke") !== "yes") return super.fetch(request);
+    const env = this.env;
+    const binding = {
+      async get(key) {
+        const object = await env.MAIL_BODIES.get(key);
+        await env.MAIL_DB.prepare("DELETE FROM mailbox_leases").run();
+        return object;
+      },
+    };
+    return new MailApi(this.ctx, { ...env, MAIL_BODIES: binding }).fetch(request);
+  }
+}` },
+        { type: "ESModule", path: runtimeEntry("api") },
+      ],
+      outboundService(request) {
+        if (request.url === `${issuer}/.well-known/openid-configuration`) {
+          return Response.json({ issuer, jwks_uri: `${issuer}/jwks` });
+        }
+        if (request.url === `${issuer}/jwks`) {
+          return Response.json({ keys: [{ ...jwk, kid: "fixture", alg: "RS256", use: "sig" }] });
+        }
+        throw new Error("unexpected candidate API egress");
+      },
+    },
+    {
+      name: "mail-ingress", routes: ["ingress.example.test/*"], modules: true,
+      compatibilityDate: compatibilityDate("ingress"), modulesRoot: artifact, scriptPath: path.join(artifact, "ingress.mjs"),
+      bindings: { INGRESS_SECRET: ingressSecret, MAIL_API_ORIGIN: origin },
+      serviceBindings: { MAIL_API: "mail-api" },
+      outboundService() { throw new Error("unexpected candidate ingress egress"); },
+    },
+  ] }));
+  try {
+    const db = await mf.getD1Database("MAIL_DB", "mail-api");
+    const bucket = await mf.getR2Bucket("MAIL_BODIES", "mail-api");
+    await applyMigrations(db, migrationSource());
+    await seedResourceAccount(db, issuer, owner);
+    await db.prepare(`INSERT INTO addresses(address,local_part,owner_iss,owner_sub,slot,state,created_at)
+      VALUES(?1,'fixture',?2,?3,0,'active',0)`).bind(recipient, issuer, owner).run();
+    const sender = "fixture-sender@example.test";
+    const text = "A界🙂".repeat(12_000);
+    const attachment = Buffer.from([1, 2, 3, 4, 5]);
+    const mime = [
+      `From: Fixture <${sender}>`, `To: ${recipient}`, "Subject: Integration fixture",
+      "Message-ID: <integration-fixture@example.test>", "MIME-Version: 1.0",
+      'Content-Type: multipart/mixed; boundary="fixture"', "",
+      "--fixture", "Content-Type: text/plain; charset=utf-8",
+      "Content-Transfer-Encoding: 8bit", "", text,
+      "--fixture", "Content-Type: application/octet-stream",
+      'Content-Disposition: attachment; filename="sample.bin"',
+      "Content-Transfer-Encoding: base64", "", attachment.toString("base64"), "--fixture--", "",
+    ].join("\r\n");
+
+    const delivered = await mf.dispatchFetch(`${ingressOrigin}/cdn-cgi/local/email?${new URLSearchParams({
+      from: sender, to: recipient.toUpperCase(),
+    })}`, { method: "POST", body: mime });
+    assert.equal(delivered.status, 200, await delivered.text());
+    const row = await db.prepare(`SELECT id,body_text,r2_key,size_bytes,storage_bytes FROM messages
+      WHERE owner_iss=?1 AND owner_sub=?2`).bind(issuer, owner).first();
+    assert.match(row.id, /^[0-9a-f-]{36}$/);
+    const { results: chunks } = await db.prepare(`SELECT body FROM message_text_chunks WHERE message_id=?1
+      ORDER BY chunk_index`).bind(row.id).all();
+    assert.equal(chunks.length, 1, "96,000 bytes of UTF-8 must cross a storage chunk boundary");
+    assert.equal(row.body_text + chunks[0].body, text);
+    assert.equal(await (await bucket.get(`raw/${row.id}.eml`)).text(), mime);
+    const ledger = await db.prepare("SELECT bytes,state FROM storage_reservations WHERE id=?1").bind(row.id).first();
+    assert.deepEqual(ledger, { state: "indexed", bytes: Buffer.byteLength(mime) + row.size_bytes });
+    assert.equal(row.storage_bytes, ledger.bytes);
+
+    const access = (route, options = {}) => mf.dispatchFetch(`${origin}${route}`, {
+      method: options.method ?? "GET",
+      headers: {
+        ...apiVersionHeaders, authorization: authorize(options.owner ?? owner),
+        ...(options.session ? { "x-amail-profile-session": options.session } : {}),
+        ...(options.revoke ? { "x-fixture-revoke": "yes" } : {}),
+        ...(options.body ? { "content-type": "application/json" } : {}),
+      },
+      ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+    });
+    const route = `/v1/messages/${row.id}`;
+    assert.equal((await access(route, { owner: "synthetic-foreign" })).status, 404);
+    const login = await access("/v1/profiles/activate", { method: "POST", body: { name: "user", terminal_id: randomUUID() } });
+    assert.equal(login.status, 200);
+    const session = (await login.json()).session_token;
+    const lease = await access("/v1/leases/acquire", { method: "POST", session, body: { address: recipient, mode: "write" } });
+    assert.equal(lease.status, 200, await lease.text());
+    const details = await access(route, { session });
+    assert.equal(details.status, 200);
+    const meta = await details.json();
+    assert.equal(meta.from, `Fixture <${sender}>`);
+    assert.equal(meta.subject, "Integration fixture");
+    assert.equal(meta.read, false);
+    assert.deepEqual(meta.to, [recipient]);
+    assert.equal(meta.attachments[0].filename, "sample.bin");
+
+    const archive = await access(`${route}/archive`, { session });
+    assert.equal(archive.status, 200);
+    assert.equal(archive.headers.get("content-type"), "application/zip");
+    assert.equal(archive.headers.get("content-disposition"), `attachment; filename="${row.id}.zip"`);
+    const zip = unzipSync(new Uint8Array(await archive.arrayBuffer()));
+    assert.equal(new TextDecoder().decode(zip["body.txt"]), text);
+    assert.deepEqual(Buffer.from(zip["assets/1-sample.bin"]), attachment);
+    const generation = () => db.prepare("SELECT generation FROM search_generations WHERE owner_iss=?1 AND owner_sub=?2")
+      .bind(issuer, owner).first("generation");
+    const before = await generation();
+    assert.equal((await access(route, { method: "PATCH", session, body: { read: false } })).status, 200);
+    assert.equal(await generation(), before, "retrieval and no-op marks must not invalidate search");
+    assert.equal((await access(route, { method: "PATCH", session, body: { read: true } })).status, 200);
+    assert.equal(await generation(), before + 1);
+
+    const revoked = await access(`${route}/archive`, { session, revoke: true });
+    assert.equal(revoked.status, 404);
+    assert.equal((await revoked.json()).code, "not_found");
+    assert.ok(await bucket.head(row.r2_key), "revoking a lease must not garbage-collect the stored archive");
+  } finally {
+    await mf.dispose();
+  }
+});
