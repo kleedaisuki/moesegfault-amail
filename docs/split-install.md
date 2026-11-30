@@ -36,6 +36,14 @@ programs separately. Both macOS programs declare 12.0 as their load minimum;
 the hosted acceptance runs on 15 or newer. Keep the Rust installation on
 older systems and use a side-by-side trial on macOS 12–14.
 
+On GNU/Linux, Native AOT does not require the .NET runtime, but it does
+require the distribution's ICU (International Components for Unicode)
+library. Install it first on small images that omit it:
+[`libicu70` on Ubuntu 22.04](https://packages.ubuntu.com/jammy/libicu70),
+[`libicu74` on Ubuntu 24.04](https://packages.ubuntu.com/noble/libicu74), or
+`libicu` on RHEL and AlmaLinux. Do not enable globalization-invariant mode
+as a substitute for ICU.
+
 ## Bash: Linux or macOS
 
 Open **Bash** in the download directory and replace `archive=` with the exact
@@ -76,6 +84,13 @@ amail_install_split() (
     found=$("$stage/$program" --version) || exit 1
     [[ $found == "$program $version" ]] || { printf '%s\n' 'Program version differs; installation unchanged.' >&2; exit 1; }
   done
+  probe="$stage/.amail-install-check"
+  if ! status=$(ulimit -c 0; AMAIL_HOME="$probe" AMAIL_TELEMETRY=off "$stage/amail" daemon status) ||
+     [[ $status != '{"running":false}' ]]; then
+    printf '%s\n' 'New amail failed its startup check; the previous installation and daemon are unchanged.' >&2
+    exit 1
+  fi
+  rm -rf -- "$probe" || exit 1
   destination="$releases/${archive%.tar.gz}-${expected:0:12}-${stage##*.}"
   [[ ! -e $destination ]] || exit 1
   mv "$stage" "$destination" || exit 1

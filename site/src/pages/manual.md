@@ -138,16 +138,33 @@ archive=amail-vAMAIL_CURRENT_VERSION-x86_64-unknown-linux-gnu.tar.gz
 awk -v file="$archive" '$2 == file { print }' SHA256SUMS | sha256sum --check -
 ```
 
-只有出现 `OK` 才继续。没有匹配行、文件损坏或校验失败时停止，不要运行该安装包。然后：
+只有出现 `OK` 才继续。没有匹配行、文件损坏或校验失败时停止，不要运行该安装包。然后在原安装旁试运行新程序；启动检查通过才替换原文件：
 
 ```sh
-mkdir -p "$HOME/.amail/bin"
-tar -xzf "$archive" -C "$HOME/.amail/bin" amail
-export PATH="$HOME/.amail/bin:$PATH"
-amail --version
+(
+  set -eu
+  bin="$HOME/.amail/bin"
+  mkdir -p "$bin"
+  stage=$(mktemp -d "$bin/.amail-install.XXXXXX")
+  trap 'rm -rf "$stage"' 0
+  tar -xzf "$archive" -C "$stage" amail
+  if ! status=$(ulimit -c 0; AMAIL_HOME="$stage/.check" AMAIL_TELEMETRY=off "$stage/amail" daemon status) ||
+     [ "$status" != '{"running":false}' ]; then
+    printf '%s\n' '新程序未通过启动检查，原安装未替换。' >&2
+    exit 1
+  fi
+  [ ! -d "$bin/amail" ]
+  if [ -x "$bin/amail" ]; then
+    status=$("$bin/amail" daemon status)
+    if [ "$status" != '{"running":false}' ]; then
+      "$bin/amail" daemon stop
+    fi
+  fi
+  mv -f "$stage/amail" "$bin/amail"
+)
 ```
 
-把 `export PATH="$HOME/.amail/bin:$PATH"` 加入你的 shell 启动文件（例如 `~/.bashrc` 或 `~/.zshrc`），新开的终端才能直接使用 `amail`。
+成功后运行 `export PATH="$HOME/.amail/bin:$PATH"` 和 `amail --version`。把前一句加入你的 shell 启动文件（例如 `~/.bashrc` 或 `~/.zshrc`），新开的终端才能直接使用 `amail`。
 
 ### macOS：校验并安装
 

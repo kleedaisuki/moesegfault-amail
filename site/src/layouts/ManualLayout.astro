@@ -19,6 +19,7 @@ const manualHtml = (await Astro.slots.render('default')).replaceAll('AMAIL_CURRE
       {releaseState === 'published' && <section aria-label={`${releaseVersion} 正式下载`}>
         <h2>下载 {releaseVersion}</h2>
         {hasSplitDownloads(releaseVersion) && <p>新安装优先选择包含 amail 与 amaild 的双程序包，并使用<a href={`https://github.com/kleedaisuki/moesegfault-amail/blob/${releaseVersion}/docs/split-install.md`}>同版本的安装和回滚指南</a>。单文件包保留用于既有安装。</p>}
+        {hasSplitDownloads(releaseVersion) && <p>Linux 的 C# Native AOT 安装包无需安装 .NET，但最小系统镜像可能需要补装发行版的 Unicode 库（ICU）：Ubuntu 22.04 使用 <code>libicu70</code>，24.04 使用 <code>libicu74</code>，RHEL 和 AlmaLinux 使用 <code>libicu</code>。仅验证 <code>amail --version</code> 无法发现缺少 ICU。</p>}
         <p>选择与你设备匹配的平台，同时下载校验清单。解压前核对 SHA-256；Agent Skill 也需要校验。</p>
         <aside id="macos-download-compatibility" aria-label="macOS 版本要求">
           <p>macOS 用户可先运行 <code>sw_vers -productVersion</code>。C# Native AOT 版的二进制最低加载版本为 <strong>macOS 12 或更新版本</strong>，托管验收在 macOS 15 或更新版本上运行。在 macOS 12–14 上请并行试装，不要直接替换能运行的旧版。系统低于 12 时，请继续使用 Rust 版；需要重装时，可从 <a href={lastRustReleaseUrl}>最后的 Rust 版 v0.4.0</a> 下载对应芯片的安装包及同一版 <code>SHA256SUMS</code>。这不代表每个旧系统版本都已实测。</p>

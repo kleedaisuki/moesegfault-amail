@@ -367,7 +367,29 @@ comparing executable headers with the published v0.4.0 binaries:
 These are binary characteristics, not an OS support matrix or evidence that the
 old release ran every operation at its advertised load-command floor. Native AOT
 still relies on OS facilities such as TLS and globalization libraries where
-applicable. Keep the original assets available; do not advertise the C#
+applicable.
+
+The exact v0.4.1 x64 archives from [run 46527331263](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46527331263)
+passed local Profile/SQLite, standalone-to-split daemon handoff, and UTF-8 ZIP
+pack/unpack on AlmaLinux 9.9, with glibc 2.34, ICU 67.1 and OpenSSL 3.5.9.
+The [manylinux](https://github.com/pypa/manylinux#docker-images) image was
+`quay.io/pypa/manylinux_2_34_x86_64@sha256:994ad4b59d4eb3be4b84f177b001ef8d5fea57b81e83b4f9171dfcc4a6d6bdee`.
+The container had no .NET installation and no network. Rust v0.4.0 failed
+to load there (needs glibc 2.39); all three C# executables failed to load on
+the glibc 2.28 AlmaLinux 8.10 image. This is x64 user-space evidence, not
+confirmation for other kernels, arm64, or all distributions at that floor.
+
+An unmodified Ubuntu 24.04 x64 image
+(`ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b`)
+ran Rust v0.4.0, but its lack of ICU made the C# client abort on a real
+command even though both C# `--version` invocations succeeded. Installing
+Ubuntu's `libicu74` (tested at `74.2-1ubuntu3.1`) restored installation and
+local operation without installing .NET. Keep ICU enabled for Unicode
+behavior; do not substitute invariant globalization to make a smoke test
+pass. The [installer](split-install.md) checks an actual command in an
+isolated home before it stops the old daemon or switches PATH.
+
+Keep the original assets available; do not advertise the C#
 candidate as a drop-in upgrade for pre-12 macOS or lower the Mach-O marker
 without running the resulting runtime on the claimed older systems. See the
 [.NET supported OS matrix](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md).

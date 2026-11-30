@@ -694,6 +694,18 @@ rollback, and the old executable and `AMAIL_HOME` stayed unchanged. A missing
 or incorrect digest preserved the old daemon PID and PATH. The same run's
 Windows installer tests passed on the unchanged PowerShell snippets.
 
+The same Linux x64 package also ran on glibc 2.34 (AlmaLinux 9.9) without
+.NET or network access: both layouts shared their Profile data and the
+split `amaild` packed and unpacked a UTF-8 draft. A bare Ubuntu 24.04 image
+allowed the old Rust CLI and both new `--version` calls, but the new CLI
+aborted without ICU, so the former Bash guide could select an unusable
+replacement and stop a working daemon. The updated split and standalone
+instructions preserve the old executable and daemon when ICU is missing.
+On the same base with only `libicu74` added, the split install and rollback
+and the standalone upgrade both retained the old Profile. These tests used
+the original archives, not rebuilt binaries. Both site release states
+rendered and passed the download contract locally; no site was deployed.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)

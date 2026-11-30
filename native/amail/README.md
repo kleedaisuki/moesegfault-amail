@@ -11,6 +11,9 @@ The native release matrix is Linux x64/arm64, macOS x64/arm64, and Windows x64.
 Build on the target OS and architecture. The Python build helper downloads the
 original locked SQLite amalgamation, verifies the archive hash, and compiles a
 private static library, so the CLI requires no adjacent SQLite library.
+The Linux builds still use the host's ICU library for Unicode; see the
+[Linux prerequisites](../../docs/split-install.md) before upgrading a minimal
+image. None of the layouts requires an installed .NET runtime.
 The hosted Mach-O artifacts declare macOS 12.0; the older Rust download has
 lower load-command floors. Do not offer this candidate as an upgrade for
 pre-12 macOS. Refer to the [compatibility evidence](../../docs/runtime-rewrite-feasibility.md#hosted-binary-compatibility-boundary)
