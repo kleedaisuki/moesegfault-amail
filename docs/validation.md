@@ -84,6 +84,24 @@ operations rather than relying on Darwin arm64's variadic argument placement
 or platform-specific `dirent` layouts. The corrected Linux x64 Native AOT
 binary passed the raw path and no-overwrite contracts again.
 
+[Run 46460473098](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46460473098)
+passed all five Native AOT targets, all Worker boundary checks, and the isolated
+combined journey. Linux x64 and arm64 exercised byte-native paths against the
+published Rust executable. Both macOS runners exercised a native UTF-8 name
+containing U+FFFD; their filesystem refused creation of a non-UTF-8 filename,
+so the run does not establish byte-name behavior on other macOS filesystems.
+An independent extraction of the shipped Linux x64 archive passed the combined
+HTTPS journey with the checked Worker bundle; its modules, runtime configuration,
+and SQL migration hash map were identical to the bundle already on staging.
+
+The exact Windows package `15399880186`, its seven browser approval and thirteen
+device checks (`15397554911`), and the successful
+[real staging run 46461121213](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46461121213)
+all match executable SHA-256
+`b2342029fd02d56b99ef2cd2fb3bd7649f4764fe25186901aef47f9a43cd39af`.
+The real staging receipt is `15399515689`; cleanup completed, spending remained
+unchanged, and both readbacks matched the existing staging Worker versions.
+
 The two independent staging Workers switched to the same checked TypeScript
 artifact `15393415259`. Each run read back the exact module and serving
 version, with private routes closed:
