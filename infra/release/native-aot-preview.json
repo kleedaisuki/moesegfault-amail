@@ -2,35 +2,35 @@
   "schema": "amail-native-aot-preview-admission/v1",
   "version": "0.4.0",
   "producer": {
-    "run_id": 46474069588,
-    "source_sha": "fddbaeba15dbd4a5365098c053b1ff9d98a9ee83"
+    "run_id": 46478880801,
+    "source_sha": "44755aa1f542a8a1de8bd99f848d93d791aa6041"
   },
   "staging": {
-    "run_id": 46474069588,
-    "source_sha": "fddbaeba15dbd4a5365098c053b1ff9d98a9ee83",
-    "artifact_id": 15404523925,
-    "receipt_sha256": "e5362bb87f47ca36d1c6f44213d6c19ffb1e7125833e4630d99be551fd11e529"
+    "run_id": 46478880801,
+    "source_sha": "44755aa1f542a8a1de8bd99f848d93d791aa6041",
+    "artifact_id": 15407174025,
+    "receipt_sha256": "3688d085e6577ceb0d253605469648417ae689151ced29265d665444149f439b"
   },
   "archives": {
     "linux-x64": {
-      "artifact_id": 15405495259,
-      "sha256": "7d063d87010056c9f0d84837030ea974e1dbbcb94cbaf91bc6bc5ec6d976ce4b"
+      "artifact_id": 15406202794,
+      "sha256": "0604c3b162b116fd3bffa6f0fe235b6046653d13303011b967a6bb44d553620c"
     },
     "linux-arm64": {
-      "artifact_id": 15405115736,
-      "sha256": "ea9cec661410237ba4ff0dc98fca443551d2a73d2173080b83319a62627ffe47"
+      "artifact_id": 15405513622,
+      "sha256": "2657e5667cab9e2c65b4a07652d54cbb95432e9c23c09d28a54393bfb74ba64d"
     },
     "win-x64": {
-      "artifact_id": 15403329512,
-      "sha256": "ea8f5268f91a7aaf4b84ad852443f2fba4bd98e053b50f5b53739aef4d3b5ace"
+      "artifact_id": 15406218170,
+      "sha256": "58bf9f5e7d80a38b65c1b41395421c1dff3b4c81b1fc27d43b94eb71c894a0a9"
     },
     "osx-x64": {
-      "artifact_id": 15403369510,
-      "sha256": "4d6e5de103da41e9a0a43cda32298e9f8bba8b8d4eb10b776e8c23169bc6454f"
+      "artifact_id": 15406617509,
+      "sha256": "88fc547960f6c4f6c65206398b1d3b42543db9336f7f84c05e4453847614a396"
     },
     "osx-arm64": {
-      "artifact_id": 15404792546,
-      "sha256": "98012141d11af4e1fc4efb7d16aebfd8661a0e480cb1cdf81c500fdb4d7ad8aa"
+      "artifact_id": 15405114899,
+      "sha256": "1705d22de4e1208dac0ea946ef8422b48571747e9ccc664f0fbe79dd12c4337d"
     }
   }
 }
