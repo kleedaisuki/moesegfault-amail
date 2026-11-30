@@ -222,13 +222,16 @@ internal sealed class OwnerAuth(RuntimeConfig config, Action<string>? rawOutput 
 
     private static async Task DelayAsync(TimeSpan delay, CancellationToken cancellation)
     {
-        TimeSpan max = TimeSpan.FromDays(1);
-        while (delay > max)
+        cancellation.ThrowIfCancellationRequested();
+        long started = Stopwatch.GetTimestamp();
+        TimeSpan remaining = delay;
+        while (remaining > TimeSpan.Zero)
         {
-            await Task.Delay(max, cancellation);
-            delay -= max;
+            // Timer granularity can wake early; the monotonic clock owns the polling deadline.
+            double milliseconds = Math.Ceiling(Math.Min(remaining.TotalMilliseconds, TimeSpan.FromDays(1).TotalMilliseconds));
+            await Task.Delay(TimeSpan.FromMilliseconds(milliseconds), cancellation);
+            remaining = delay - Stopwatch.GetElapsedTime(started);
         }
-        await Task.Delay(delay, cancellation);
     }
 
     private async Task<string> BrowserAsync(bool noBrowser)
