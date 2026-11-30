@@ -431,8 +431,9 @@ jobs:
       - uses: actions/download-artifact@v4
         if: inputs.staging == 'witness'
         with:
-          artifact-ids: '15393830266'
-          run-id: '46447704811'
+          # Windows package checked after the monotonic device polling fix.
+          artifact-ids: '15395410980'
+          run-id: '46453458761'
           github-token: ${{ github.token }}
           path: .temp/ci/rewrite/installation/
           merge-multiple: true
