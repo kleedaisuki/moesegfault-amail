@@ -538,12 +538,17 @@ jobs:
       - name: Install the exact Windows package
         id: installed
         shell: bash
+        env:
+          AMAIL_REWRITE_WITNESS_VERSION: ${{ steps.witness.outputs.version }}
         run: |
           if [ "$AMAIL_REWRITE_MAIL_JOURNEY" = rust-inbound ]; then
             python infra/rewrite/reference.py win-x64 --out .temp/staging-cli
             exit
           fi
           version=0.4.0
+          if [ "$AMAIL_REWRITE_STAGING_MODE" = witness ]; then
+            version="${AMAIL_REWRITE_WITNESS_VERSION:?}"
+          fi
           if [ "$AMAIL_REWRITE_STAGING_MODE" = replace ] || [ "$AMAIL_SAME_RUN_NATIVE_WITNESS" = 1 ]; then
             selected=$(python infra/release/select_runtime.py version --preview-native-aot)
             read -r version native <<< "$selected"

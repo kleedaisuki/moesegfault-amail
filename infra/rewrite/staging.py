@@ -54,6 +54,7 @@ WITNESS_PRODUCER = {
 WITNESS_MANIFEST_SHA256 = "21b4f31824d4bd84134492e940eb5fd619c5031f125199ccb7b48b8d6ccd707f"
 WITNESS_RECEIPT_SHA256 = "97b3090b7014ccdd964ed5523b34386840f4558db2f2f6de6b33614dbdb489b4"
 WITNESS_WINDOWS_SHA256 = "d451e5141ef0e1ed2ff1576f51d93dee8c39968c94f924df87bb35200aed3362"
+WITNESS_NATIVE_VERSION = "0.4.0"
 RUST_WINDOWS_SHA256 = "0f0f69da31fd7e6f5dcea3d4cab681793108a7eec59da3a3ece8dcc7b019b956"
 WITNESS_LEGACY_MIME = True
 WITNESS_LEGACY_REGEX = False
@@ -791,7 +792,7 @@ def witness_coordinates(confirmation: str) -> dict[str, str]:
     if choice not in choices and confirmation not in {"RUN_AMAIL_SPLIT_STAGING", "RUN_AMAIL_STANDALONE_STAGING"}:
         raise StageError("staging_witness_confirmation_required_for_current_artifact")
     executable = RUST_WINDOWS_SHA256 if choice == "WITNESS_AMAIL_TYPESCRIPT_RUST" else WITNESS_WINDOWS_SHA256
-    return {"run": run, "source": source, "windows_sha256": executable,
+    return {"run": run, "source": source, "version": WITNESS_NATIVE_VERSION, "windows_sha256": executable,
             "legacy_mime": "1" if WITNESS_LEGACY_MIME else "0",
             "legacy_regex": "1" if WITNESS_LEGACY_REGEX else "0"}
 
