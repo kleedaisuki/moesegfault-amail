@@ -59,6 +59,22 @@ isolated HTTPS journey using the same staged API module and a disposable
 Secret Service; a separate Linux expiry probe processed sixteen one-second
 grants with a two-second polling interval and captured zero token requests.
 
+The follow-up candidate [46454177854](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46454177854)
+passed all five Native AOT jobs, the Worker contracts, and the isolated HTTPS
+combination on the shared release build path. Neither that source-only run nor
+the Unix path work below changed any staging Worker deployment.
+
+On Linux, the published Rust v0.4.0 CLI/daemon and the revised C# Native AOT
+CLI/daemon both passed the byte-native path journey. It covered distinct raw and
+literal replacement-character names, pack/unpack with raw input and output,
+legacy post-commit reporting for an output PathBuf unrepresentable as JSON,
+and rejection of a lossy working directory before command dispatch. The Rust
+frontend also sent a raw path through the existing v1 channel to a resident C#
+daemon. Two isolated HTTPS runs against the exact staged TypeScript API module
+confirmed byte-identical ZIPs for sync, read and mailbox export to raw paths,
+with no implicit mark-read or external provider calls. These Linux results do
+not establish behavior on macOS filesystems that reject non-UTF-8 names.
+
 The two independent staging Workers switched to the same checked TypeScript
 artifact `15393415259`. Each run read back the exact module and serving
 version, with private routes closed:

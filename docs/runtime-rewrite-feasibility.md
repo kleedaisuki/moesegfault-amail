@@ -243,12 +243,23 @@ bodies, Rust packed the byte-named draft while the original C# candidate
 successfully packed the other draft. Test with an actual Unix argument vector,
 not a shell string containing the literal replacement character.
 
-The C# frontend now checks native argument bytes when the managed argv contains
+The C# frontend recovers native argument bytes when the managed argv contains
 `U+FFFD`, using [procfs](https://man7.org/linux/man-pages/man5/proc_pid_cmdline.5.html)
 on Linux and [the native argv accessor](https://github.com/apple-oss-distributions/Libc/blob/main/include/crt_externs.h)
-on macOS. A demonstrated lossy argument reports `invalid_input` before forwarding
-any operation. A genuine UTF-8 path containing U+FFFD still works. The Linux check
-needs a readable `/proc/self/cmdline`. This prevents selecting the wrong file in
-the verified case; it does not restore non-UTF-8 path support. Full byte parity
-needs an OS-native path representation from argv through the daemon request to
-filesystem calls, not replacing, normalizing, or renaming user paths.
+on macOS. `UnixArguments` carries undecodable bytes in an internal
+surrogate-escape representation; only path operands accept it. The v1 `Unix`
+IPC arrays remain byte-for-byte compatible with Rust, and `UnixPath` passes the
+original bytes to the filesystem. Normal UTF-8 paths use the existing managed
+operations. If the Linux raw argv snapshot is unavailable, a possibly lossy
+argument cannot be used as a path. Archive entry names still require valid
+UTF-8, independent of the outer filesystem path.
+
+The existing wire `cwd` field is a JSON PathBuf; both Rust and C# reject an
+unrepresentable working directory instead of dispatching a relative operation
+against another path. The Rust CLI also completes some output operations (such
+as `pack` and `unpack`) before trying to serialize the output PathBuf. When that
+output contains non-UTF-8 bytes, both implementations leave the committed
+artifact in place, print the daemon's existing uncertain-outcome error, and
+exit `1`. They do not publish a JSON `path` containing replaced characters.
+The cross-runtime Native AOT check exercises input/output names, path collisions,
+ordinary UTF-8 filenames containing U+FFFD, and this post-commit behavior.
