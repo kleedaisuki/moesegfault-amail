@@ -21,6 +21,7 @@ import { runtimeEntry } from "./runtime-entry.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const issuer = "https://identity-staging.moesegfault.dev";
 const origin = "https://mail-staging.moesegfault.dev";
+const streamOrigin = "https://stream-fixture.invalid";
 const client = "amail-cli-staging";
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const traceId = "0123456789abcdef0123456789abcdef";
@@ -59,7 +60,7 @@ async function bounded(promise) {
 }
 
 /** Fresh runtime, no business stores, one-use Identity mocks and a real native Queue producer. */
-async function fixture(run, { queueBinding = true } = {}) {
+async function fixture(run, { queueBinding = true, streamProbe = false } = {}) {
   const records = [], waiters = [];
   let unexpected = 0;
   const jwk = publicKey.export({ format: "jwk" });
@@ -105,14 +106,34 @@ async function fixture(run, { queueBinding = true } = {}) {
     } },
     outboundService() { throw new Error("synthetic Queue capture cannot contact providers"); },
   });
+  if (streamProbe) workers.push({
+    name: "stream-probe", routes: ["stream-fixture.invalid/*"], modules: true, compatibilityDate: "2026-08-06",
+    serviceBindings: { MAIL_API: "api" },
+    // Keep the overflow stream inside workerd. Its early cancellation can
+    // otherwise close Undici's HTTP upload before it observes the response.
+    script: `export default {
+      fetch(request, env) {
+        const headers = new Headers(request.headers);
+        headers.delete("content-length");
+        const encoder = new TextEncoder();
+        const body = new ReadableStream({ start(controller) {
+          controller.enqueue(encoder.encode('{"events":[],"private_body":"'));
+          controller.enqueue(encoder.encode("S".repeat(256 * 1024)));
+          controller.enqueue(encoder.encode('"}'));
+          controller.close();
+        } });
+        return env.MAIL_API.fetch(${JSON.stringify(origin)} + new URL(request.url).pathname,
+          { method: request.method, headers, body });
+      }
+    };`,
+  });
   const mf = new Miniflare({ cf: false, workers });
   try {
-    const request = async (pathname, { auth = token(), body, method = "POST", version = "2" } = {}) =>
-      mf.dispatchFetch(`${origin}${pathname}`, { method,
+    const request = async (pathname, { auth = token(), body, method = "POST", version = "2", target = origin } = {}) =>
+      mf.dispatchFetch(`${target}${pathname}`, { method,
         headers: { ...(version === null ? {} : { ...apiVersionHeaders, "x-amail-api-version": version }), ...(auth === null ? {} : { Authorization: `Bearer ${auth}` }), "Content-Type": "application/json" },
         ...(body === undefined ? {} : {
-          body: typeof body === "string" || body instanceof ReadableStream ? body : JSON.stringify(body),
-          ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+          body: typeof body === "string" ? body : JSON.stringify(body),
         }),
       });
     const clientRecords = () => records.filter(row => row.service === "mail_cli");
@@ -270,14 +291,7 @@ test("versioned reader rejects unknown fields and impossible source phase metada
     assert.equal((await response.json()).code, "invalid_json");
 
     // Exercise actual streamed bytes without Content-Length, not just a JSON event-count cap.
-    const encoder = new TextEncoder();
-    const oversized = new ReadableStream({ start(controller) {
-      controller.enqueue(encoder.encode('{"events":[],"private_body":"'));
-      controller.enqueue(encoder.encode("S".repeat(256 * 1024)));
-      controller.enqueue(encoder.encode('"}'));
-      controller.close();
-    } });
-    const tooLarge = await request("/v1/telemetry/attempts", { body: oversized });
+    const tooLarge = await request("/v1/telemetry/attempts", { target: streamOrigin });
     assert.equal(tooLarge.status, 400, "actual chunked body limit");
     capable(tooLarge);
     assert.equal((await tooLarge.json()).code, "invalid_telemetry");
@@ -292,7 +306,7 @@ test("versioned reader rejects unknown fields and impossible source phase metada
     });
     assert.equal(legacyExtension.status, 202, "legacy platform parser remains unchanged");
     assert.equal((await legacyExtension.json()).accepted, 1);
-  });
+  }, { streamProbe: true });
 });
 
 test("ordinary authenticated not-found response announces without requiring business stores", async () => {
