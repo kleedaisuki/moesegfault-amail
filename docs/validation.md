@@ -44,6 +44,30 @@ credential persistence, denial without a native session, billing short-code
 navigation and cancellation without changing entitlements, cloud/local profile
 release, and native/browser revocation. No spending or production changes.
 
+The two independent staging Workers switched to the same checked TypeScript
+artifact `15393415259`. Each run read back the exact module and serving
+version, with private routes closed:
+
+| Role | Verified deployment | Serving version | Receipt |
+| --- | --- | --- | --- |
+| Role monitor | [46451952622](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46451952622) | `288e0a6e-3955-45c4-a915-84c9bf6cf26a` | `15394587452` |
+| Identity test inbox | [46452194059](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46452194059) | `61a2549f-0c3c-4787-ac25-584911f2455f` | `15394881356` |
+
+Role monitor's automatic capture was explicitly restored to the checked source
+policy before the version switch; its existing five-minute Cron, D1 binding,
+and detached Mail trace Queue state were preserved. The inbox had capture off
+in the authoritative Worker resource and needed no settings mutation. These
+two receipts attest provider state, not after-switch delivery of live probe
+email. Both roles passed isolated event fixtures on the promoted Worker build.
+
+The [Native AOT release build](../.github/workflows/release.yml) is wired for
+subsequent stable versions without renaming the five public archive targets.
+Linux x64 was verified with an isolated v0.4.1 version bump, including package
+and extraction, Rust interchange, and daemon/profile behavior. Public release
+still requires same-run Windows staging evidence and separately admitted exact
+production TypeScript modules. Published Rust v0.4.0 and production were not
+changed by the rewrite staging work.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)
