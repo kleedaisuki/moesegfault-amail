@@ -212,6 +212,8 @@ class WitnessCoordinateTests(unittest.TestCase):
         self.assertEqual(current, staging.witness_coordinates(f"{base}_{run}"))
         self.assertEqual((current["run"], current["source"]),
                          (run, staging.WITNESS_PRODUCER["source_sha"]))
+        previous = staging.witness_coordinates(f"WITNESS_AMAIL_TYPESCRIPT_RUST_{run}")
+        self.assertEqual(previous, current | {"windows_sha256": staging.RUST_WINDOWS_SHA256})
         with self.assertRaisesRegex(staging.StageError, "current_artifact"):
             staging.witness_coordinates(f"{base}_1")
 

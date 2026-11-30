@@ -367,7 +367,8 @@ jobs:
          inputs.staging == 'resume')) ||
        (inputs.staging == 'witness' &&
         (startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_MAIL') || startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_INBOUND') ||
-         (startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_SEND') && github.ref == 'refs/heads/codex/runtime-rewrite')) &&
+         ((startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_SEND') || startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_RUST')) &&
+          github.ref == 'refs/heads/codex/runtime-rewrite')) &&
         github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
         (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main')))
     runs-on: windows-latest
@@ -381,7 +382,7 @@ jobs:
       actions: read
     env:
       AMAIL_REWRITE_STAGING_MODE: ${{ inputs.staging }}
-      AMAIL_REWRITE_MAIL_JOURNEY: ${{ startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_SEND') && 'outbound' || startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_INBOUND') && 'inbound' || 'device' }}
+      AMAIL_REWRITE_MAIL_JOURNEY: ${{ startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_SEND') && 'outbound' || startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_RUST') && 'rust-inbound' || startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_INBOUND') && 'inbound' || 'device' }}
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.temp/ci/rewrite/chromium
     steps:
       - uses: actions/checkout@v4
@@ -441,7 +442,7 @@ jobs:
           name: amail-typescript-staging-receipt-${{ github.sha }}
           path: .temp/ci/rewrite/witness
       - uses: actions/download-artifact@v4
-        if: inputs.staging == 'witness'
+        if: inputs.staging == 'witness' && env.AMAIL_REWRITE_MAIL_JOURNEY != 'rust-inbound'
         with:
           name: amail-native-aot-candidate-win-x64-${{ steps.witness.outputs.source }}
           run-id: ${{ steps.witness.outputs.run }}
@@ -467,6 +468,10 @@ jobs:
       - name: Install the exact Windows package
         shell: bash
         run: |
+          if [ "$AMAIL_REWRITE_MAIL_JOURNEY" = rust-inbound ]; then
+            python infra/rewrite/reference.py win-x64 --out .temp/staging-cli
+            exit
+          fi
           version=0.4.0
           if [ "$AMAIL_REWRITE_STAGING_MODE" = replace ]; then
             selected=$(python infra/release/select_runtime.py version --preview-native-aot)
@@ -514,9 +519,9 @@ jobs:
         env:
           AMAIL_STAGING_E2E_CONFIRM: RUN_STAGING_E2E
           AMAIL_STAGING_TEST_BINARY: ${{ github.workspace }}/.temp/staging-cli/amail.exe
-          AMAIL_REWRITE_INBOUND_SHA256: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'inbound' && steps.witness.outputs.windows_sha256 || '' }}
+          AMAIL_REWRITE_INBOUND_SHA256: ${{ (env.AMAIL_REWRITE_MAIL_JOURNEY == 'inbound' || env.AMAIL_REWRITE_MAIL_JOURNEY == 'rust-inbound') && steps.witness.outputs.windows_sha256 || '' }}
           AMAIL_REWRITE_OUTBOUND_SHA256: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'outbound' && steps.witness.outputs.windows_sha256 || '' }}
-          AMAIL_REWRITE_LEGACY_MIME_CASE: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'inbound' && steps.witness.outputs.legacy_mime || '' }}
+          AMAIL_REWRITE_LEGACY_MIME_CASE: ${{ (env.AMAIL_REWRITE_MAIL_JOURNEY == 'inbound' || env.AMAIL_REWRITE_MAIL_JOURNEY == 'rust-inbound') && steps.witness.outputs.legacy_mime || '' }}
           AMAIL_STAGING_CANARY_CONFIRM: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'outbound' && 'RUN_STAGING_REWRITE_OWNED_SEND' || '' }}
           STAGING_E2E_USERNAME: ${{ secrets.STAGING_E2E_USERNAME }}
           STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
@@ -542,7 +547,7 @@ jobs:
           esac
       - uses: actions/upload-artifact@v4
         with:
-          name: amail-native-aot-staging-${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'device' && 'acceptance' || env.AMAIL_REWRITE_MAIL_JOURNEY }}-${{ github.sha }}
+          name: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'rust-inbound' && 'amail-rust-reference-staging-inbound' || format('amail-native-aot-staging-{0}', env.AMAIL_REWRITE_MAIL_JOURNEY == 'device' && 'acceptance' || env.AMAIL_REWRITE_MAIL_JOURNEY) }}-${{ github.sha }}
           path: .temp/ci/rewrite/staging-journey/acceptance.json
           if-no-files-found: error
           retention-days: 14

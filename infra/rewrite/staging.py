@@ -54,6 +54,7 @@ WITNESS_PRODUCER = {
 WITNESS_MANIFEST_SHA256 = "21b4f31824d4bd84134492e940eb5fd619c5031f125199ccb7b48b8d6ccd707f"
 WITNESS_RECEIPT_SHA256 = "97b3090b7014ccdd964ed5523b34386840f4558db2f2f6de6b33614dbdb489b4"
 WITNESS_WINDOWS_SHA256 = "d451e5141ef0e1ed2ff1576f51d93dee8c39968c94f924df87bb35200aed3362"
+RUST_WINDOWS_SHA256 = "0f0f69da31fd7e6f5dcea3d4cab681793108a7eec59da3a3ece8dcc7b019b956"
 WITNESS_LEGACY_MIME = True
 PERIPHERAL_CONFIRM = "RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811"
 PERIPHERAL_PRODUCER = {
@@ -784,10 +785,12 @@ def witness_mail(api: Cloudflare, source: dict[str, str], path: Path) -> None:
 def witness_coordinates(confirmation: str) -> dict[str, str]:
     run = WITNESS_PRODUCER["run_id"]
     source = WITNESS_PRODUCER["source_sha"]
-    choices = {f"WITNESS_AMAIL_TYPESCRIPT_{scope}" for scope in ("MAIL", "INBOUND", "SEND")}
-    if confirmation not in choices | {f"{name}_{run}" for name in choices}:
+    choice = confirmation.removesuffix(f"_{run}")
+    choices = {f"WITNESS_AMAIL_TYPESCRIPT_{scope}" for scope in ("MAIL", "INBOUND", "SEND", "RUST")}
+    if choice not in choices:
         raise StageError("staging_witness_confirmation_required_for_current_artifact")
-    return {"run": run, "source": source, "windows_sha256": WITNESS_WINDOWS_SHA256,
+    executable = RUST_WINDOWS_SHA256 if choice == "WITNESS_AMAIL_TYPESCRIPT_RUST" else WITNESS_WINDOWS_SHA256
+    return {"run": run, "source": source, "windows_sha256": executable,
             "legacy_mime": "1" if WITNESS_LEGACY_MIME else "0"}
 
 
