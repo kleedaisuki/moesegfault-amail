@@ -51,7 +51,7 @@ on:
       staging:
         description: Existing staging Workers only
         type: choice
-        options: [none, inspect, replace, resume, witness, peripherals, standalone, split, assemble-split]
+        options: [none, inspect, replace, replace-mail, resume, witness, peripherals, standalone, split, assemble-split]
         default: none
       confirm:
         description: Confirmation for replacing or recovering the checked staging bundle
@@ -100,12 +100,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-24.04, rid: linux-x64 }
-          - { os: ubuntu-24.04-arm, rid: linux-arm64 }
-          - { os: macos-15-intel, rid: osx-x64 }
-          - { os: macos-latest, rid: osx-arm64 }
-          - { os: windows-latest, rid: win-x64 }
+        include: >-
+          ${{ fromJSON(inputs.staging == 'replace-mail' &&
+          '[{"os":"windows-latest","rid":"win-x64"}]' ||
+          '[{"os":"ubuntu-24.04","rid":"linux-x64"},
+            {"os":"ubuntu-24.04-arm","rid":"linux-arm64"},
+            {"os":"macos-15-intel","rid":"osx-x64"},
+            {"os":"macos-latest","rid":"osx-arm64"},
+            {"os":"windows-latest","rid":"win-x64"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:
@@ -257,7 +259,7 @@ jobs:
   combined:
     name: Isolated HTTPS journey using both checked runtime artifacts
     needs: [native, cloudflare]
-    if: inputs.staging != 'inspect'
+    if: inputs.staging != 'inspect' && inputs.staging != 'replace-mail'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -320,7 +322,9 @@ jobs:
       (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main') &&
       ((needs.cloudflare.result == 'success' &&
         (inputs.staging == 'inspect' ||
-         (inputs.staging == 'replace' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING'))) ||
+         (inputs.staging == 'replace' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING') ||
+         (inputs.staging == 'replace-mail' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING_MAIL' &&
+          inputs.scope == 'mail' && github.ref == 'refs/heads/codex/runtime-rewrite'))) ||
        (inputs.staging == 'resume' && inputs.scope == 'mail' &&
         inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316') ||
        (inputs.staging == 'peripherals' && inputs.scope != 'mail' &&
@@ -335,9 +339,9 @@ jobs:
       contents: read
       actions: read
     env:
-      AMAIL_REWRITE_STAGING_MODE: ${{ inputs.staging }}
+      AMAIL_REWRITE_STAGING_MODE: ${{ inputs.staging == 'replace-mail' && 'replace' || inputs.staging }}
       AMAIL_REWRITE_STAGING_SCOPE: ${{ inputs.scope }}
-      AMAIL_REWRITE_STAGING_CONFIRM: ${{ inputs.confirm }}
+      AMAIL_REWRITE_STAGING_CONFIRM: ${{ inputs.staging == 'replace-mail' && 'RUN_AMAIL_TYPESCRIPT_STAGING' || inputs.confirm }}
       WRANGLER_SEND_METRICS: 'false'
     steps:
       - uses: actions/checkout@v4
@@ -403,7 +407,8 @@ jobs:
     if: >-
       always() && !cancelled() && inputs.scope == 'mail' &&
       ((needs.staging.result == 'success' &&
-        ((inputs.staging == 'replace' && needs.native.result == 'success' && needs.cloudflare.result == 'success') ||
+        (((inputs.staging == 'replace' || inputs.staging == 'replace-mail') &&
+          needs.native.result == 'success' && needs.cloudflare.result == 'success') ||
          inputs.staging == 'resume')) ||
        (inputs.staging == 'split' && inputs.confirm == 'RUN_AMAIL_SPLIT_STAGING' &&
         needs.native.result == 'success' && needs.cloudflare.result == 'success' &&
@@ -429,7 +434,7 @@ jobs:
       contents: read
       actions: read
     env:
-      AMAIL_REWRITE_STAGING_MODE: ${{ inputs.staging }}
+      AMAIL_REWRITE_STAGING_MODE: ${{ inputs.staging == 'replace-mail' && 'replace' || inputs.staging }}
       AMAIL_REWRITE_MAIL_JOURNEY: ${{ startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_SEND') && 'outbound' || startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_RUST') && 'rust-inbound' || startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_INBOUND') && 'inbound' || 'device' }}
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.temp/ci/rewrite/chromium
     steps:

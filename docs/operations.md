@@ -81,6 +81,12 @@ derived from the checked artifacts and real staging receipts. It does not
 read, upload, or activate production, and does not authorize creating a
 serving receipt.
 
+When a separate release rehearsal already covers the native matrix, the rewrite
+branch accepts `RUN_AMAIL_TYPESCRIPT_STAGING_MAIL` with `rewrite_scope=mail`.
+It checks the same Worker bundle, applies under the same staging lock, and
+builds only Windows x64 for the same-run online witness. It is not a five-platform
+native release producer and does not replace the standalone or split rehearsal.
+
 For the current checked Mail graph, the readback-bracketed login, inbound and
 outbound witnesses use `WITNESS_AMAIL_TYPESCRIPT_MAIL`,
 `WITNESS_AMAIL_TYPESCRIPT_INBOUND` or `WITNESS_AMAIL_TYPESCRIPT_SEND`,

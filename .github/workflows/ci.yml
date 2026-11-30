@@ -116,6 +116,8 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.target == 'rewrite-staging' &&
       (inputs.confirm == 'INSPECT_AMAIL_TYPESCRIPT_STAGING' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' ||
+       (inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING_MAIL' && inputs.rewrite_scope == 'mail' &&
+        github.ref == 'refs/heads/codex/runtime-rewrite') ||
        ((inputs.confirm == 'RUN_AMAIL_SPLIT_STAGING' || inputs.confirm == 'RUN_AMAIL_STANDALONE_STAGING') &&
         inputs.rewrite_scope == 'mail' &&
         github.ref == 'refs/heads/codex/runtime-rewrite') ||
@@ -130,7 +132,7 @@ jobs:
       actions: read
     uses: ./.github/workflows/rewrite-candidate.yml
     with:
-      staging: ${{ inputs.confirm == 'RUN_AMAIL_SPLIT_STAGING' && 'split' || inputs.confirm == 'RUN_AMAIL_STANDALONE_STAGING' && 'standalone' || inputs.confirm == 'ASSEMBLE_AMAIL_SPLIT_PREVIEW' && 'assemble-split' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811' && 'peripherals' || startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_') && 'witness' || inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316' && 'resume' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' && 'replace' || 'inspect' }}
+      staging: ${{ inputs.confirm == 'RUN_AMAIL_SPLIT_STAGING' && 'split' || inputs.confirm == 'RUN_AMAIL_STANDALONE_STAGING' && 'standalone' || inputs.confirm == 'ASSEMBLE_AMAIL_SPLIT_PREVIEW' && 'assemble-split' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811' && 'peripherals' || startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_') && 'witness' || inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316' && 'resume' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING_MAIL' && 'replace-mail' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' && 'replace' || 'inspect' }}
       confirm: ${{ inputs.confirm }}
       scope: ${{ inputs.rewrite_scope }}
       source_run: ${{ inputs.source_run }}
