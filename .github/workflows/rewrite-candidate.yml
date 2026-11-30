@@ -31,7 +31,7 @@ on:
       staging:
         description: Existing staging Workers only
         type: choice
-        options: [none, inspect, replace, resume, witness]
+        options: [none, inspect, replace, resume, witness, peripherals]
         default: none
       confirm:
         description: Confirmation for replacing or recovering the checked staging bundle
@@ -63,7 +63,7 @@ concurrency:
 jobs:
   native:
     name: Native AOT ${{ matrix.rid }}
-    if: inputs.staging != 'inspect' && inputs.staging != 'resume' && inputs.staging != 'witness'
+    if: inputs.staging != 'inspect' && inputs.staging != 'resume' && inputs.staging != 'witness' && inputs.staging != 'peripherals'
     strategy:
       fail-fast: false
       matrix:
@@ -168,7 +168,7 @@ jobs:
 
   cloudflare:
     name: TypeScript Worker roles and binding contracts
-    if: inputs.staging != 'resume' && inputs.staging != 'witness'
+    if: inputs.staging != 'resume' && inputs.staging != 'witness' && inputs.staging != 'peripherals'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -280,7 +280,8 @@ jobs:
         (inputs.staging == 'inspect' ||
          (inputs.staging == 'replace' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING'))) ||
        (inputs.staging == 'resume' && inputs.scope == 'mail' &&
-        inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316'))
+        inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316') ||
+       (inputs.staging == 'peripherals' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811'))
     runs-on: ubuntu-24.04
     environment: staging
     concurrency:
@@ -303,7 +304,7 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
-        if: inputs.staging != 'resume'
+        if: inputs.staging != 'resume' && inputs.staging != 'peripherals'
         with:
           artifact-ids: ${{ needs.cloudflare.outputs.artifact-id }}
           path: .temp/ci/rewrite/workers/
@@ -324,6 +325,14 @@ jobs:
           github-token: ${{ github.token }}
           path: .temp/ci/rewrite/original/
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.staging == 'peripherals'
+        with:
+          artifact-ids: '15393415259'
+          run-id: '46447704811'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/workers/
+          merge-multiple: true
       - name: Apply the checked revision without changing the existing staging topology
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -334,6 +343,7 @@ jobs:
             inspect) python infra/rewrite/staging.py --inspect --scope "$AMAIL_REWRITE_STAGING_SCOPE" ;;
             replace) python infra/rewrite/staging.py --apply --scope "$AMAIL_REWRITE_STAGING_SCOPE" ;;
             resume) python infra/rewrite/staging.py --resume-mail .temp/ci/rewrite/original/staging-mail-apply-46444908316.jsonl ;;
+            peripherals) python infra/rewrite/staging.py --apply-peripherals ;;
             *) exit 2 ;;
           esac
       - uses: actions/upload-artifact@v4

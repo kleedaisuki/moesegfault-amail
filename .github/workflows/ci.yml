@@ -117,14 +117,15 @@ jobs:
       github.event_name == 'workflow_dispatch' && inputs.target == 'rewrite-staging' &&
       (inputs.confirm == 'INSPECT_AMAIL_TYPESCRIPT_STAGING' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' ||
        inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316' ||
-       inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_MAIL_46447704811') &&
+       inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_MAIL_46447704811' ||
+       inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811') &&
       (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main')
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/rewrite-candidate.yml
     with:
-      staging: ${{ inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_MAIL_46447704811' && 'witness' || inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316' && 'resume' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' && 'replace' || 'inspect' }}
+      staging: ${{ inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811' && 'peripherals' || inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_MAIL_46447704811' && 'witness' || inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316' && 'resume' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' && 'replace' || 'inspect' }}
       confirm: ${{ inputs.confirm }}
       scope: ${{ inputs.rewrite_scope }}
     secrets: inherit

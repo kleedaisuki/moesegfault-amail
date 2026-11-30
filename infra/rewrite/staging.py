@@ -51,6 +51,7 @@ WITNESS_PRODUCER = {
 }
 WITNESS_MANIFEST_SHA256 = "7399c098f1381a9fc5ba87a6629403b80b94c6d65ace2f1420d4d548bf4f49f9"
 WITNESS_RECEIPT_SHA256 = "2568b3f413993e464c9881de60331f6b975254df424fd44ecc6ebef45977b4b9"
+PERIPHERAL_CONFIRM = "RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811"
 DOMAIN = "mail-staging.moesegfault.dev"
 SCOPES = {
     "mail": ("trace-sink", "events", "api", "ingress", "maintenance"),
@@ -482,17 +483,24 @@ def staged_api(
         raise StageError("staging_apply_confirmation_required")
     if args.resume_mail and os.getenv("AMAIL_REWRITE_STAGING_CONFIRM") != RECOVERY_CONFIRM:
         raise StageError("staging_recovery_confirmation_required")
+    if args.apply_peripherals and os.getenv("AMAIL_REWRITE_STAGING_CONFIRM") != PERIPHERAL_CONFIRM:
+        raise StageError("staging_peripheral_confirmation_required")
     source = provenance()
-    producer = WITNESS_PRODUCER if args.witness_mail else RECOVERY_PRODUCER if recovery else None
+    checked_producer = args.witness_mail or args.apply_peripherals
+    producer = WITNESS_PRODUCER if checked_producer else RECOVERY_PRODUCER if recovery else None
     try:
         verify(OUTPUT, producer=producer)
     except ValueError as error:
         raise StageError(f"staging_worker_artifact_invalid: {error}") from error
     source["manifest_sha256"] = hashlib.sha256(safe_read(OUTPUT / "manifest.json")).hexdigest()
-    if args.witness_mail:
+    if checked_producer:
         if source["manifest_sha256"] != WITNESS_MANIFEST_SHA256:
             raise StageError("staging_witness_artifact_unverified")
-        source = WITNESS_PRODUCER | {"manifest_sha256": WITNESS_MANIFEST_SHA256}
+        if args.witness_mail:
+            source = WITNESS_PRODUCER | {"manifest_sha256": WITNESS_MANIFEST_SHA256}
+        else:
+            source.update({"artifact_run_id": WITNESS_PRODUCER["run_id"],
+                           "artifact_source_sha": WITNESS_PRODUCER["source_sha"]})
     if recovery:
         if source["manifest_sha256"] != RECOVERY_MANIFEST_SHA256 or source["run_id"] == RECOVERY_PRODUCER["run_id"]:
             raise StageError("staging_recovery_artifact_unverified")
@@ -686,6 +694,7 @@ def main() -> int:
     mode.add_argument("--resume-mail", type=Path, metavar="ORIGINAL_JOURNAL")
     mode.add_argument("--check-receipt", type=Path)
     mode.add_argument("--witness-mail", type=Path, metavar="VERIFIED_RECEIPT")
+    mode.add_argument("--apply-peripherals", action="store_true")
     parser.add_argument("--recovery-source", type=Path, metavar="ORIGINAL_JOURNAL")
     parser.add_argument("--scope", choices=tuple(SCOPES), default="mail")
     args = parser.parse_args()
@@ -703,6 +712,9 @@ def main() -> int:
             check_receipt(api, source, args.scope, args.check_receipt)
         elif recovery is not None:
             resume_mail(api, source, recovery)
+        elif args.apply_peripherals:
+            for scope in ("role-monitor", "identity-test-inbox"):
+                replace(api, source, scope, apply=True)
         else:
             replace(api, source, args.scope, apply=args.apply)
     except StageError as error:
