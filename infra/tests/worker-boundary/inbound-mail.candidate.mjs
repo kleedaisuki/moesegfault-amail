@@ -156,11 +156,13 @@ export default class Fixture extends MailApi {
     assert.equal(new TextDecoder().decode(zip["body.txt"]), text);
     assert.deepEqual(Buffer.from(zip["assets/1-sample.bin"]), attachment);
 
-    const htmlOnly = await deliver([
-      `From: ${sender}`, `To: ${recipient}`, "Subject: HTML-only linked text",
-      "Message-ID: <linked-text@example.test>", "MIME-Version: 1.0", "Content-Type: text/html; charset=utf-8",
-      "", '<p>A<a href="https://example.test/"> \r\n </a>B</p>',
+    const deliverHtml = (subject, id, html) => deliver([
+      `From: ${sender}`, `To: ${recipient}`, `Subject: ${subject}`,
+      `Message-ID: <${id}@example.test>`, "MIME-Version: 1.0", "Content-Type: text/html; charset=utf-8",
+      "", html,
     ].join("\r\n"));
+    const htmlOnly = await deliverHtml("HTML-only linked text", "linked-text",
+      '<p>A<a href="https://example.test/"> \r\n </a>B</p>');
     assert.equal(htmlOnly.status, 200, await htmlOnly.text());
     const { id: linkedId, ...projection } = await db.prepare(`SELECT id,body_text,has_text,has_html FROM messages
       WHERE owner_iss=?1 AND owner_sub=?2 AND subject='HTML-only linked text'`).bind(issuer, owner).first();
@@ -175,6 +177,18 @@ export default class Fixture extends MailApi {
     const htmlZip = unzipSync(new Uint8Array(await htmlArchive.arrayBuffer()));
     assert.ok(htmlZip["body.html"], "the HTML-only message retains its archive HTML");
     assert.equal(htmlZip["body.txt"], undefined, "search projection is not a synthesized MIME part");
+
+    const nestedTable = await deliverHtml("HTML-only anchor table", "linked-table",
+      '<p>A<a href="https://example.test"><table></table></a>B</p>');
+    assert.equal(nestedTable.status, 200, await nestedTable.text());
+    const tableRow = await db.prepare(`SELECT id,body_text FROM messages
+      WHERE owner_iss=?1 AND owner_sub=?2 AND subject='HTML-only anchor table'`).bind(issuer, owner).first();
+    assert.equal(tableRow.body_text, "A\n\nB\n");
+    const tableArchive = await access(`/v1/messages/${tableRow.id}/archive`, { session });
+    assert.equal(tableArchive.status, 200);
+    const tableZip = unzipSync(new Uint8Array(await tableArchive.arrayBuffer()));
+    assert.equal(new TextDecoder().decode(tableZip["body.html"]),
+      '<p>A<a href="https://example.test" rel="noopener noreferrer"></a></p><table></table>B<p></p>');
 
     const generation = () => db.prepare("SELECT generation FROM search_generations WHERE owner_iss=?1 AND owner_sub=?2")
       .bind(issuer, owner).first("generation");

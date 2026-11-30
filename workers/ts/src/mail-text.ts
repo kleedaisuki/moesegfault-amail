@@ -490,6 +490,7 @@ class Renderer {
 
     switch (node.name) {
       case "p":
+        if (!node.children.some(child => linkProjection(child, depth) !== "absent")) return;
         lines.startBlock();
         this.#children(node, lines, depth);
         lines.endBlock();
@@ -511,7 +512,13 @@ class Renderer {
       }
       case "blockquote": this.#prefixed(node, lines, depth, "> ", "> ", true); return;
       case "ul": case "ol": this.#list(node, lines, depth); return;
-      case "dl": lines.startBlock(); break;
+      case "dl":
+        if (!node.children.some(child => linkProjection(child, depth) !== "absent")) return;
+        lines.startBlock();
+        for (const child of node.children) {
+          if (isElement(child) && (child.name === "dt" || child.name === "dd")) this.#visit(child, lines, depth);
+        }
+        return;
       case "dd": this.#prefixed(node, lines, depth, "  ", "  "); return;
       case "dt": lines.flush(); break;
       case "table": this.#table(node, lines, depth); return;

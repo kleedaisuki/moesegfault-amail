@@ -3,7 +3,7 @@ import type {CssNode, Selector} from "css-tree";
 import generate from "css-tree/generator";
 import parseCss from "css-tree/parser";
 import type {ChildNode, Element} from "domhandler";
-import {parse as parseHtml, serialize} from "parse5";
+import {html, parse as parseHtml, parseFragment, serialize} from "parse5";
 import {adapter, type Htmlparser2TreeAdapterMap} from "parse5-htmlparser2-tree-adapter";
 
 // Preserve the established Ammonia HTML allowlists and Mail's CID/CSS additions.
@@ -173,11 +173,28 @@ function clean(nodes: ChildNode[]): ChildNode[] {
   return cleaned;
 }
 
+function parseMailFragment(source: string) {
+  // Ammonia uses a div context. parse5's default template context preserves
+  // orphan table rows/cells that a div turns into plain text.
+  const context = adapter.createElement("div", html.NS.HTML, []);
+  return parseFragment<Htmlparser2TreeAdapterMap>(context, source, {treeAdapter: adapter});
+}
+
 export function sanitizeHtml(source: string): string {
-  const document = parseHtml<Htmlparser2TreeAdapterMap>(source, {treeAdapter: adapter});
+  const stylesheet = /<style(?:[\t\n\f\r />])/i.test(source);
+  // Only stylesheet selectors need the original html/body ancestry. Without
+  // them, inline declarations can be normalized on the final fragment directly.
+  const document = stylesheet
+    ? parseHtml<Htmlparser2TreeAdapterMap>(source, {treeAdapter: adapter})
+    : parseMailFragment(source);
   inlineStyles(document);
-  document.children = clean(document.children);
-  return serialize(document, {treeAdapter: adapter});
+  // Ammonia cleans the inlined document as a fragment, whose no-quirks table
+  // rules can repair nesting left intact by the initial document parser.
+  const fragment = stylesheet
+    ? parseMailFragment(serialize(document, {treeAdapter: adapter}))
+    : document;
+  fragment.children = clean(fragment.children);
+  return serialize(fragment, {treeAdapter: adapter});
 }
 
 export {htmlToText} from "./mail-text";

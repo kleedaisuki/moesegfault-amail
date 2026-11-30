@@ -203,6 +203,48 @@ test("HTML-only links preserve Rust shallow anchor projection and whitespace", a
   }
 });
 
+test("HTML-only block projection drops empty paragraphs and filters description-list children", async () => {
+  const href = "https://example.test";
+  const fixtures = [
+    ["reconstructed ordered list", `<p>A<a href='${href}'><ol>text</ol></a>B</p>`, "A\n\nB\n"],
+    ["reconstructed description list", `<p>A<a href='${href}'><dl>text</dl></a>B</p>`, "A\n\nB\n"],
+    ["empty paragraph", "<p>A</p><p></p>B<p></p>", "A\n\nB\n"],
+    ["hidden paragraph", "<p>A</p><p><script>hidden</script></p>B", "A\n\nB\n"],
+    ["whitespace paragraph", "<p>A</p><p> </p>B", "A\n\n\nB\n"],
+    ["empty description list", "<p>A</p><dl></dl>B", "A\n\nB\n"],
+    ["filtered description list", "<p>A</p><dl>text</dl>B", "A\n\nB\n"],
+    ["mixed description list", "<p>A</p><dl>bad<dt>Term</dt>lost<dd>Value</dd></dl>B",
+      "A\n\n*Term*\n  Value\nB\n"],
+  ];
+  for (const [name, html, expected] of fixtures) {
+    const mime = strToU8("Content-Type: text/html; charset=utf-8\r\n\r\n" + html);
+    assert.equal((await inboundArchive(mime, name, "2026-10-03T00:00:00Z")).bodyText, expected, name);
+  }
+});
+
+test("HTML sanitization reparses the inlined document with the legacy fragment table rules", async () => {
+  const href = "https://example.test";
+  const source = `<p>A<a href='${href}'><table></table></a>B</p>`;
+  const expected = `<p>A<a href="${href}" rel="noopener noreferrer"></a></p><table></table>B<p></p>`;
+  const mime = strToU8("Content-Type: text/html; charset=utf-8\r\n\r\n" + source);
+  const result = await inboundArchive(mime, "fragment-table", "2026-10-03T00:00:00Z");
+  assert.equal(result.bodyText, "A\n\nB\n");
+  assert.equal(text(unzipSync(result.archive)["body.html"]), expected);
+
+  const orphaned = "<tbody><tr><td>A</td></tr></tbody>B";
+  const fragment = await inboundArchive(strToU8("Content-Type: text/html\r\n\r\n" + orphaned), "fragment-orphan", "2026-10-03T00:00:00Z");
+  assert.equal(text(unzipSync(fragment.archive)["body.html"]), "AB");
+
+  const styled = "<html><head><style>body p {color:red} html p {font-weight:bold}</style></head>" +
+    "<body><p>Body</p></body></html>";
+  const compiled = await inboundArchive(strToU8("Content-Type: text/html\r\n\r\n" + styled), "fragment-css", "2026-10-03T00:00:00Z");
+  assert.equal(text(unzipSync(compiled.archive)["body.html"]), '<p style="color:red;font-weight:bold">Body</p>');
+
+  const nested = `<style>p table {color:red}</style><p>A<table></table>B</p>`;
+  const repaired = await inboundArchive(strToU8("Content-Type: text/html\r\n\r\n" + nested), "fragment-nesting", "2026-10-03T00:00:00Z");
+  assert.equal(text(unzipSync(repaired.archive)["body.html"]), '<p>A</p><table style="color:red"></table>B<p></p>');
+});
+
 test("draft ZIP supports deflate and validates typed manifest, ownership-independent shape and real expansion limit", async () => {
   const manifest = "version=1\nfrom='author@example.org'\nto=['reader@example.org']\nsubject='Demo'\n";
   const archive = (toml, body, extra = {}) => zipSync({"manifest.toml": strToU8(toml), "body.txt": strToU8(body), ...extra}, {level: 6});
