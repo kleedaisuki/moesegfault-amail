@@ -509,6 +509,7 @@ def secret_service(root: Path, daemon: str, log: TextIO) -> Iterator[dict[str, s
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--daemon", type=Path, help="attest the installed Native AOT companion")
     parser.add_argument("--worker", type=Path, required=True)
     parser.add_argument("--migrations", type=Path, default=ROOT / "workers/deployment/mail-migrations")
     parser.add_argument("--receipt", type=Path, default=SCRATCH / "combined-result.json")
@@ -523,6 +524,10 @@ def main() -> None:
     if not args.receipt.resolve().is_relative_to(ROOT / ".temp"):
         parser.error("the receipt must stay within the repository .temp directory")
     binary: Path = args.binary.resolve(strict=True)
+    daemon: Path | None = args.daemon.resolve(strict=True) if args.daemon else None
+    if daemon is not None and daemon != binary.with_name("amaild" + binary.suffix):
+        parser.error("--daemon must be the installed companion beside --binary")
+    daemon_hash = digest(daemon) if daemon is not None else None
     rollback: Path | None = args.rollback_binary.resolve(strict=True) if args.rollback_binary else None
     rollback_hash = digest(rollback) if rollback is not None else None
     worker: Path = args.worker.resolve(strict=True)
@@ -559,6 +564,10 @@ def main() -> None:
     receipt = {"native_sha256": native_hash,
                "worker_sha256": worker_hash,
                "compatibility_date": compat, "outcomes": outcomes}
+    if daemon is not None:
+        if digest(daemon) != daemon_hash:
+            raise RuntimeError("companion bytes changed during the journey")
+        receipt["daemon_sha256"] = daemon_hash
     if rollback is not None:
         if rollback_hash != digest(rollback):
             raise RuntimeError("rollback bytes changed during the journey")

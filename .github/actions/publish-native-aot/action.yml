@@ -1,9 +1,13 @@
-name: Publish the self-contained Native AOT executable
-description: Build locked static SQLite and stage only the amail executable.
+name: Publish the self-contained Native AOT product
+description: Build locked static SQLite and stage the binaries for the selected layout.
 inputs:
   rid:
     description: Runtime identifier matching the current runner
     required: true
+  layout:
+    description: standalone (amail) or split (amail and amaild)
+    default: standalone
+    required: false
 runs:
   using: composite
   steps:
@@ -29,10 +33,11 @@ runs:
         if ($LASTEXITCODE -ne 0) { throw 'MSVC toolchain initialization failed' }
         $variables | Where-Object { $_ -match '^(PATH|LIB|LIBPATH|INCLUDE)=' } |
           Add-Content -Path $env:GITHUB_ENV -Encoding utf8
-    - name: Compile SQLite and stage the single native executable
+    - name: Compile SQLite and stage the exact native binaries
       shell: pwsh
       env:
         RID: ${{ inputs.rid }}
+        NATIVE_LAYOUT: ${{ inputs.layout }}
         DOTNET_CLI_TELEMETRY_OPTOUT: '1'
         DOTNET_NOLOGO: '1'
       run: |
@@ -40,6 +45,19 @@ runs:
         if ($LASTEXITCODE -ne 0 -or -not $build) { throw 'Static SQLite build failed' }
         $sqlite = $build[-1]
         if (-not (Test-Path -LiteralPath $sqlite -PathType Leaf)) { throw 'Missing static SQLite archive' }
-        dotnet publish native/amail/amail.csproj -c Release -r $env:RID --self-contained -p:PublishAot=true -p:RestoreLockedMode=true "-p:SqliteNativeLibrary=$sqlite" -o .temp/ci/rewrite/publish
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python infra/rewrite/native_artifact.py stage $env:RID .temp/ci/rewrite/publish .temp/ci/rewrite/single
+        $publish = '.temp/ci/rewrite/publish'
+        $stage = '.temp/ci/rewrite/single'
+        $flavors = @('standalone')
+        switch ($env:NATIVE_LAYOUT) {
+          'standalone' {}
+          'split' {
+            $stage = '.temp/ci/rewrite/split'
+            $flavors = @('client', 'daemon')
+          }
+          default { throw 'Unknown Native AOT layout' }
+        }
+        foreach ($flavor in $flavors) {
+          dotnet publish native/amail/amail.csproj -c Release -r $env:RID --self-contained -p:PublishAot=true -p:RestoreLockedMode=true "-p:AmailFlavor=$flavor" "-p:SqliteNativeLibrary=$sqlite" -o $publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        python infra/rewrite/native_artifact.py stage $env:RID $publish $stage --layout $env:NATIVE_LAYOUT

@@ -230,10 +230,19 @@ def execute() -> None:
     username, password = validate_environment()
     source = selected_binary()
     inbound_digest = os.environ.get("AMAIL_REWRITE_INBOUND_SHA256", "")
+    daemon_digest = os.environ.get("AMAIL_REWRITE_DAEMON_SHA256", "")
     outbound_digest = os.environ.get("AMAIL_REWRITE_OUTBOUND_SHA256", "")
     legacy_mime = os.environ.get("AMAIL_REWRITE_LEGACY_MIME_CASE") == "1"
     send_confirmation = os.environ.get("AMAIL_STAGING_CANARY_CONFIRM", "")
     rewrite_digest = inbound_digest or outbound_digest
+    daemon = source.with_name("amaild.exe") if daemon_digest else None
+    if daemon is not None:
+        if (not inbound_digest or outbound_digest or not re.fullmatch(r"[a-f0-9]{64}", daemon_digest)
+                or not daemon.is_file() or daemon.is_symlink()):
+            raise HostedProbeError("rewrite_companion_scope_invalid")
+        with daemon.open("rb") as stream:
+            if not hmac.compare_digest(hashlib.file_digest(stream, "sha256").hexdigest(), daemon_digest):
+                raise HostedProbeError("rewrite_companion_digest_mismatch")
     if legacy_mime and not inbound_digest:
         raise HostedProbeError("rewrite_legacy_mime_requires_inbound")
     if outbound_digest and (
@@ -273,6 +282,8 @@ def execute() -> None:
         import staging_mail_e2e
 
         shutil.copy2(source, binary)
+        if daemon is not None:
+            shutil.copy2(daemon, binary.with_name(daemon.name))
         try:
             store_credential(run_dir, username, password)
             native_login(run_dir, binary)
@@ -366,6 +377,11 @@ def execute() -> None:
         }
         if legacy_mime:
             receipt["mime_fixture"] = "archived_rust_header_values"
+        if daemon is not None:
+            with daemon.open("rb") as stream:
+                if not hmac.compare_digest(hashlib.file_digest(stream, "sha256").hexdigest(), daemon_digest):
+                    raise HostedProbeError("rewrite_companion_changed")
+            receipt["daemon_sha256"] = daemon_digest
         evidence.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
 
 

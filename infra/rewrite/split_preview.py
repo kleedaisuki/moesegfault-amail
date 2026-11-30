@@ -1,0 +1,99 @@
+"""Assemble the same-run split preview without publishing a public release."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from .native_artifact import archive_name, executable_names, install
+from .reference import ASSETS
+from .staging import WITNESS_MANIFEST_SHA256, WITNESS_PRODUCER
+from .worker_artifact import ROOT, provenance
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def load(path: Path) -> dict[str, Any]:
+    if path.is_symlink() or path.stat().st_size > 64 * 1024:
+        raise ValueError(f"invalid preview receipt: {path.name}")
+    value = json.loads(path.read_bytes())
+    if not isinstance(value, dict):
+        raise TypeError(f"invalid preview receipt: {path.name}")
+    return value
+
+
+def assemble(artifacts: Path, version: str, output: Path, scratch: Path) -> None:
+    source = provenance()
+    if source.get("kind") != "hosted" or source.get("run_attempt") != "1":
+        raise ValueError("the split preview requires first-attempt hosted evidence")
+    sha = source["source_sha"]
+    prefix = "amail-native-aot-split"
+    staging = artifacts / f"{prefix}-staging-acceptance-{sha}"
+    device = load(staging / "staging-device" / "acceptance.json")
+    mail = load(staging / "staging-journey" / "acceptance.json")
+    combined = load(artifacts / f"amail-combined-split-runtime-journey-{sha}" / "combined-result.json")
+    current = load(artifacts / f"amail-workers-typescript-{sha}" / "manifest.json")
+    if not (current.get("producer") == source
+            and device.get("schema") == "device-staging-acceptance/v1" and device.get("outcome") == "passed"
+            and device.get("source_sha") == sha and device.get("run_id") == source["run_id"]
+            and device.get("run_attempt") == source["run_attempt"] and device.get("cleanup") == "complete"
+            and mail.get("schema") == "amail-rewrite-staging-inbound/v1" and mail.get("run_id") == source["run_id"]
+            and mail.get("mime_fixture") == "archived_rust_header_values"
+            and mail.get("outcome") == "native_pkce_smtp_zip_search_delete_and_cleanup_verified"
+            and combined.get("worker_sha256") == current["files"]["api.mjs"]):
+        raise ValueError("split preview acceptance differs from the checked run")
+
+    record = {"schema": "amail-native-aot-split-preview/v1", "publication": "unpublished-preview",
+              "candidate": source, "version": version, "staging_worker": WITNESS_PRODUCER | {
+                  "manifest_sha256": WITNESS_MANIFEST_SHA256}}
+    packages: dict[str, Any] = {}
+    streams: list[Path] = []
+    with tempfile.TemporaryDirectory(prefix="split-preview-", dir=scratch) as temporary:
+        for rid in ASSETS:
+            assets = artifacts / f"{prefix}-{rid}-{sha}"
+            extracted = Path(temporary) / rid
+            install(rid, version, assets, extracted, layout="split")
+            cli, daemon = (digest(extracted / item) for item in executable_names(rid, "split"))
+            if rid == "win-x64" and any((cli, daemon) != (proof["binary_sha256"], proof["daemon_sha256"])
+                                        for proof in (device, mail)):
+                raise ValueError("Windows split preview does not match the live acceptance pair")
+            if rid == "linux-x64" and (cli, daemon) != (combined["native_sha256"], combined["daemon_sha256"]):
+                raise ValueError("Linux split preview does not match the combined acceptance pair")
+            archive = assets / archive_name(rid, version, "split")
+            streams.append(archive)
+            packages[rid] = {"archive": archive.name, "archive_sha256": digest(archive),
+                             "cli_sha256": cli, "daemon_sha256": daemon}
+
+    output.mkdir(parents=True, exist_ok=False)
+    for path in streams:
+        shutil.copyfile(path, output / path.name)
+    (output / "SHA256SUMS").write_bytes("".join(
+        f"{packages[rid]['archive_sha256']}  {packages[rid]['archive']}\n" for rid in sorted(packages)
+    ).encode("ascii"))
+    (output / "PREVIEW-PROVENANCE.json").write_text(
+        json.dumps(record | {"packages": packages}, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    scratch = ROOT / ".temp"
+    if not args.output.resolve().is_relative_to(scratch):
+        parser.error("output must stay within the project .temp")
+    assemble(args.artifacts, args.version, args.output, scratch)
+
+
+if __name__ == "__main__":
+    main()

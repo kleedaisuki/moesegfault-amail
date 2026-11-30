@@ -11,6 +11,8 @@ on:
       - 'infra/rewrite/cli_contract.py'
       - 'infra/rewrite/combined.py'
       - 'infra/rewrite/native_artifact.py'
+      - 'infra/rewrite/split_contract.py'
+      - 'infra/rewrite/split_preview.py'
       - 'infra/rewrite/reference.py'
       - 'infra/rewrite/tls_fixture.py'
       - 'infra/rewrite/worker_artifact.py'
@@ -30,6 +32,8 @@ on:
       - 'infra/rewrite/cli_contract.py'
       - 'infra/rewrite/combined.py'
       - 'infra/rewrite/native_artifact.py'
+      - 'infra/rewrite/split_contract.py'
+      - 'infra/rewrite/split_preview.py'
       - 'infra/rewrite/reference.py'
       - 'infra/rewrite/tls_fixture.py'
       - 'infra/rewrite/worker_artifact.py'
@@ -45,7 +49,7 @@ on:
       staging:
         description: Existing staging Workers only
         type: choice
-        options: [none, inspect, replace, resume, witness, peripherals]
+        options: [none, inspect, replace, resume, witness, peripherals, split]
         default: none
       confirm:
         description: Confirmation for replacing or recovering the checked staging bundle
@@ -69,6 +73,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  AMAIL_NATIVE_LAYOUT: ${{ inputs.staging == 'split' && 'split' || 'standalone' }}
+  AMAIL_NATIVE_STAGE: ${{ inputs.staging == 'split' && '.temp/ci/rewrite/split' || '.temp/ci/rewrite/single' }}
+  AMAIL_NATIVE_ARTIFACT: ${{ inputs.staging == 'split' && 'amail-native-aot-split' || 'amail-native-aot-candidate' }}
 
 concurrency:
   group: rewrite-candidate-${{ github.ref }}-${{ github.event_name }}-${{ inputs.staging || 'none' }}-${{ inputs.scope || 'mail' }}
@@ -100,6 +109,7 @@ jobs:
       - uses: ./.github/actions/publish-native-aot
         with:
           rid: ${{ matrix.rid }}
+          layout: ${{ env.AMAIL_NATIVE_LAYOUT }}
       - name: Read the locked CLI and release version
         id: version
         shell: bash
@@ -108,7 +118,7 @@ jobs:
           read -r version native <<< "$selected"
           test "$native" = true
           echo "value=$version" >> "$GITHUB_OUTPUT"
-      - name: Verify the exact shipped executable without adjacent libraries
+      - name: Verify the exact shipped binaries without adjacent libraries
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.value }}
@@ -116,8 +126,16 @@ jobs:
           $reference = python infra/rewrite/reference.py $env:RID
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $executable = if ($IsWindows) { 'amail.exe' } else { 'amail' }
-          $candidate = Join-Path '.temp/ci/rewrite/single' $executable
-          python infra/rewrite/cli_contract.py --reference "$reference" --candidate "$candidate" --candidate-version $env:VERSION
+          $candidate = Join-Path $env:AMAIL_NATIVE_STAGE $executable
+          $layout = @()
+          if ($env:AMAIL_NATIVE_LAYOUT -eq 'split') {
+            $layout = @('--split')
+            if ($env:RID -eq 'linux-x64') {
+              python -m unittest infra.rewrite.test_native_artifact
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+          python infra/rewrite/cli_contract.py --reference "$reference" --candidate "$candidate" --candidate-version $env:VERSION @layout
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/v030_profile_journey.py --binary "$candidate"
       - uses: actions/setup-node@v4
@@ -135,28 +153,28 @@ jobs:
           node "$tools/node_modules/playwright/cli.js" install chromium
           tls=.temp/ci/rewrite/tls
           python infra/rewrite/tls_fixture.py "$tls"
-          candidate=.temp/ci/rewrite/single/amail.exe
+          candidate="$AMAIL_NATIVE_STAGE/amail.exe"
           playwright="$tools/node_modules/playwright/index.mjs"
           node scripts/approval_journey.mjs --binary "$candidate" --browser-module "$playwright" \
             --output .temp/ci/rewrite/approval
           node scripts/device_journey.mjs --binary "$candidate" --browser-module "$playwright" \
             --certificate "$tls/certificate.pem" --ca-certificate "$tls/ca.pem" --private-key "$tls/key.pem" \
             --output .temp/ci/rewrite/device
-      - name: Package the inspected binary with the existing download layout
+      - name: Package the inspected binaries with the selected download layout
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.value }}
-        run: python infra/rewrite/native_artifact.py package $env:RID $env:VERSION .temp/ci/rewrite/single .temp/ci/rewrite/assets
+        run: python infra/rewrite/native_artifact.py package $env:RID $env:VERSION $env:AMAIL_NATIVE_STAGE .temp/ci/rewrite/assets --layout $env:AMAIL_NATIVE_LAYOUT
       - uses: actions/upload-artifact@v4
         with:
-          name: amail-native-aot-candidate-${{ matrix.rid }}-${{ github.sha }}
+          name: ${{ env.AMAIL_NATIVE_ARTIFACT }}-${{ matrix.rid }}-${{ github.sha }}
           path: .temp/ci/rewrite/assets/
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
-          name: amail-native-aot-windows-browser-${{ github.sha }}
+          name: ${{ inputs.staging == 'split' && 'amail-native-aot-split-windows-browser' || 'amail-native-aot-windows-browser' }}-${{ github.sha }}
           path: |
             .temp/ci/rewrite/approval/acceptance.json
             .temp/ci/rewrite/device/acceptance.json
@@ -240,7 +258,7 @@ jobs:
           package_json_file: workers/ts/package.json
       - uses: actions/download-artifact@v4
         with:
-          name: amail-native-aot-candidate-linux-x64-${{ github.sha }}
+          name: ${{ env.AMAIL_NATIVE_ARTIFACT }}-linux-x64-${{ github.sha }}
           path: .temp/ci/rewrite/linux-candidate
       - uses: actions/download-artifact@v4
         with:
@@ -256,18 +274,22 @@ jobs:
           selected=$(python infra/release/select_runtime.py version --preview-native-aot)
           read -r version native <<< "$selected"
           test "$native" = true
-          python infra/rewrite/native_artifact.py install linux-x64 "$version" .temp/ci/rewrite/linux-candidate .temp/ci/rewrite/installed-linux
+          python infra/rewrite/native_artifact.py install linux-x64 "$version" .temp/ci/rewrite/linux-candidate .temp/ci/rewrite/installed-linux --layout "$AMAIL_NATIVE_LAYOUT"
           reference=$(python infra/rewrite/reference.py linux-x64)
+          companion=()
+          if [ "$AMAIL_NATIVE_LAYOUT" = split ]; then
+            companion=(--daemon .temp/ci/rewrite/installed-linux/amaild)
+          fi
           python infra/rewrite/combined.py --binary .temp/ci/rewrite/installed-linux/amail \
             --worker .temp/ci/rewrite/workers/api.mjs --migrations .temp/ci/rewrite/workers/mail-migrations \
-            --outbound --rollback-binary "$reference"
+            --outbound --rollback-binary "$reference" "${companion[@]}"
       - name: Show bounded synthetic fixture diagnostics
         if: failure()
         run: |
           if [ -f .temp/ci/rewrite/combined-fixture.log ]; then tail -n 30 .temp/ci/rewrite/combined-fixture.log; fi
       - uses: actions/upload-artifact@v4
         with:
-          name: amail-combined-runtime-journey-${{ github.sha }}
+          name: ${{ inputs.staging == 'split' && 'amail-combined-split-runtime-journey' || 'amail-combined-runtime-journey' }}-${{ github.sha }}
           path: .temp/ci/rewrite/combined-result.json
           if-no-files-found: error
           retention-days: 14
@@ -365,6 +387,10 @@ jobs:
       ((needs.staging.result == 'success' &&
         ((inputs.staging == 'replace' && needs.native.result == 'success' && needs.cloudflare.result == 'success') ||
          inputs.staging == 'resume')) ||
+       (inputs.staging == 'split' && inputs.confirm == 'RUN_AMAIL_SPLIT_STAGING' &&
+        needs.native.result == 'success' && needs.cloudflare.result == 'success' &&
+        github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+        github.ref == 'refs/heads/codex/runtime-rewrite') ||
        (inputs.staging == 'witness' &&
         (startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_MAIL') || startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_INBOUND') ||
          ((startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_SEND') || startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_RUST')) &&
@@ -376,7 +402,7 @@ jobs:
     concurrency:
       group: amail-staging-graph-writer
       cancel-in-progress: false
-    timeout-minutes: ${{ startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_SEND') && 25 || 20 }}
+    timeout-minutes: ${{ (inputs.staging == 'split' || startsWith(inputs.confirm, 'WITNESS_AMAIL_TYPESCRIPT_SEND')) && 25 || 20 }}
     permissions:
       contents: read
       actions: read
@@ -390,9 +416,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'device' && '3.12' || '3.14' }}
+          python-version: ${{ (env.AMAIL_REWRITE_MAIL_JOURNEY == 'device' && env.AMAIL_NATIVE_LAYOUT != 'split') && '3.12' || '3.14' }}
       - name: Resolve the checked staging witness coordinates
-        if: inputs.staging == 'witness'
+        if: inputs.staging == 'witness' || inputs.staging == 'split'
         id: witness
         env:
           AMAIL_REWRITE_STAGING_CONFIRM: ${{ inputs.confirm }}
@@ -404,10 +430,10 @@ jobs:
       - uses: actions/download-artifact@v4
         if: inputs.staging != 'resume' && inputs.staging != 'witness'
         with:
-          name: amail-native-aot-candidate-win-x64-${{ github.sha }}
+          name: ${{ env.AMAIL_NATIVE_ARTIFACT }}-win-x64-${{ github.sha }}
           path: .temp/ci/rewrite/installation
       - uses: actions/download-artifact@v4
-        if: inputs.staging != 'resume' && inputs.staging != 'witness'
+        if: inputs.staging != 'resume' && inputs.staging != 'witness' && inputs.staging != 'split'
         with:
           artifact-ids: ${{ needs.cloudflare.outputs.artifact-id }}
           path: .temp/ci/rewrite/workers/
@@ -437,7 +463,7 @@ jobs:
           path: .temp/ci/rewrite/original/
           merge-multiple: true
       - uses: actions/download-artifact@v4
-        if: inputs.staging != 'witness'
+        if: inputs.staging != 'witness' && inputs.staging != 'split'
         with:
           name: amail-typescript-staging-receipt-${{ github.sha }}
           path: .temp/ci/rewrite/witness
@@ -450,7 +476,7 @@ jobs:
           path: .temp/ci/rewrite/installation/
           merge-multiple: true
       - uses: actions/download-artifact@v4
-        if: inputs.staging == 'witness'
+        if: inputs.staging == 'witness' || inputs.staging == 'split'
         with:
           name: amail-workers-typescript-${{ steps.witness.outputs.source }}
           run-id: ${{ steps.witness.outputs.run }}
@@ -458,14 +484,37 @@ jobs:
           path: .temp/ci/rewrite/workers/
           merge-multiple: true
       - uses: actions/download-artifact@v4
-        if: inputs.staging == 'witness'
+        if: inputs.staging == 'witness' || inputs.staging == 'split'
         with:
           name: amail-typescript-staging-receipt-${{ steps.witness.outputs.source }}
           run-id: ${{ steps.witness.outputs.run }}
           github-token: ${{ github.token }}
           path: .temp/ci/rewrite/witness/
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.staging == 'split'
+        with:
+          artifact-ids: ${{ needs.cloudflare.outputs.artifact-id }}
+          path: .temp/ci/rewrite/split-workers/
+          merge-multiple: true
+      - name: Require byte-equivalent checked and serving Worker artifacts
+        if: inputs.staging == 'split'
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from infra.rewrite.staging import WITNESS_PRODUCER
+          from infra.rewrite.worker_artifact import OUTPUT, verify
+
+          checked = Path(".temp/ci/rewrite/split-workers")
+          verify(checked)
+          verify(OUTPUT, producer=WITNESS_PRODUCER)
+          if json.loads((checked / "manifest.json").read_bytes())["files"] != json.loads((OUTPUT / "manifest.json").read_bytes())["files"]:
+              raise SystemExit("The split candidate Worker bytes do not match the staging witness")
+          PY
       - name: Install the exact Windows package
+        id: installed
         shell: bash
         run: |
           if [ "$AMAIL_REWRITE_MAIL_JOURNEY" = rust-inbound ]; then
@@ -473,12 +522,16 @@ jobs:
             exit
           fi
           version=0.4.0
-          if [ "$AMAIL_REWRITE_STAGING_MODE" = replace ]; then
+          if [ "$AMAIL_REWRITE_STAGING_MODE" = replace ] || [ "$AMAIL_NATIVE_LAYOUT" = split ]; then
             selected=$(python infra/release/select_runtime.py version --preview-native-aot)
             read -r version native <<< "$selected"
             test "$native" = true
           fi
-          python infra/rewrite/native_artifact.py install win-x64 "$version" .temp/ci/rewrite/installation .temp/staging-cli
+          python infra/rewrite/native_artifact.py install win-x64 "$version" .temp/ci/rewrite/installation .temp/staging-cli --layout "$AMAIL_NATIVE_LAYOUT"
+          if [ "$AMAIL_NATIVE_LAYOUT" = split ]; then
+            echo "client=$(sha256sum .temp/staging-cli/amail.exe | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+            echo "daemon=$(sha256sum .temp/staging-cli/amaild.exe | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install the browser fixture
         if: env.AMAIL_REWRITE_MAIL_JOURNEY == 'device'
         shell: bash
@@ -487,7 +540,7 @@ jobs:
           npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --package-lock=false playwright@1.51.1
           node "$tools/node_modules/playwright/cli.js" install chromium
       - name: Install the real SMTP journey's CDP and DPAPI adapters
-        if: env.AMAIL_REWRITE_MAIL_JOURNEY != 'device'
+        if: env.AMAIL_REWRITE_MAIL_JOURNEY != 'device' || env.AMAIL_NATIVE_LAYOUT == 'split'
         run: python -m pip install pywin32==312 websocket-client==1.9.2
       - name: Require checked Mail versions before the real-user journey
         id: mail-before
@@ -501,7 +554,7 @@ jobs:
             replace) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-apply-$GITHUB_RUN_ID.jsonl" ;;
             resume) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-resume-$GITHUB_RUN_ID.jsonl" \
               --recovery-source .temp/ci/rewrite/original/staging-mail-apply-46444908316.jsonl ;;
-            witness) python infra/rewrite/staging.py --witness-mail ".temp/ci/rewrite/witness/staging-mail-apply-$AMAIL_REWRITE_WITNESS_RUN.jsonl" ;;
+            witness|split) python infra/rewrite/staging.py --witness-mail ".temp/ci/rewrite/witness/staging-mail-apply-$AMAIL_REWRITE_WITNESS_RUN.jsonl" ;;
             *) exit 2 ;;
           esac
       - name: Exercise real staging Identity and subscription navigation without authorization to spend
@@ -511,17 +564,24 @@ jobs:
           STAGING_E2E_USERNAME: ${{ secrets.STAGING_E2E_USERNAME }}
           STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
         run: |
+          output=.temp/ci/rewrite/staging-journey
+          daemon=()
+          if [ "$AMAIL_NATIVE_LAYOUT" = split ]; then
+            output=.temp/ci/rewrite/staging-device
+            daemon=(--daemon .temp/staging-cli/amaild.exe)
+          fi
           node scripts/staging_device_journey.mjs --binary .temp/staging-cli/amail.exe \
             --browser-module .temp/ci/rewrite/browser/node_modules/playwright/index.mjs \
-            --output .temp/ci/rewrite/staging-journey
+            --output "$output" "${daemon[@]}"
       - name: Exercise the scoped native mail journey
-        if: env.AMAIL_REWRITE_MAIL_JOURNEY != 'device'
+        if: env.AMAIL_REWRITE_MAIL_JOURNEY != 'device' || env.AMAIL_NATIVE_LAYOUT == 'split'
         env:
           AMAIL_STAGING_E2E_CONFIRM: RUN_STAGING_E2E
           AMAIL_STAGING_TEST_BINARY: ${{ github.workspace }}/.temp/staging-cli/amail.exe
-          AMAIL_REWRITE_INBOUND_SHA256: ${{ (env.AMAIL_REWRITE_MAIL_JOURNEY == 'inbound' || env.AMAIL_REWRITE_MAIL_JOURNEY == 'rust-inbound') && steps.witness.outputs.windows_sha256 || '' }}
+          AMAIL_REWRITE_INBOUND_SHA256: ${{ env.AMAIL_NATIVE_LAYOUT == 'split' && steps.installed.outputs.client || (env.AMAIL_REWRITE_MAIL_JOURNEY == 'inbound' || env.AMAIL_REWRITE_MAIL_JOURNEY == 'rust-inbound') && steps.witness.outputs.windows_sha256 || '' }}
+          AMAIL_REWRITE_DAEMON_SHA256: ${{ steps.installed.outputs.daemon }}
           AMAIL_REWRITE_OUTBOUND_SHA256: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'outbound' && steps.witness.outputs.windows_sha256 || '' }}
-          AMAIL_REWRITE_LEGACY_MIME_CASE: ${{ (env.AMAIL_REWRITE_MAIL_JOURNEY == 'inbound' || env.AMAIL_REWRITE_MAIL_JOURNEY == 'rust-inbound') && steps.witness.outputs.legacy_mime || '' }}
+          AMAIL_REWRITE_LEGACY_MIME_CASE: ${{ (env.AMAIL_NATIVE_LAYOUT == 'split' || env.AMAIL_REWRITE_MAIL_JOURNEY == 'inbound' || env.AMAIL_REWRITE_MAIL_JOURNEY == 'rust-inbound') && steps.witness.outputs.legacy_mime || '' }}
           AMAIL_STAGING_CANARY_CONFIRM: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'outbound' && 'RUN_STAGING_REWRITE_OWNED_SEND' || '' }}
           STAGING_E2E_USERNAME: ${{ secrets.STAGING_E2E_USERNAME }}
           STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
@@ -542,12 +602,52 @@ jobs:
             replace) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-apply-$GITHUB_RUN_ID.jsonl" ;;
             resume) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-resume-$GITHUB_RUN_ID.jsonl" \
               --recovery-source .temp/ci/rewrite/original/staging-mail-apply-46444908316.jsonl ;;
-            witness) python infra/rewrite/staging.py --witness-mail ".temp/ci/rewrite/witness/staging-mail-apply-$AMAIL_REWRITE_WITNESS_RUN.jsonl" ;;
+            witness|split) python infra/rewrite/staging.py --witness-mail ".temp/ci/rewrite/witness/staging-mail-apply-$AMAIL_REWRITE_WITNESS_RUN.jsonl" ;;
             *) exit 2 ;;
           esac
       - uses: actions/upload-artifact@v4
+        if: env.AMAIL_NATIVE_LAYOUT != 'split'
         with:
           name: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'rust-inbound' && 'amail-rust-reference-staging-inbound' || format('amail-native-aot-staging-{0}', env.AMAIL_REWRITE_MAIL_JOURNEY == 'device' && 'acceptance' || env.AMAIL_REWRITE_MAIL_JOURNEY) }}-${{ github.sha }}
           path: .temp/ci/rewrite/staging-journey/acceptance.json
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: env.AMAIL_NATIVE_LAYOUT == 'split'
+        with:
+          name: amail-native-aot-split-staging-acceptance-${{ github.sha }}
+          path: |
+            .temp/ci/rewrite/staging-device/acceptance.json
+            .temp/ci/rewrite/staging-journey/acceptance.json
+          if-no-files-found: error
+          retention-days: 14
+
+  split-preview:
+    name: Assemble the admitted split preview without publishing
+    needs: [native, cloudflare, combined, staging-native]
+    if: inputs.staging == 'split'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-${{ github.sha }}'
+          path: .temp/ci/rewrite/split-preview-inputs
+      - name: Match original archives to the Linux and Windows executable receipts
+        run: |
+          read -r version native <<< "$(python infra/release/select_runtime.py version --preview-native-aot)"
+          test "$native" = true
+          python -m infra.rewrite.split_preview --version "$version" --artifacts .temp/ci/rewrite/split-preview-inputs \
+            --output .temp/ci/rewrite/split-preview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-native-aot-split-${{ github.sha }}
+          path: .temp/ci/rewrite/split-preview
           if-no-files-found: error
           retention-days: 14

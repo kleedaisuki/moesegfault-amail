@@ -12,11 +12,14 @@ import { parseArgs } from 'node:util';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { values } = parseArgs({ options: {
-  binary: { type: 'string' }, 'browser-module': { type: 'string' }, output: { type: 'string' },
+  binary: { type: 'string' }, daemon: { type: 'string' }, 'browser-module': { type: 'string' }, output: { type: 'string' },
 } });
 for (const name of ['binary', 'browser-module', 'output']) assert.ok(values[name], `Missing --${name}`);
 const binary = await realpath(values.binary);
+const daemon = values.daemon && await realpath(values.daemon);
+if (daemon) assert.equal(daemon, path.join(path.dirname(binary), `amaild${path.extname(binary)}`), 'Not the installed companion');
 const binarySha256 = createHash('sha256').update(await readFile(binary)).digest('hex');
+const daemonSha256 = daemon && createHash('sha256').update(await readFile(daemon)).digest('hex');
 const output = path.resolve(values.output);
 const scratch = path.join(root, '.temp');
 const relative = path.relative(scratch, output);
@@ -318,5 +321,9 @@ const receipt = { schema: 'device-staging-acceptance/v1', outcome: 'passed',
   binary_sha256: binarySha256,
   login: 'persisted', billing: billingState, cleanup: 'complete', checks, requests };
 assert.equal(createHash('sha256').update(await readFile(binary)).digest('hex'), binarySha256, 'Native candidate bytes changed during acceptance');
+if (daemon) {
+  assert.equal(createHash('sha256').update(await readFile(daemon)).digest('hex'), daemonSha256, 'Companion bytes changed during acceptance');
+  receipt.daemon_sha256 = daemonSha256;
+}
 await writeFile(path.join(output, 'acceptance.json'), JSON.stringify(receipt, null, 2), { mode: 0o600, flag: 'wx' });
 console.log('Real staging native device and billing handoff journey passed; owned credentials and browser session cleaned up.');
