@@ -17,13 +17,13 @@ semantic matching. The default CLI output is compact, pipe-friendly text;
 
 | Component | Development source | Runtime |
 | --- | --- | --- |
-| CLI and local daemon | [`native/amail`](native/amail/README.md) | One C# Native AOT executable for Windows/macOS/Linux |
+| CLI and local daemon | [`native/amail`](native/amail/README.md) | C# Native AOT for Windows/macOS/Linux; standalone and split layouts |
 | Cloudflare service | [`workers/ts`](workers/ts/README.md) | TypeScript API, ingress, maintenance, lifecycle, trace, role monitor and staging Identity test inbox |
 | Worker topology and migration history | [`workers/deployment`](workers/deployment/README.md) | Cloudflare bindings, schedules and D1 migrations |
 | Public release site | `site` | Astro/TypeScript on Cloudflare Workers |
 
-The public v0.4.0 download and production service still use the Rust
-implementations in [`legacy`](legacy/README.md). The
+The immutable public v0.4.0 download uses the Rust implementation in
+[`legacy`](legacy/README.md). The
 [candidate workflow](.github/workflows/rewrite-candidate.yml) checks the five
 Native AOT packages and all seven TypeScript Worker roles independently of that
 release. The [validation ledger](docs/validation.md) records what is serving in
@@ -31,7 +31,7 @@ staging and which binaries were actually exercised.
 
 ## Install
 
-Download the matching `v0.4.0` archive for your platform from
+Download the archive for your platform and chosen published version from
 [GitHub Releases](https://github.com/kleedaisuki/moesegfault-amail/releases).
 Check its digest against `SHA256SUMS` in the same release. Each CLI archive
 contains the `amail` binary and license. Build the published Rust implementation
@@ -40,8 +40,9 @@ with `cargo build -p amail --locked --release` from the `legacy` workspace.
 Install binaries in `~/.amail/bin` (`%USERPROFILE%\.amail\bin` on Windows) and
 keep that directory on PATH. Configuration and SQLite state use the same `.amail`
 home; `config.toml` overrides defaults, followed by existing environment overrides.
-Stop old CLI processes before migrating, and stop any existing v0.3 daemon before
-replacing its binary. Original v0.2 clients do not run a daemon.
+Stop old CLI processes and their daemon before replacing the installation.
+Keep the existing `AMAIL_HOME` and state. Original v0.2 clients do not run a
+daemon.
 
 The public introduction, user manual, and append-only changelog are available at
 <https://amail.moesegfault.dev/>. The CLI's `amail --help` and command help
