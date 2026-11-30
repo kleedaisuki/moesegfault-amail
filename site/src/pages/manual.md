@@ -131,18 +131,38 @@ amail --version
 
 ### macOS：校验并安装
 
-Apple 芯片使用下列文件名；Intel Mac 将第一行换成表中的 Intel 文件名：
+在包含安装包和同版本 `SHA256SUMS` 的目录里运行下面的命令。Intel Mac 将
+`archive=` 那行换成表中的 Intel 文件名。安装会先校验散列并试运行新程序，
+只有版本也吻合时才替换原文件。
 
 ```sh
-archive=amail-v0.4.0-aarch64-apple-darwin.tar.gz
-awk -v file="$archive" '$2 == file { print }' SHA256SUMS | shasum -a 256 --check -
+(
+  set -eu
+  archive=amail-v0.4.0-aarch64-apple-darwin.tar.gz
+  version=${archive#amail-v}
+  version=${version%-*-apple-darwin.tar.gz}
+  awk -v file="$archive" '$2 == file { print }' SHA256SUMS | shasum -a 256 --check -
+
+  bin="$HOME/.amail/bin"
+  mkdir -p "$bin"
+  stage=$(mktemp -d "$bin/.amail-install.XXXXXX")
+  trap 'rm -rf "$stage"' 0
+  tar -xzf "$archive" -C "$stage" amail
+  if ! installed_version=$("$stage/amail" --version) || [ "$installed_version" != "amail $version" ]; then
+    printf '%s\n' '新程序无法运行或版本不符，未替换原安装。' >&2
+    exit 1
+  fi
+  if [ -d "$bin/amail" ]; then
+    printf '%s\n' '安装位置已被目录占用，未替换原安装。' >&2
+    exit 1
+  fi
+  mv -f "$stage/amail" "$bin/amail"
+)
 ```
 
-只有出现 `OK` 才继续，再运行：
+安装成功后，再运行：
 
 ```sh
-mkdir -p "$HOME/.amail/bin"
-tar -xzf "$archive" -C "$HOME/.amail/bin" amail
 export PATH="$HOME/.amail/bin:$PATH"
 amail --version
 ```
