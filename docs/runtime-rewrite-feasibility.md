@@ -248,6 +248,16 @@ artifact was independently included in the framing comparison: its resident
 Neither experimental change is retained. Local scripts and raw samples are
 under `.temp/front-perf/` while retained.
 
+The config read correction in `44755aa` was measured separately against the
+previous hosted Native AOT executable on the same Debian x64 host. Both
+processes ran `daemon status` with no resident daemon, pinned to one CPU; ten
+warmups preceded 90 balanced-order pairs per condition. The median within-pair
+change was +0.32 ms with no config and +0.30 ms with an existing config. The
+stripped executables are the same size (15,148,776 bytes). Keep the direct read
+that reports filesystem errors; the result does not explain the larger
+Rust-to-C# process-launch gap. Raw pairs are in
+`.temp/rewrite-header-parity/runtime-config-pinned-cpu.json` while retained.
+
 ### Hosted binary compatibility boundary
 
 The four Unix artifacts from [candidate run 46441166660](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46441166660)

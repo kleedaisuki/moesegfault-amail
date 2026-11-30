@@ -81,6 +81,13 @@ derived from the checked artifacts and real staging receipts. It does not
 read, upload, or activate production, and does not authorize creating a
 serving receipt.
 
+For the current checked Mail graph, the readback-bracketed login, inbound and
+outbound witnesses use `WITNESS_AMAIL_TYPESCRIPT_MAIL`,
+`WITNESS_AMAIL_TYPESCRIPT_INBOUND` or `WITNESS_AMAIL_TYPESCRIPT_SEND`,
+respectively. An optional numeric suffix must match the currently checked run;
+it does not select a historical deployment. Binary, Worker and rollout
+artifact names all derive from the same reviewed run and source.
+
 The [production Mail cutover workflow](../.github/workflows/rewrite-production.yml)
 is manual, first-attempt only, and uses the protected `production` environment
 on trusted `main` and the existing production graph writer lock. When separately

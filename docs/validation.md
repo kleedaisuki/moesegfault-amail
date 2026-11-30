@@ -245,18 +245,65 @@ digests and deployment inputs were unchanged. The provider's rollout journal
 `15404553482` shows the retained Mail roles and exact API activation.
 [Preview 15404328362](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46475313417/artifacts/15404328362)
 contains the same-run checked five archives; their checksum list and bytes
-matched after independent download. Grouped or mixed quoted recipients and
-malformed encoded-word cases still have observed legacy differences and are
-not covered by this narrow compatibility correction.
+matched after independent download. This narrow correction did not yet cover
+grouped or mixed quoted recipients and malformed encoded-word cases.
 
 Mail witnesses [46475482207](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46475482207)
 and [46475489916](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46475489916)
 then passed against the updated staging API with the identical Windows binary
 from rollout `46474069588`. Receipts `15407080078` and `15405912574` attest
-real scoped inbound and self-send, including feedback, replay and cleanup. The
-production candidate plan incorporates these witnesses; it retains the
-independent monitor's original proof because the module, config and migration
-inputs are byte-identical. The production workflow was not dispatched.
+real scoped inbound and self-send, including feedback, replay and cleanup.
+That candidate plan retained the independent monitor's original proof because
+the module, config and migration inputs were byte-identical. The production
+workflow was not dispatched.
+
+The next correction uses the archived Rust Worker (producer `42070608438`) as
+the compatibility oracle, not the standards' idealized behavior. The exact
+TypeScript Worker artifact `15406442866` matched that oracle for 50 `To`, 50
+`Reply-To`, and 24 `Subject` ingest fixtures in isolated workerd. The subject
+checks compare the stored D1 value and the R2 archive manifest; the direct
+decoder also matched the Rust `mailparse 0.16.1` dependency for 4,032 inputs.
+The previous Worker differed on 17 `To` and 10 `Subject` cases in those sets.
+The distinguishing cases are retained in the
+[archive](../workers/ts/test/archive.test.mjs) and
+[header](../workers/ts/test/mime-header.test.mjs) regressions.
+The correction is confined to inbound projection, not outbound delivery
+addresses or the SMTP envelope. Rollout
+[`46478880801`](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46478880801)
+changed the staging API (version `d415b2e0-42a6-41a7-8c24-76816370c1a8`) and
+maintenance (version `cc3a5fc6-f5cb-4971-aa5d-4f5451f9163b`) modules. Journal
+`15407153237` records the unchanged trace sink, events and ingress deployments.
+The other five Worker modules are byte-identical to the preceding candidate.
+The independent role-monitor proof remains valid.
+
+The same source snapshot fixes local C# configuration lookup: a genuinely
+missing `config.toml` still selects defaults, while a directory at that path
+reports the operating-system error instead of starting the daemon with the
+wrong profile. The checked Native AOT Linux x64 executable matched the released
+Rust executable for both cases and when the file is a dangling symbolic link.
+All five hosted Native AOT jobs and the isolated combined journey passed;
+both independently downloaded macOS archives still declare a 12.0 Mach-O
+minimum. This validation does not replace the existing pre-12 Rust option.
+The same-run [Windows device receipt](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46478880801/artifacts/15407174025)
+matches the exact binary used for the
+[refreshed preview](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46481959504/artifacts/15405979563).
+All six preview checksums passed and the five archived binaries match the
+original producer bytes. Public release and production checks were skipped.
+
+On staging, [scoped outbound run 46479823960](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46479823960)
+passed with the same Windows binary: one provider acceptance, idempotent
+replay, feedback, self-delivery, and cleanup. Its receipt is `15406589919`.
+The first extended inbound attempt `46479817756` received two successful SMTP
+DATA receipts but timed out on exact subjects. [Readback 46481827778](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46481827778)
+proved the temporary route was absent, the alias was retired, and D1 had no
+active or residual messages. This cannot reconstruct the original headers:
+temporary-alias release atomically fences subsequent writes and scrubs existing
+headers before scheduled cleanup. The revised probe correlates provider
+Message-IDs while the alias is live, then tests subject, recipients, archive and
+search independently; cleanup checks retirement and content scrub, not erased
+subject values. It uses CRLF wire framing and a registered UTF-7 encoded word
+with a stable decoded subject, while malformed adjacency remains a direct
+archived-vs-candidate workerd regression.
 
 ## v0.4.0 device login — published
 
