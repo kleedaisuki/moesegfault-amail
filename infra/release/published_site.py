@@ -59,7 +59,7 @@ def check_page(route, html, tag):
     if route == "manual":
         downloads = {f"{RELEASES}/download/{tag}/{name}" for name in expected_names(tag) | {"SHA256SUMS"}}
         if not downloads.issubset(page.hrefs):
-            raise ValueError("manual: all seven exact published asset links are required")
+            raise ValueError("manual: all exact current-version published asset links are required")
         if not all(command in text for command in ("amail discover", "amail send-status", "amail events")):
             raise ValueError("manual: current agent exploration commands missing")
 

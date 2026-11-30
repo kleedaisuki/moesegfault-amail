@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { checkReleaseState, checkPublishedRelease } from './check-release-state.mjs';
-import { candidateServiceNotice as serviceNotice, lastRustReleaseUrl, releaseDownloads, releaseVersion, releaseTagUrl as tagUrl } from '../src/releaseDownloads.mjs';
+import { candidateServiceNotice as serviceNotice, lastRustReleaseUrl, downloadsForVersion, releaseDownloads, releaseVersion, releaseTagUrl as tagUrl } from '../src/releaseDownloads.mjs';
 
 const releasesUrl = 'https://github.com/kleedaisuki/moesegfault-amail/releases';
 const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
@@ -16,7 +16,7 @@ const claims = {
   'changelog/index': [`${releaseVersion} 仍在验收`, `${releaseVersion} 已正式发布`],
 };
 
-test('live release requires actual publication and all seven exact public assets', () => {
+test('live release requires actual publication and all twelve exact public assets', () => {
   const release = { tag_name: releaseVersion, draft: false, prerelease: false,
     published_at: '2026-10-03T00:00:00Z', html_url: tagUrl,
     assets: releaseDownloads.map((asset) => ({ name: asset.name, browser_download_url: asset.href, size: 1 })) };
@@ -125,7 +125,7 @@ test('candidate service disclaimer is required locally and cannot leak into publ
 });
 
 test('published manual exposes every CLI, Skill and checksum download', () => {
-  assert.equal(releaseDownloads.length, 7);
+  assert.equal(releaseDownloads.length, 12);
   for (const asset of releaseDownloads) {
     const pages = fixture('published');
     pages['manual/index'] = pages['manual/index'].replace(`href="${asset.href}"`, 'href="#removed"');
@@ -165,4 +165,18 @@ test('current coordinates differ from the immutable Rust fallback', () => {
   assert.equal(releaseVersion, `v${metadata.version}`);
   assert.equal(lastRustReleaseUrl, 'https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0');
   assert.notEqual(tagUrl, lastRustReleaseUrl);
+});
+
+
+test('Native AOT adds paired assets without renaming historical standalone downloads', () => {
+  const old = downloadsForVersion('v0.4.0');
+  assert.equal(old.length, 7);
+  assert.ok(old.every((asset) => !asset.name.includes('-split-')));
+  assert.equal(releaseDownloads.filter((asset) => asset.name.includes('-split-')).length, 5);
+  for (const asset of old.filter((asset) => asset.name.startsWith('amail-v'))) {
+    assert.ok(releaseDownloads.some((current) => current.name === asset.name.replace('v0.4.0', releaseVersion)));
+  }
+  assert.ok(releaseDownloads.slice(0, 5).every((asset) => asset.name.includes('-split-')));
+  assert.equal(downloadsForVersion('v0.5.0').length, 12);
+  assert.equal(downloadsForVersion('v1.0.0').length, 12);
 });

@@ -9,7 +9,7 @@ The repository contains the CLI, Mail backend, versioned Agent Skill and release
 pipeline. The site itself remains a static public guide, not a web inbox.
 Hosting its candidate mode does not publish the CLI or authorize public sending.
 The current candidate coordinates come from `package.json`; published Rust v0.4.0 stays immutable. Production published builds require
-an actual nondraft Release and all seven assets; source/candidate builds do not
+an actual nondraft Release and all twelve current Native AOT assets; source/candidate builds do not
 assert publication. Historical v0.1.0 records remain in the changelog.
 
 ## Hosted checks and guarded deployment
@@ -20,7 +20,7 @@ browser navigation, layout, focus and loading. Node 22 and pnpm 12.4.1 are pinne
 by workflow. Source checks do not deploy or receive provider credentials.
 
 `AMAIL_RELEASE_STATE` is typed and fail-closed: unset or `candidate` renders
-pre-release copy; `published` renders public-release copy and the seven exact
+pre-release copy; `published` renders public-release copy and the twelve exact
 current-version Release downloads. Both build states retain the current and historical
 changelog entries; candidate headers and global copy remain state-specific. Unknown values fail the build. Source checks exercise both
 states without deploying. The tag release workflow deploys published state only
@@ -52,8 +52,10 @@ site is built with `AMAIL_RELEASE_STATE=published` and deployed. The public smok
 checks home/manual/changelog state and indexing. This does not run merely by
 setting the build variable locally or copying candidate artifacts into a Release.
 
-The published manual provides direct links for five native archives, Agent Skill
-and `SHA256SUMS`, all at the same version. Candidate pages expose no versioned
+The published manual prefers five paired `amail`/`amaild` archives and retains
+the five standalone archives, Agent Skill and `SHA256SUMS`, all at the same
+version. Historical Rust versions through v0.4.0 keep their original seven
+assets. Candidate pages expose no versioned
 downloads. Both CLI and Skill installation require matching checksums. The
 changelog's stored date is a version record date; the linked GitHub Release
 provides the actual publication timestamp. Do not guess a future release date.

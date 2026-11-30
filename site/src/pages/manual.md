@@ -97,7 +97,27 @@ amail events --kind bounced --since 2026-10-03T00:00:00Z --limit 20
 
 ## 安装与首次登录
 
-请先查看页面顶部的发布状态，再从 [GitHub Releases](https://github.com/kleedaisuki/moesegfault-amail/releases) 选择已正式公开的版本。只有对应版本的全部五个平台安装包、Agent Skill 和 `SHA256SUMS` 已公开后才继续；候选构建不是正式安装来源。下载 `SHA256SUMS` 和与你系统匹配的安装包，放在同一个文件夹，再执行校验与安装。无需安装 Rust。
+请先查看页面顶部的发布状态，再从 [GitHub Releases](https://github.com/kleedaisuki/moesegfault-amail/releases) 选择已正式公开的版本。只有对应版本的五个平台双程序包、五个平台单文件兼容包、Agent Skill 和 `SHA256SUMS` 都已公开后才继续；候选构建不是正式安装来源。下载 `SHA256SUMS` 和与你系统匹配的安装包，放在同一个文件夹，再执行校验与安装。无需安装 Rust。
+
+### 双程序安装（推荐）
+
+`amail` 处理命令、参数与输出；`amaild` 保存凭据、Profile 和 SQLite 状态，执行后台任务。正常操作只需调用 `amail`，它会按需启动**同目录**的 `amaild`；不需要手工常驻一个终端。`amail daemon status` 和 `amail daemon stop` 继续有效。需要前台排障时可以直接运行 `amaild`。
+
+两个程序必须从**同一个版本包**解压到**同一个目录**，一起安装、升级和回滚。不要从 `PATH` 中拼凑另一个版本的 daemon，也不要只替换其中一个程序。下列安装方式使用新的版本目录，保留原安装和 `AMAIL_HOME`；macOS 同样要求 12 或更新版本。
+
+| 你的设备 | 推荐的双程序包 |
+| --- | --- |
+| Linux，Intel／AMD 64 位 | `amail-vAMAIL_CURRENT_VERSION-split-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux，ARM 64 位 | `amail-vAMAIL_CURRENT_VERSION-split-aarch64-unknown-linux-gnu.tar.gz` |
+| Windows，Intel／AMD 64 位 | `amail-vAMAIL_CURRENT_VERSION-split-x86_64-pc-windows-msvc.zip` |
+| macOS，Apple 芯片 | `amail-vAMAIL_CURRENT_VERSION-split-aarch64-apple-darwin.tar.gz` |
+| macOS，Intel 芯片 | `amail-vAMAIL_CURRENT_VERSION-split-x86_64-apple-darwin.tar.gz` |
+
+正式发布后，请使用本页下载区链接的同版本安装指南。它给出 Bash 与 PowerShell 的校验、切换和回滚命令：先验证包和两个程序，再停止旧 daemon；无需覆盖现有安装。
+
+### 单文件兼容安装
+
+已有单文件安装或只分发一个可执行文件的脚本可以继续选择以下原文件名。这些包仍由 `amail` 同时提供命令行与 daemon 入口；不要把双程序包中的 `amail` 单独复制出来替代它。
 
 | 你的设备 | 选择的安装包 |
 | --- | --- |

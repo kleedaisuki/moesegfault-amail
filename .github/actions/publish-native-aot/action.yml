@@ -5,7 +5,7 @@ inputs:
     description: Runtime identifier matching the current runner
     required: true
   layout:
-    description: standalone (amail) or split (amail and amaild)
+    description: standalone (amail), split (amail and amaild), or both layouts
     default: standalone
     required: false
 runs:
@@ -45,19 +45,20 @@ runs:
         if ($LASTEXITCODE -ne 0 -or -not $build) { throw 'Static SQLite build failed' }
         $sqlite = $build[-1]
         if (-not (Test-Path -LiteralPath $sqlite -PathType Leaf)) { throw 'Missing static SQLite archive' }
-        $publish = '.temp/ci/rewrite/publish'
-        $stage = '.temp/ci/rewrite/single'
-        $flavors = @('standalone')
-        switch ($env:NATIVE_LAYOUT) {
-          'standalone' {}
-          'split' {
-            $stage = '.temp/ci/rewrite/split'
-            $flavors = @('client', 'daemon')
-          }
+        $layouts = switch ($env:NATIVE_LAYOUT) {
+          'standalone' { 'standalone' }
+          'split' { 'split' }
+          'both' { 'standalone'; 'split' }
           default { throw 'Unknown Native AOT layout' }
         }
-        foreach ($flavor in $flavors) {
-          dotnet publish native/amail/amail.csproj -c Release -r $env:RID --self-contained -p:PublishAot=true -p:RestoreLockedMode=true "-p:AmailFlavor=$flavor" "-p:SqliteNativeLibrary=$sqlite" -o $publish
+        foreach ($layout in $layouts) {
+          $publish = ".temp/ci/rewrite/publish/$layout"
+          $stage = if ($layout -eq 'split') { '.temp/ci/rewrite/split' } else { '.temp/ci/rewrite/single' }
+          $flavors = if ($layout -eq 'split') { @('client', 'daemon') } else { @('standalone') }
+          foreach ($flavor in $flavors) {
+            dotnet publish native/amail/amail.csproj -c Release -r $env:RID --self-contained -p:PublishAot=true -p:RestoreLockedMode=true "-p:AmailFlavor=$flavor" "-p:SqliteNativeLibrary=$sqlite" -o $publish
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          python infra/rewrite/native_artifact.py stage $env:RID $publish $stage --layout $layout
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
-        python infra/rewrite/native_artifact.py stage $env:RID $publish $stage --layout $env:NATIVE_LAYOUT

@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "infra/release"))
 import check_ts_production as production
 from recover_bundle import validate
 from select_runtime import DEVICE_JOB, native_matrix, select
-from verify_published_assets import TARGETS
+from verify_published_assets import AssetError, TARGETS, expected_names, verify
 
 
 SOURCE = "a" * 40
@@ -67,6 +67,34 @@ class NativeReleaseTest(unittest.TestCase):
             subprocess.run([sys.executable, helper, "install", "linux-x64", "0.4.1", assets, installed],
                            check=True, timeout=15)
             self.assertEqual((installed / "amail").read_bytes(), (staged / "amail").read_bytes())
+
+    def test_published_native_bundle_requires_both_layouts(self) -> None:
+        legacy = expected_names("v0.4.0")
+        self.assertEqual(len(legacy), 6)
+        tag = "v0.4.1"
+        split = {f"amail-{tag}-split-{target}{suffix}" for target, suffix in TARGETS}
+        standalone = expected_names(tag, standalone_preview=True)
+        self.assertEqual(expected_names(tag), standalone | split)
+
+        with tempfile.TemporaryDirectory(dir=ROOT / ".temp") as folder:
+            directory = Path(folder)
+            manifest = directory / "SHA256SUMS"
+            for name in sorted(standalone | split):
+                (directory / name).write_bytes(name.encode("ascii"))
+            manifest.write_text("".join(f"{hashlib.sha256(name.encode('ascii')).hexdigest()}  {name}\n"
+                                        for name in sorted(standalone | split)), encoding="ascii")
+            self.assertEqual(verify(directory, tag, trusted_manifest=manifest), 11)
+            victim = sorted(split)[0]
+            (directory / victim).write_bytes(b"not the checked pair")
+            with self.assertRaisesRegex(AssetError, "hash mismatch"):
+                verify(directory, tag, trusted_manifest=manifest)
+            for name in split:
+                (directory / name).unlink()
+            manifest.write_text("".join(line for line in manifest.read_text(encoding="ascii").splitlines(True)
+                                        if line.split()[1] in standalone), encoding="ascii")
+            with self.assertRaisesRegex(AssetError, "asset names differ"):
+                verify(directory, tag, trusted_manifest=manifest)
+            self.assertEqual(verify(directory, tag, trusted_manifest=manifest, standalone_preview=True), 6)
 
     def test_native_recovery_requires_original_same_tag_staging_journey(self) -> None:
         tag, repo = "v0.4.1", "owner/repo"

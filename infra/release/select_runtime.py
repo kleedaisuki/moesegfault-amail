@@ -9,11 +9,10 @@ import tomllib
 from pathlib import Path
 from xml.etree import ElementTree
 
-from verify_published_assets import TARGETS
+from verify_published_assets import LAST_RUST, TARGETS
 
 
 ROOT = Path(__file__).resolve().parents[2]
-LAST_RUST = (0, 4, 0)
 DEVICE_JOB = "Verify new native device login on staging"
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 NATIVE_PLATFORMS = (

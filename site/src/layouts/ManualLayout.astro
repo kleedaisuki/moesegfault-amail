@@ -2,7 +2,7 @@
 import BaseLayout from './BaseLayout.astro';
 import '../styles/manual.css';
 import { candidateServiceNotice, releaseState } from '../releaseState';
-import { lastRustReleaseUrl, releaseDownloads, releaseNumber, releaseVersion, releaseTagUrl } from '../releaseDownloads.mjs';
+import { hasSplitDownloads, lastRustReleaseUrl, releaseDownloads, releaseNumber, releaseVersion, releaseTagUrl } from '../releaseDownloads.mjs';
 
 /** 中文：目录直接取 Astro 生成的标题锚点，避免手写目录漂移。 English: Derive the table of contents from generated heading anchors to prevent drift. */
 interface Heading { depth: number; slug: string; text: string }
@@ -18,7 +18,8 @@ const manualHtml = (await Astro.slots.render('default')).replaceAll('AMAIL_CURRE
     <article class="prose manual-prose">
       {releaseState === 'published' && <section aria-label={`${releaseVersion} 正式下载`}>
         <h2>下载 {releaseVersion}</h2>
-        <p>选择与你设备匹配的原生安装包，同时下载校验清单。解压前按下方步骤核对 SHA-256；Agent Skill 也需要校验。</p>
+        {hasSplitDownloads(releaseVersion) && <p>新安装优先选择包含 amail 与 amaild 的双程序包，并使用<a href={`https://github.com/kleedaisuki/moesegfault-amail/blob/${releaseVersion}/docs/split-install.md`}>同版本的安装和回滚指南</a>。单文件包保留用于既有安装。</p>}
+        <p>选择与你设备匹配的平台，同时下载校验清单。解压前核对 SHA-256；Agent Skill 也需要校验。</p>
         <aside id="macos-download-compatibility" aria-label="macOS 版本要求">
           <p>macOS 用户可先运行 <code>sw_vers -productVersion</code>。如果你准备安装 C# Native AOT 版，它要求 <strong>macOS 12 或更新版本</strong>。如果系统版本更低，请保留已能运行的 Rust 版，不要覆盖安装；需要重装时，可从 <a href={lastRustReleaseUrl}>最后的 Rust 版 v0.4.0</a> 下载对应芯片的安装包及同一版 <code>SHA256SUMS</code>。这不代表每个旧系统版本都已实测。</p>
         </aside>

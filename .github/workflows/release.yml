@@ -14,6 +14,10 @@ on:
         description: Assemble an unpublished Native AOT preview; the rewrite branch reuses reviewed archives
         type: boolean
         default: false
+      rehearse_native_release:
+        description: Build both Native AOT release layouts and verify them on staging without publishing
+        type: boolean
+        default: false
 
 env:
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -38,6 +42,8 @@ jobs:
       native_aot: ${{ steps.version.outputs.native_aot }}
       preview_native_aot: ${{ steps.version.outputs.preview_native_aot }}
       preview_reuse: ${{ steps.version.outputs.preview_reuse }}
+      rehearse_native_release: ${{ steps.version.outputs.rehearse_native_release }}
+      split_assets: ${{ steps.version.outputs.split_assets }}
       reuse_candidate: ${{ steps.candidate.outputs.reuse_candidate }}
       build_matrix: ${{ steps.native.outputs.build_matrix || steps.candidate.outputs.build_matrix }}
       focused_native: ${{ steps.patch.outputs.focused_native }}
@@ -61,9 +67,14 @@ jobs:
         env:
           RECOVER_RUN_ID: ${{ inputs.recover_run_id }}
           PREVIEW_NATIVE_AOT: ${{ inputs.preview_native_aot == true }}
+          REHEARSE_NATIVE_RELEASE: ${{ inputs.rehearse_native_release == true }}
         run: |
           preview=()
           preview_reuse=false
+          if [ "$REHEARSE_NATIVE_RELEASE" = true ]; then
+            test "$GITHUB_EVENT_NAME:$GITHUB_REF" = workflow_dispatch:refs/heads/codex/runtime-rewrite
+            test "$PREVIEW_NATIVE_AOT" = false && test -z "$RECOVER_RUN_ID" || exit 1
+          fi
           if [ "$PREVIEW_NATIVE_AOT" = true ]; then
             test -z "$RECOVER_RUN_ID"
             case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
@@ -98,13 +109,18 @@ jobs:
               fi
               ;;
             workflow_dispatch:refs/heads/codex/runtime-rewrite)
-              test "$preview_reuse" = true
+              test "$preview_reuse" = true || test "$REHEARSE_NATIVE_RELEASE:$native_aot" = true:true
               ;;
             *) echo '::error::Untrusted release source'; exit 1 ;;
           esac
+          split_assets=false
+          if [ "$native_aot:$PREVIEW_NATIVE_AOT" = true:false ]; then
+            split_assets=true
+          fi
           {
             printf 'tag=v%s\nrecover=%s\npublish=%s\nsource_sha=%s\n' "$version" "$recover" "$publish" "$source_sha"
             printf 'native_aot=%s\npreview_native_aot=%s\npreview_reuse=%s\n' "$native_aot" "$PREVIEW_NATIVE_AOT" "$preview_reuse"
+            printf 'split_assets=%s\nrehearse_native_release=%s\n' "$split_assets" "$REHEARSE_NATIVE_RELEASE"
           } >> "$GITHUB_OUTPUT"
       - name: Admit the reviewed native-only patch and compatible deployed runtime
         id: patch
@@ -139,6 +155,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
       RELEASE_BINARY_DIR: ${{ needs.preflight.outputs.native_aot == 'true' && '.temp/ci/rewrite/single' || 'target/release' }}
+      SPLIT_ARCHIVE: ${{ format('.temp/release-split/amail-{0}-split-{1}{2}', needs.preflight.outputs.tag, matrix.target, matrix.rid == 'win-x64' && '.zip' || '.tar.gz') }}
     permissions:
       contents: read
       id-token: write
@@ -193,6 +210,7 @@ jobs:
         uses: ./.github/actions/publish-native-aot
         with:
           rid: ${{ matrix.rid }}
+          layout: ${{ needs.preflight.outputs.split_assets == 'true' && 'both' || 'standalone' }}
       - name: Verify the shipped executable against the published Rust release
         if: needs.preflight.outputs.native_aot == 'true'
         shell: bash
@@ -204,6 +222,24 @@ jobs:
           python infra/rewrite/cli_contract.py --reference "$reference" --candidate "$RELEASE_BINARY_DIR/$EXE" \
             --candidate-version "${RELEASE_TAG#v}"
           python scripts/v030_profile_journey.py --binary "$RELEASE_BINARY_DIR/$EXE"
+      - name: Verify the shipped split pair against the published Rust release
+        if: needs.preflight.outputs.split_assets == 'true'
+        shell: bash
+        env:
+          RID: ${{ matrix.rid }}
+          EXE: amail${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: |
+          reference=$(python infra/rewrite/reference.py "$RID")
+          candidate=".temp/ci/rewrite/split/$EXE"
+          python infra/rewrite/cli_contract.py --reference "$reference" --candidate "$candidate" \
+            --candidate-version "${RELEASE_TAG#v}" --split
+          python scripts/v030_profile_journey.py --binary "$candidate"
+          python -m infra.rewrite.native_artifact package "$RID" "${RELEASE_TAG#v}" \
+            .temp/ci/rewrite/split .temp/release-split --layout split
+          if [ "$RID" = win-x64 ]; then
+            python -m infra.rewrite.split_install_contract --version "${RELEASE_TAG#v}" \
+              --assets .temp/release-split --reference "$reference"
+          fi
       - name: Check the newly built platform binary version
         shell: bash
         run: test "$("$RELEASE_BINARY_DIR/amail${{ runner.os == 'Windows' && '.exe' || '' }}" --version)" = "amail ${RELEASE_TAG#v}"
@@ -226,11 +262,25 @@ jobs:
         uses: actions/attest@v4
         with:
           subject-path: amail-${{ needs.preflight.outputs.tag }}-${{ matrix.target }}.*
+      - name: Attest split release archive
+        if: needs.preflight.outputs.split_assets == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ env.SPLIT_ARCHIVE }}
       - name: Upload release archive
         uses: actions/upload-artifact@v4
         with:
           name: amail-${{ matrix.target }}
           path: amail-${{ needs.preflight.outputs.tag }}-${{ matrix.target }}.*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload split release archive
+        if: needs.preflight.outputs.split_assets == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: amail-split-${{ matrix.target }}
+          path: ${{ env.SPLIT_ARCHIVE }}
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
 
@@ -346,10 +396,10 @@ jobs:
     if: >-
       always() && !cancelled() && needs.preflight.result == 'success' &&
       (needs.preflight.outputs.acceptance_kind == 'device-code' || needs.preflight.outputs.acceptance_kind == 'native-aot') &&
-      needs.preflight.outputs.publish == 'true' &&
+      (needs.preflight.outputs.publish == 'true' || needs.preflight.outputs.rehearse_native_release == 'true') &&
       needs.preflight.outputs.recover != 'true' && needs.build.result == 'success'
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     environment: staging
     concurrency:
       group: amail-staging-graph-writer
@@ -376,6 +426,20 @@ jobs:
         run: |
           $archive = Join-Path $env:GITHUB_WORKSPACE ".temp/device-cli/amail-$($env:RELEASE_TAG)-x86_64-pc-windows-msvc.zip"
           Expand-Archive -LiteralPath $archive -DestinationPath .temp/device-cli
+      - name: Download this run's separate Windows pair
+        if: needs.preflight.outputs.split_assets == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: amail-split-x86_64-pc-windows-msvc
+          path: .temp/device-cli-split-archive
+      - name: Restore the exact release pair without rebuilding
+        if: needs.preflight.outputs.split_assets == 'true'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          $archive = Join-Path $env:GITHUB_WORKSPACE ".temp/device-cli-split-archive/amail-$($env:RELEASE_TAG)-split-x86_64-pc-windows-msvc.zip"
+          Expand-Archive -LiteralPath $archive -DestinationPath .temp/device-cli-split
       - name: Install only the isolated browser adapter
         shell: bash
         run: |
@@ -391,6 +455,18 @@ jobs:
           --binary .temp/device-cli/amail.exe
           --browser-module .temp/device-browser/node_modules/playwright/index.mjs
           --output .temp/device-release-evidence
+      - name: Sign in and deny using the exact split Windows pair
+        if: needs.preflight.outputs.split_assets == 'true'
+        shell: bash
+        env:
+          STAGING_E2E_USERNAME: ${{ secrets.STAGING_E2E_USERNAME }}
+          STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
+        run: >-
+          node scripts/staging_device_journey.mjs
+          --binary .temp/device-cli-split/amail.exe
+          --daemon .temp/device-cli-split/amaild.exe
+          --browser-module .temp/device-browser/node_modules/playwright/index.mjs
+          --output .temp/device-release-split-evidence
       - name: Retain actual release-binary acceptance after successful cleanup
         uses: actions/upload-artifact@v4
         with:
@@ -399,12 +475,23 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
+      - name: Retain same-run split device acceptance and executable hashes
+        if: needs.preflight.outputs.split_assets == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: split-device-staging-acceptance-${{ github.run_id }}
+          path: .temp/device-release-split-evidence/acceptance.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
       - name: Retain redacted staging failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: device-staging-diagnostic-${{ github.run_id }}
-          path: .temp/device-release-evidence/failure.json
+          path: |
+            .temp/device-release-evidence/failure.json
+            .temp/device-release-split-evidence/failure.json
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
@@ -486,7 +573,6 @@ jobs:
           fetch-depth: ${{ needs.preflight.outputs.preview_reuse == 'true' && '0' || '1' }}
           persist-credentials: false
       - uses: actions/setup-python@v5
-        if: needs.preflight.outputs.preview_reuse == 'true'
         with:
           python-version: '3.12'
       - name: Admit the original successful native and staging runs
@@ -538,8 +624,17 @@ jobs:
         run: |
           cd dist
           find . -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 6
           sha256sum --check SHA256SUMS
+      - name: Check the exact release asset names and bytes
+        if: needs.preflight.outputs.preview_reuse != 'true'
+        shell: bash
+        env:
+          PREVIEW_NATIVE_AOT: ${{ needs.preflight.outputs.preview_native_aot }}
+        run: |
+          preview=()
+          if [ "$PREVIEW_NATIVE_AOT" = true ]; then preview=(--standalone-preview); fi
+          python infra/release/verify_published_assets.py dist "$RELEASE_TAG" \
+            --trusted-manifest dist/SHA256SUMS "${preview[@]}"
       - name: Upload verified bundle for dry-run inspection or publishing
         uses: actions/upload-artifact@v4
         with:

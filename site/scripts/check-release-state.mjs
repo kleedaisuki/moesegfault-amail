@@ -20,7 +20,7 @@ export function checkPublishedRelease(release) {
   const expected = new Set(releaseDownloads.map((asset) => asset.name));
   if (!Array.isArray(release.assets) || release.assets.length !== expected.size ||
       release.assets.some((asset) => !expected.has(asset.name))) {
-    throw new Error('Published Release asset inventory differs from the exact seven public assets');
+    throw new Error('Published Release asset inventory differs from the exact current-version public assets');
   }
   for (const asset of releaseDownloads) {
     const matching = release.assets.filter((item) => item.name === asset.name);

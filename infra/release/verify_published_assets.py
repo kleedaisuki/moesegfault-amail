@@ -15,7 +15,8 @@ import subprocess
 import sys
 
 
-TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\Z")
+TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-[0-9A-Za-z.-]+)?\Z")
+LAST_RUST = (0, 4, 0)
 CHECKSUM = re.compile(rb"([0-9a-f]{64})  ([A-Za-z0-9_.-]+)\Z")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 SOURCE_DIGEST = re.compile(r"[0-9a-f]{40}\Z")
@@ -32,18 +33,20 @@ class AssetError(Exception):
     """A released bundle violates the exact name or byte-integrity contract."""
 
 
-def expected_names(tag: str) -> set[str]:
-    """Return the five native archives and the agent skill for one safe tag."""
+def expected_names(tag: str, *, standalone_preview: bool = False) -> set[str]:
+    """Preserve standalone names and require the paired layout on Native AOT releases."""
 
-    if not TAG.fullmatch(tag):
+    if (match := TAG.fullmatch(tag)) is None:
         raise AssetError("invalid release tag")
-    return {f"amail-{tag}-{target}{suffix}" for target, suffix in TARGETS} | {
-        f"amail-agent-skill-{tag}.zip"
-    }
+    layouts = ("",)
+    if not standalone_preview and tuple(map(int, match.groups())) > LAST_RUST:
+        layouts += ("split-",)
+    return {f"amail-{tag}-{layout}{target}{suffix}" for layout in layouts for target, suffix in TARGETS} | {
+        f"amail-agent-skill-{tag}.zip"}
 
 
 def parse_checksums(raw: bytes, names: set[str]) -> dict[str, str]:
-    """Accept only canonical GNU sha256sum lines for the expected six assets."""
+    """Accept only canonical GNU sha256sum lines for the exact expected assets."""
 
     if not raw or len(raw) > 8192 or not raw.endswith(b"\n"):
         raise AssetError("invalid checksum manifest")
@@ -68,14 +71,17 @@ def verify(
     trusted_manifest: pathlib.Path | None = None,
     repository: str | None = None,
     source_digest: str | None = None,
-) -> None:
+    standalone_preview: bool = False,
+) -> int:
     """Check bytes against a same-run manifest or tagged-source attestations."""
 
-    names = expected_names(tag)
+    names = expected_names(tag, standalone_preview=standalone_preview)
     if (repository is None) != (source_digest is None):
         raise AssetError("incomplete attestation source")
     if (trusted_manifest is None) == (repository is None):
         raise AssetError("exactly one release provenance mode is required")
+    if standalone_preview and repository is not None:
+        raise AssetError("standalone previews cannot establish tagged release provenance")
     if repository is not None and not REPOSITORY.fullmatch(repository):
         raise AssetError("invalid attestation repository")
     if source_digest is not None and not SOURCE_DIGEST.fullmatch(source_digest):
@@ -111,6 +117,7 @@ def verify(
             )
             if result.returncode != 0:
                 raise AssetError("published release asset attestation failed")
+    return len(names)
 
 
 def main() -> int:
@@ -122,19 +129,21 @@ def main() -> int:
     parser.add_argument("--trusted-manifest", type=pathlib.Path)
     parser.add_argument("--repo")
     parser.add_argument("--source-digest")
+    parser.add_argument("--standalone-preview", action="store_true")
     args = parser.parse_args()
     try:
-        verify(
+        count = verify(
             args.directory, args.tag,
             trusted_manifest=args.trusted_manifest,
             repository=args.repo,
             source_digest=args.source_digest,
+            standalone_preview=args.standalone_preview,
         )
     except (AssetError, OSError) as error:
         reason = "io" if isinstance(error, OSError) else "contract"
         print(f"release_asset_integrity=failed reason={reason}", file=sys.stderr)
         return 1
-    print("release_asset_integrity=verified count=6")
+    print(f"release_asset_integrity=verified count={count}")
     return 0
 
 

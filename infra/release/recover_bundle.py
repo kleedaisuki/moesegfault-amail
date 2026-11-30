@@ -65,9 +65,11 @@ def published_release_exists(repository: str, tag: str) -> bool:
     if not isinstance(release, dict) or release.get("tag_name") != tag or release.get("draft") is not False or release.get("prerelease") is not False:
         raise ValueError("release metadata mismatch")
     assets = release.get("assets")
-    if not isinstance(assets, list) or len(assets) != 7 or any(not isinstance(asset, dict) or not isinstance(asset.get("name"), str) for asset in assets):
+    names = expected_names(tag) | {"SHA256SUMS"}
+    if (not isinstance(assets, list) or len(assets) != len(names)
+        or any(not isinstance(asset, dict) or not isinstance(asset.get("name"), str) for asset in assets)):
         raise ValueError("release assets malformed")
-    if {asset["name"] for asset in assets} != expected_names(tag) | {"SHA256SUMS"}:
+    if {asset["name"] for asset in assets} != names:
         raise ValueError("release asset names mismatch")
     return True
 

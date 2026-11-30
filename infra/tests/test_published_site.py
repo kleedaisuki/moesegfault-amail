@@ -56,6 +56,20 @@ class PublishedSiteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 site.check_page("manual", changed, TAG)
 
+    def test_native_downloads_require_both_layouts(self) -> None:
+        """The additive Native AOT release keeps every standalone and pair link."""
+        native_tag = "v0.4.1"
+        with patch(__name__ + ".TAG", native_tag):
+            html = self.page("manual")
+        names = site.expected_names(native_tag)
+        self.assertEqual(len(names), 11)
+        self.assertEqual(len(site.expected_names("v0.4.0")), 6)
+        site.check_page("manual", html, native_tag)
+        for name in names:
+            with self.subTest(asset=name), self.assertRaises(ValueError):
+                site.check_page("manual", html.replace(f'href="{site.RELEASES}/download/{native_tag}/{name}"',
+                                                       'href="#missing"'), native_tag)
+
     def test_actual_headers_reject_stale_or_transformed(self):
         """Exact HTTP status, MIME and single source header are mandatory."""
         header = self.headers()
