@@ -284,11 +284,18 @@ def main() -> None:
     parser.add_argument("--reference", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--candidate-version", default="0.4.0")
+    parser.add_argument("--split", action="store_true", help="also verify the adjacent amaild installation")
     args = parser.parse_args()
     scratch = ROOT / ".temp" / "ci" / "rewrite"
     scratch.mkdir(parents=True, exist_ok=True)
     old_exe = args.reference.resolve(strict=True)
     new_exe = args.candidate.resolve(strict=True)
+    if args.split:
+        if __package__:
+            from .split_contract import verify
+        else:
+            from split_contract import verify
+        verify(new_exe, args.candidate_version, scratch)
     with tempfile.TemporaryDirectory(prefix="config-", dir=scratch) as directory:
         home = Path(directory)
         compare_config_read(Cli(old_exe, home), Cli(new_exe, home))
