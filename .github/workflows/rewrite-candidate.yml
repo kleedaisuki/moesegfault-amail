@@ -8,24 +8,38 @@ on:
       - 'native/amail/**'
       - 'workers/ts/**'
       - 'workers/deployment/**'
-      - 'infra/rewrite/**'
+      - 'infra/rewrite/cli_contract.py'
+      - 'infra/rewrite/combined.py'
+      - 'infra/rewrite/native_artifact.py'
+      - 'infra/rewrite/reference.py'
+      - 'infra/rewrite/tls_fixture.py'
+      - 'infra/rewrite/worker_artifact.py'
       - 'infra/tests/worker-boundary/**'
       - 'scripts/v030_profile_journey.py'
       - 'scripts/approval_journey.mjs'
       - 'scripts/device_journey.mjs'
       - '.github/workflows/rewrite-candidate.yml'
+      - '.github/actions/publish-native-aot/**'
+      - 'infra/release/select_runtime.py'
   pull_request:
     paths:
       - 'global.json'
       - 'native/amail/**'
       - 'workers/ts/**'
       - 'workers/deployment/**'
-      - 'infra/rewrite/**'
+      - 'infra/rewrite/cli_contract.py'
+      - 'infra/rewrite/combined.py'
+      - 'infra/rewrite/native_artifact.py'
+      - 'infra/rewrite/reference.py'
+      - 'infra/rewrite/tls_fixture.py'
+      - 'infra/rewrite/worker_artifact.py'
       - 'infra/tests/worker-boundary/**'
       - 'scripts/v030_profile_journey.py'
       - 'scripts/approval_journey.mjs'
       - 'scripts/device_journey.mjs'
       - '.github/workflows/rewrite-candidate.yml'
+      - '.github/actions/publish-native-aot/**'
+      - 'infra/release/select_runtime.py'
   workflow_dispatch:
     inputs:
       staging:
@@ -83,46 +97,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/publish-native-aot
         with:
-          python-version: '3.12'
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.404'
-      - name: Expose the Windows native compiler
-        if: runner.os == 'Windows'
-        shell: pwsh
+          rid: ${{ matrix.rid }}
+      - name: Read the locked CLI and release version
+        id: version
+        shell: bash
         run: |
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-          $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $installation) { throw 'MSVC toolchain missing' }
-          $cmd = Join-Path $installation 'Common7/Tools/VsDevCmd.bat'
-          New-Item -ItemType Directory -Force '.temp/ci/rewrite' | Out-Null
-          $init = Join-Path '.temp/ci/rewrite' 'setup-vs.cmd'
-          @('@echo off', "call `"$cmd`" -arch=x64 -host_arch=x64", 'if errorlevel 1 exit /b %errorlevel%', 'set') |
-            Set-Content -Path $init -Encoding ascii
-          $variables = & cmd.exe /d /c $init
-          if ($LASTEXITCODE -ne 0) { throw 'MSVC toolchain initialization failed' }
-          $variables | Where-Object { $_ -match '^(PATH|LIB|LIBPATH|INCLUDE)=' } |
-            Add-Content -Path $env:GITHUB_ENV -Encoding utf8
-      - name: Compile SQLite and publish the native executable
-        shell: pwsh
-        run: |
-          [string[]]$build = python native/amail/build_sqlite.py --rid $env:RID --out .temp/ci/rewrite/sqlite
-          if ($LASTEXITCODE -ne 0 -or -not $build) { throw 'Static SQLite build failed' }
-          $sqlite = $build[-1]
-          if (-not (Test-Path -LiteralPath $sqlite -PathType Leaf)) { throw 'Missing static SQLite archive' }
-          dotnet publish native/amail/amail.csproj -c Release -r $env:RID --self-contained -p:PublishAot=true -p:RestoreLockedMode=true "-p:SqliteNativeLibrary=$sqlite" -o .temp/ci/rewrite/publish
+          selected=$(python infra/release/select_runtime.py version --preview-native-aot)
+          read -r version native <<< "$selected"
+          test "$native" = true
+          echo "value=$version" >> "$GITHUB_OUTPUT"
       - name: Verify the exact shipped executable without adjacent libraries
         shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
         run: |
-          python infra/rewrite/native_artifact.py stage $env:RID .temp/ci/rewrite/publish .temp/ci/rewrite/single
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $reference = python infra/rewrite/reference.py $env:RID
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $executable = if ($IsWindows) { 'amail.exe' } else { 'amail' }
           $candidate = Join-Path '.temp/ci/rewrite/single' $executable
-          python infra/rewrite/cli_contract.py --reference "$reference" --candidate "$candidate"
+          python infra/rewrite/cli_contract.py --reference "$reference" --candidate "$candidate" --candidate-version $env:VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/v030_profile_journey.py --binary "$candidate"
       - uses: actions/setup-node@v4
@@ -149,7 +144,9 @@ jobs:
             --output .temp/ci/rewrite/device
       - name: Package the inspected binary with the existing download layout
         shell: pwsh
-        run: python infra/rewrite/native_artifact.py package $env:RID 0.4.0 .temp/ci/rewrite/single .temp/ci/rewrite/assets
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: python infra/rewrite/native_artifact.py package $env:RID $env:VERSION .temp/ci/rewrite/single .temp/ci/rewrite/assets
       - uses: actions/upload-artifact@v4
         with:
           name: amail-native-aot-candidate-${{ matrix.rid }}-${{ github.sha }}
@@ -256,7 +253,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends gnome-keyring
           pnpm -C workers/ts install --frozen-lockfile
           python infra/rewrite/worker_artifact.py verify
-          python infra/rewrite/native_artifact.py install linux-x64 0.4.0 .temp/ci/rewrite/linux-candidate .temp/ci/rewrite/installed-linux
+          selected=$(python infra/release/select_runtime.py version --preview-native-aot)
+          read -r version native <<< "$selected"
+          test "$native" = true
+          python infra/rewrite/native_artifact.py install linux-x64 "$version" .temp/ci/rewrite/linux-candidate .temp/ci/rewrite/installed-linux
           python infra/rewrite/combined.py --binary .temp/ci/rewrite/installed-linux/amail \
             --worker .temp/ci/rewrite/workers/api.mjs --migrations .temp/ci/rewrite/workers/mail-migrations
       - name: Show bounded synthetic fixture diagnostics
@@ -455,7 +455,13 @@ jobs:
       - name: Install the exact Windows package and browser fixture
         shell: bash
         run: |
-          python infra/rewrite/native_artifact.py install win-x64 0.4.0 .temp/ci/rewrite/installation .temp/ci/rewrite/installed-windows
+          version=0.4.0
+          if [ "$AMAIL_REWRITE_STAGING_MODE" = replace ]; then
+            selected=$(python infra/release/select_runtime.py version --preview-native-aot)
+            read -r version native <<< "$selected"
+            test "$native" = true
+          fi
+          python infra/rewrite/native_artifact.py install win-x64 "$version" .temp/ci/rewrite/installation .temp/ci/rewrite/installed-windows
           tools=.temp/ci/rewrite/browser
           npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --package-lock=false playwright@1.51.1
           node "$tools/node_modules/playwright/cli.js" install chromium
