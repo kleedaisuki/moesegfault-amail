@@ -366,6 +366,35 @@ rebuilding or replaying mail. The
 has those five unchanged archives, their checksums and paired executable
 provenance. Production and the public Release were untouched.
 
+The standalone [0.4.1 candidate](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46492453372)
+passed all five native platforms, combined HTTPS and real Windows device
+login and cleanup. The corresponding
+[unpublished release preview](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46493525259/artifacts/15412788982)
+passed all six checksum entries; its five native archives match the producer
+byte for byte. It was tested against the then-serving TypeScript bundle and
+does not attest any future Worker change. The Astro candidate site and a
+simulated published render both passed the 0.4.1 gate, including exact asset
+names and the retained v0.4.0 Rust fallback. Public v0.4.0 is unchanged.
+
+The 0.4.1 C# candidate also restores unordered-list text previously dropped
+when HTML generators wrap or embed list content without a direct `li`.
+Fifteen actual draft ZIP fixtures compare exact text and untouched HTML with
+the public Rust binary. Ordered lists retain their different direct-item
+rule. This does not resolve an independent whitespace-only linked-text
+difference (Rust `AB`, C# `A B` around such an empty anchor).
+
+The separate TypeScript search correction matches the pinned legacy
+[`regex-syntax` semantics](https://docs.rs/crate/regex-syntax/0.8.11) for
+padded counted repetitions, spaced lazy suffixes in extended mode, and
+braced Unicode scalars with Unicode character classes disabled. Before the
+fix, the checked Worker rejected two accepted queries and returned an extra
+hit for the third. The corrected Workerd HTTP API matched the archived
+Rust result codes and exact hit IDs in all seven queries, including the
+three upcoming live SMTP search cases. A direct engine comparison matched
+23,040 counted-grammar and 1,288 curated syntax trials. Type checking and
+the 16 Worker component tests passed. This is separate from the preceding
+0.4.1 native preview and does not attest deployment.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)
