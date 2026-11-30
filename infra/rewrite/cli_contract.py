@@ -567,6 +567,15 @@ def compare_home_traversal(old: Path, new: Path, scratch: Path) -> None:
         request = prefix / ".." / "state"
         assert json.loads(cli.run("daemon", "status", settings={"AMAIL_HOME": str(request)}).stdout) == {"running": False}
         assert prefix.is_dir() and (base / "state/bin").is_dir()
+        parent = base / "searchable"
+        (parent / "child").mkdir(parents=True)
+        parent.chmod(0o300)
+        try:
+            request = parent / "child" / ".." / "state"
+            assert json.loads(cli.run("daemon", "status", settings={"AMAIL_HOME": str(request)}).stdout) == {"running": False}
+            assert (parent / "state/bin").is_dir()
+        finally:
+            parent.chmod(0o700)
     print("PASS physical parent traversal preserves profile handoff, archive bytes and reported path spelling")
 
 

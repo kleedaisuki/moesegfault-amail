@@ -111,12 +111,10 @@ internal static partial class UnixPath
 
     private static unsafe bool NativeDirectoryExists(string path)
     {
+        const int fileTypeMask = 0xf000, directoryType = 0x4000;
         byte[] bytes = Encode(path);
-        int fd;
-        fixed (byte* value = bytes) fd = Open(value, CloseOnExec | DirectoryFlag);
-        if (fd < 0) return false;
-        using var handle = new SafeFileHandle(fd, ownsHandle: true);
-        return true;
+        fixed (byte* value = bytes)
+            return Stat(value, out var status) == 0 && (status.Mode & fileTypeMask) == directoryType;
     }
 
     private static unsafe void CreateNativeDirectory(string path, bool recursive, bool privateDirectory)
@@ -294,9 +292,20 @@ internal static partial class UnixPath
 
     // https://github.com/dotnet/runtime/blob/v10.0.15/src/native/libs/System.Native/pal_io.h
     [StructLayout(LayoutKind.Sequential)]
+    private struct FileStatus
+    {
+        internal int Flags, Mode;
+        internal uint Uid, Gid;
+        internal long Size, ATime, ATimeNsec, MTime, MTimeNsec, CTime, CTimeNsec;
+        internal long BirthTime, BirthTimeNsec, Dev, RDev, Ino;
+        internal uint UserFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private unsafe struct DirEntry { internal byte* Name; internal int Length; internal int Type; }
 
     [LibraryImport("libc", EntryPoint = "open", SetLastError = true)] private static unsafe partial int Open(byte* path, int flags);
+    [LibraryImport("System.Native", EntryPoint = "SystemNative_Stat", SetLastError = true)] private static unsafe partial int Stat(byte* path, out FileStatus status);
     [LibraryImport("System.Native", EntryPoint = "SystemNative_Open", SetLastError = true)] private static unsafe partial nint OpenWithMode(byte* path, int flags, int mode);
     [LibraryImport("libc", EntryPoint = "access", SetLastError = true)] private static unsafe partial int Access(byte* path, int mode);
     [LibraryImport("libc", EntryPoint = "mkdir", SetLastError = true)] private static unsafe partial int Mkdir(byte* path, int mode);
