@@ -81,6 +81,29 @@ derived from the checked artifacts and real staging receipts. It does not
 read, upload, or activate production, and does not authorize creating a
 serving receipt.
 
+The [production Mail cutover workflow](../.github/workflows/rewrite-production.yml)
+is manual, first-attempt only, and uses the protected `production` environment
+on trusted `main` and the existing production graph writer lock. When separately
+authorized, inspect with `mode=inspect` and `confirm=INSPECT_TYPESCRIPT_PRODUCTION`;
+review the predecessor checksum and version IDs from its journal. Apply accepts
+that exact freshly reviewed checksum, `mode=apply`,
+`confirm=APPLY_TYPESCRIPT_PRODUCTION`, and
+`freeze=FREEZE_PRODUCTION_GRAPH_WRITERS`. It replaces only existing Mail Worker
+versions, never the D1/R2 stores, migrations, public policy, Cron, Queue,
+direct-forward routes, or independent role monitor. It does not publish a tag
+or change the site. No staging or source-only workflow can invoke it.
+
+Before activation it uploads all candidates without serving them and checks
+module bytes and inherited runtime bindings. Activation follows the named
+order in the plan; a failed or missing acknowledgement stops the run without
+retry or rollback. Consult the `deployment_requested` or `upload_requested`
+journal row and independently read the exact target before any subsequent
+write. An unchanged read just after timeout does not establish that a delayed
+operation cannot take effect. A completed run retains a separate serving
+receipt for review and release admission; branch pushes never adopt it.
+The artifact's producer commit must remain an ancestor of trusted `main`;
+if repository integration rewrites that commit, re-admit a reachable producer.
+
 ### Missing-only semantic resumption — backend correction
 
 Staging has schema 0019 and the corrected API/maintenance installed; real-user

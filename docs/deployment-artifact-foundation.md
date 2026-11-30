@@ -174,7 +174,9 @@ python -m infra.rewrite.production_plan \
 The trusted live predecessor is still needed: verify serving versions,
 binding targets, schema, Queue producers/consumers, Cron, routes, visibility,
 capture settings and current outbound policy before any upload. Keep exact
-predecessor versions for rollback. Cloudflare [separates version upload from
+predecessor versions for rollback. The manual [cutover lane](operations.md#runtime-rewrite--c-native-aot-and-typescript)
+compares a fresh production observation with the reviewed predecessor
+checksum. Cloudflare [separates version upload from
 deployment](https://developers.cloudflare.com/workers/versions-and-deployments/);
 only a complete independent serving readback can create the release receipt.
 Retain shared storage and journals; independent Worker rollout can temporarily

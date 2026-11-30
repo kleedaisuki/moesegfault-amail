@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 import hashlib
 from http.client import HTTPException
@@ -129,6 +130,8 @@ def read_json(
 @dataclass(frozen=True)
 class Cloudflare:
     token: str = field(repr=False)
+    scripts: Mapping[str, str] = field(default_factory=lambda: SCRIPTS, repr=False)
+    realm: str = "staging"
 
     def envelope(
         self, path: str, body: dict[str, Any] | None = None, *, method: str | None = None
@@ -148,7 +151,7 @@ class Cloudflare:
         return result
 
     def script(self, role: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        return self.request(f"workers/scripts/{SCRIPTS[role]}/{path}", body)
+        return self.request(f"workers/scripts/{self.scripts[role]}/{path}", body)
 
     def version(self, role: str, version: str) -> dict[str, Any]:
         return self.script(role, f"versions/{version}")
@@ -156,18 +159,18 @@ class Cloudflare:
     def upload(self, role: str, body: dict[str, Any]) -> str:
         # The stable Script upload API can only inherit from the latest upload,
         # which need not be the live predecessor. This API accepts its exact ID.
-        response = self.request(f"workers/workers/{SCRIPTS[role]}/versions?deploy=false", body)
+        response = self.request(f"workers/workers/{self.scripts[role]}/versions?deploy=false", body)
         return uuid(response.get("id"))
 
     def uploaded_module(self, role: str, version: str) -> dict[str, Any]:
-        return self.request(f"workers/workers/{SCRIPTS[role]}/versions/{version}?include=modules")
+        return self.request(f"workers/workers/{self.scripts[role]}/versions/{version}?include=modules")
 
     def version_metadata(self, role: str, version: str) -> dict[str, Any]:
-        return self.request(f"workers/workers/{SCRIPTS[role]}/versions/{version}")
+        return self.request(f"workers/workers/{self.scripts[role]}/versions/{version}")
 
     def deploy(self, role: str, version: str, run_id: str) -> "Pin":
         body = {"strategy": "percentage", "versions": [{"version_id": version, "percentage": 100}],
-                "annotations": {"workers/message": f"amail TypeScript staging run {run_id}"}}
+                "annotations": {"workers/message": f"amail TypeScript {self.realm} run {run_id}"}}
         # The POST acknowledgment can omit strategy/versions. Its ID identifies
         # the request; the serving GET must attest that ID and the requested pin.
         result = self.script(role, "deployments", body)
@@ -227,14 +230,15 @@ def binding_rows(version: dict[str, Any], catalog: list[dict[str, Any]]) -> dict
     return rows
 
 
-def queue_id(catalog: list[dict[str, Any]], name: str) -> str:
+def queue_id(catalog: list[dict[str, Any]], name: str, *, realm: str = "staging") -> str:
     row = exact_queue(catalog, name)
-    if row is None or not name.endswith("-staging"):
-        raise StageError("staging_queue_unverified")
+    if row is None or name.endswith("-staging") != (realm == "staging"):
+        raise StageError(f"{realm}_queue_unverified")
     return row["queue_id"]
 
 
-def check_bindings(role: Role, rows: dict[str, dict[str, Any]], catalog: list[dict[str, Any]]) -> None:
+def check_bindings(role: Role, rows: dict[str, dict[str, Any]], catalog: list[dict[str, Any]],
+                   *, realm: str = "staging") -> None:
     config = role.config
     expected = {key: {"type": "plain_text", "text": value} for key, value in config.get("vars", {}).items()}
     for item in config.get("d1_databases", []):
@@ -253,7 +257,7 @@ def check_bindings(role: Role, rows: dict[str, dict[str, Any]], catalog: list[di
             # This independently operated Worker may be detached. Preserve that
             # state rather than joining the Mail trace producer pair during rollout.
             continue
-        expected[item["binding"]] = {"type": "queue", "queue_id": queue_id(catalog, item["queue"])}
+        expected[item["binding"]] = {"type": "queue", "queue_id": queue_id(catalog, item["queue"], realm=realm)}
     for secret in SECRETS.get(role.name, set()):
         expected[secret] = {"type": "secret_text"}
     if role.name == "role-monitor" and "ROLE_TEST_FAULT" in rows:
@@ -270,7 +274,7 @@ def check_bindings(role: Role, rows: dict[str, dict[str, Any]], catalog: list[di
 
 def check_version(
     role: Role, version: dict[str, Any], version_id: str, catalog: list[dict[str, Any]],
-    *, predecessor: bool = False,
+    *, predecessor: bool = False, realm: str = "staging",
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     resources = version["resources"]
     script = resources["script"]
@@ -280,7 +284,7 @@ def check_version(
     event_handlers = {"fetch", "email", "scheduled", "queue", "tail", "trace", "test"}
     # workers-rs's wasm-bindgen adapter exported SDK data wrappers along with
     # the default Worker. These classes are not application event handlers.
-    legacy_helpers = (predecessor and PERIPHERAL_PREDECESSORS.get(role.name) == version_id
+    legacy_helpers = (predecessor and (realm == "production" or PERIPHERAL_PREDECESSORS.get(role.name) == version_id)
                       and isinstance(named, list) and all(
                           isinstance(row, dict) and isinstance(row.get("name"), str)
                           and row["name"] in LEGACY_BINDGEN_EXPORTS
@@ -307,13 +311,13 @@ def check_version(
             or runtime.get("migration_tag")):
         raise StageError("version_runtime_unreviewed")
     bindings = binding_rows(version, catalog)
-    check_bindings(role, bindings, catalog)
+    check_bindings(role, bindings, catalog, realm=realm)
     return bindings, runtime
 
 
 def upload_body(
     role: Role, previous: Pin, bindings: dict[str, dict[str, Any]], runtime: dict[str, Any],
-    module: bytes, source: dict[str, str],
+    module: bytes, source: dict[str, str], *, realm: str = "staging",
 ) -> dict[str, Any]:
     inherited = [
         {"name": name, "type": "inherit", "version_id": previous.version_id}
@@ -328,7 +332,7 @@ def upload_body(
         "compatibility_date": role.compatibility_date,
         "compatibility_flags": list(role.compatibility_flags),
         "annotations": {"workers/tag": f"rewrite-{source['source_sha']}",
-                        "workers/message": f"amail TypeScript staging run {source['run_id']}"},
+                        "workers/message": f"amail TypeScript {realm} run {source['run_id']}"},
         **{key: runtime[key] for key in ("limits", "usage_model", "placement") if runtime.get(key) is not None},
     }
 

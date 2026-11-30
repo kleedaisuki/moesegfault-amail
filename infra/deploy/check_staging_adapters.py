@@ -7,6 +7,7 @@ HTTP probe, dequeue, replay or production selection is available.
 from __future__ import annotations
 
 import argparse
+from fnmatch import fnmatchcase
 import json
 import os
 import re
@@ -233,7 +234,8 @@ def serving(account: str, token: str, pins: dict[str, str]) -> dict:
     return result
 
 
-def private_surfaces(account: str, token: str, names: set[str] | None = None) -> None:
+def private_surfaces(account: str, token: str, names: set[str] | None = None, *,
+                     custom_only: tuple[str, str] | None = None) -> None:
     """Exclude adapter workers.dev, previews, custom domains and all zone routes."""
     names = {INGRESS, EVENTS_WORKER} if names is None else names
     if any(row["service"] in names for row in isolation.worker_domains(account, token)):
@@ -241,6 +243,7 @@ def private_surfaces(account: str, token: str, names: set[str] | None = None) ->
     zones = isolation.inventory(token, f"/zones?account.id={account}&type=full,partial,secondary,internal")
     if not zones or len(zones) > 20:
         raise ValueError("adapter_zones_unverified")
+    reserved = names if custom_only is None else names | {custom_only[0]}
     for zone in zones:
         if not isinstance(zone.get("account"), dict) or zone["account"].get("id") != account:
             raise ValueError("adapter_zones_unverified")
@@ -251,8 +254,12 @@ def private_surfaces(account: str, token: str, names: set[str] | None = None) ->
                     and ACCOUNT.fullmatch(row["id"]) and isinstance(row.get("pattern"), str)
                     and (row.get("script") is None or isinstance(row["script"], str)) for row in rows)
                 or len({row["id"] for row in rows}) != len(rows)
-                or any(row.get("script") in names for row in rows)):
+                or any(row.get("script") in reserved for row in rows)):
             raise ValueError("adapter_public_surface_unverified")
+        if custom_only is not None and any(fnmatchcase(
+                custom_only[1], row["pattern"].removeprefix("https://").removeprefix("http://").split("/", 1)[0],
+        ) for row in rows):
+            raise ValueError("adapter_public_domain_shadowed")
 
 
 def lifecycle_snapshot(account: str, token: str, *, realm: str = "staging", temporary: bool = True) -> dict:

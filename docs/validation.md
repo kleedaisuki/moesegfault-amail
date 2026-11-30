@@ -202,6 +202,16 @@ still requires same-run Windows staging evidence and separately admitted exact
 production TypeScript modules. Published Rust v0.4.0 and production were not
 changed by the rewrite staging work.
 
+The manual TypeScript production lane was rehearsed locally using the exact
+checked Worker artifact and production TOML, with a stateful Cloudflare response
+fixture instead of live production calls. Inspection submitted no writes; the
+happy path uploaded and matched every module before the first activation. The
+same harness blocked changed predecessor fingerprints, corrupt upload readback
+and post-upload graph drift. A simulated deployment with a lost acknowledgement
+remained an unresolved journal intent and did not replay the request. This proves
+the control flow, not current production graph admission or a serving receipt.
+The protected production workflow was not dispatched.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)
