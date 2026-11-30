@@ -323,6 +323,19 @@ before and after. The [distinct receipt](https://github.com/kleedaisuki/moesegfa
 is pinned separately in the offline production plan: it proves existing
 clients need not upgrade for the tested inbound contract.
 
+The installed Rust CLI also accepts `--human` and `--machine` inherited from
+different command levels, while rejecting a same-level conflict. The C#
+correction matches an exact Linux comparison across 125 three-level
+placements and forwards the mixed modes to a resident daemon. The
+[five-platform candidate 46484188216](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46484188216)
+passed the native differential and combined HTTPS checks; its 35 Worker
+members are byte-identical to the checked staging bundle. The
+[macOS manual](../site/src/pages/manual.md) now checks the archive and launches
+the candidate before replacing the installed executable. An incompatible
+Mach-O, failed version command, incorrect version and stale checksum all
+preserved the previous file in the local install fixture. The split Linux
+client/daemon prototype is a separate measurement, not these release assets.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)
