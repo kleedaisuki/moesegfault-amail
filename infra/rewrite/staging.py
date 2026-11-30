@@ -57,6 +57,7 @@ PERIPHERAL_PREDECESSORS = {
     "identity-test-inbox": "021f734f-2ade-4e51-b6fc-ea40a042f5ff",
     "role-monitor": "a7d93892-9e09-4676-a57e-af6c4809b1fc",
 }
+LEGACY_BINDGEN_EXPORTS = {"ContainerStartupOptions", "MinifyConfig", "R2Range"}
 DOMAIN = "mail-staging.moesegfault.dev"
 SCOPES = {
     "mail": ("trace-sink", "events", "api", "ingress", "maintenance"),
@@ -276,19 +277,24 @@ def check_version(
     runtime = resources["script_runtime"]
     handlers = script.get("handlers")
     named = script.get("named_handlers")
-    inert_legacy_names = (predecessor and PERIPHERAL_PREDECESSORS.get(role.name) == version_id
-                          and isinstance(named, list) and all(
-                              isinstance(row, dict) and row.get("handlers") in (None, [])
-                              and isinstance(row.get("name"), str)
-                              for row in named))
+    event_handlers = {"fetch", "email", "scheduled", "queue", "tail", "trace", "test"}
+    # workers-rs's wasm-bindgen adapter exported SDK data wrappers along with
+    # the default Worker. These classes are not application event handlers.
+    legacy_helpers = (predecessor and PERIPHERAL_PREDECESSORS.get(role.name) == version_id
+                      and isinstance(named, list) and all(
+                          isinstance(row, dict) and isinstance(row.get("name"), str)
+                          and row["name"] in LEGACY_BINDGEN_EXPORTS
+                          and isinstance(row.get("handlers", []), list)
+                          and all(isinstance(value, str) and value not in event_handlers
+                                  for value in row.get("handlers", [])) for row in named))
     if (version.get("id") != version_id or not isinstance(handlers, list)
             or not all(isinstance(value, str) for value in handlers)
-            or sorted(handlers) != sorted(HANDLERS[role.name]) or (named not in (None, []) and not inert_legacy_names)):
-        supported = {"fetch", "email", "scheduled", "queue", "tail", "trace", "test"}
+            or sorted(handlers) != sorted(HANDLERS[role.name]) or (named not in (None, []) and not legacy_helpers)):
         def surface(values: object) -> list[str] | None:
             if not isinstance(values, list):
                 return None
-            return [value if isinstance(value, str) and value in supported else "other" for value in values[:16]]
+            return [value if isinstance(value, str) and re.fullmatch(r"[\w$]{1,63}", value, re.ASCII)
+                    else "other" for value in values[:16]]
 
         observed_named = [{"name": row["name"] if isinstance(row.get("name"), str)
                            and re.fullmatch(r"[a-zA-Z_$][\w$]{0,63}", row["name"], re.ASCII) else "other",
