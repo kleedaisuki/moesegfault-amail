@@ -10,6 +10,7 @@ from http.client import HTTPException
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from typing import Any, BinaryIO
@@ -52,6 +53,10 @@ WITNESS_PRODUCER = {
 WITNESS_MANIFEST_SHA256 = "7399c098f1381a9fc5ba87a6629403b80b94c6d65ace2f1420d4d548bf4f49f9"
 WITNESS_RECEIPT_SHA256 = "2568b3f413993e464c9881de60331f6b975254df424fd44ecc6ebef45977b4b9"
 PERIPHERAL_CONFIRM = "RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811"
+PERIPHERAL_PREDECESSORS = {
+    "identity-test-inbox": "021f734f-2ade-4e51-b6fc-ea40a042f5ff",
+    "role-monitor": "a7d93892-9e09-4676-a57e-af6c4809b1fc",
+}
 DOMAIN = "mail-staging.moesegfault.dev"
 SCOPES = {
     "mail": ("trace-sink", "events", "api", "ingress", "maintenance"),
@@ -263,21 +268,34 @@ def check_bindings(role: Role, rows: dict[str, dict[str, Any]], catalog: list[di
 
 
 def check_version(
-    role: Role, version: dict[str, Any], version_id: str, catalog: list[dict[str, Any]]
+    role: Role, version: dict[str, Any], version_id: str, catalog: list[dict[str, Any]],
+    *, predecessor: bool = False,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     resources = version["resources"]
     script = resources["script"]
     runtime = resources["script_runtime"]
     handlers = script.get("handlers")
     named = script.get("named_handlers")
+    inert_legacy_names = (predecessor and PERIPHERAL_PREDECESSORS.get(role.name) == version_id
+                          and isinstance(named, list) and all(
+                              isinstance(row, dict) and row.get("handlers") in (None, [])
+                              and isinstance(row.get("name"), str)
+                              for row in named))
     if (version.get("id") != version_id or not isinstance(handlers, list)
             or not all(isinstance(value, str) for value in handlers)
-            or sorted(handlers) != sorted(HANDLERS[role.name]) or named not in (None, [])):
+            or sorted(handlers) != sorted(HANDLERS[role.name]) or (named not in (None, []) and not inert_legacy_names)):
         supported = {"fetch", "email", "scheduled", "queue", "tail", "trace", "test"}
-        observed = [value if isinstance(value, str) and value in supported else "other"
-                    for value in handlers[:16]] if isinstance(handlers, list) else None
+        def surface(values: object) -> list[str] | None:
+            if not isinstance(values, list):
+                return None
+            return [value if isinstance(value, str) and value in supported else "other" for value in values[:16]]
+
+        observed_named = [{"name": row["name"] if isinstance(row.get("name"), str)
+                           and re.fullmatch(r"[a-zA-Z_$][\w$]{0,63}", row["name"], re.ASCII) else "other",
+                           "handlers": surface(row.get("handlers"))} for row in named[:12]
+                          if isinstance(row, dict)] if isinstance(named, list) else None
         raise StageError(f"version_handler_surface_unverified role={role.name} version={version_id} "
-                         f"handlers={observed} named_handlers={bool(named)}")
+                         f"handlers={surface(handlers)} named_handlers={observed_named}")
     if (runtime.get("compatibility_date") != role.compatibility_date
             or sorted(runtime.get("compatibility_flags", [])) != list(role.compatibility_flags)
             or runtime.get("migration_tag")):
@@ -642,7 +660,7 @@ def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool,
     topology = {role.name: script_topology(api, role, check_capture=not reconcile_capture) for role in roles}
     contracts = {
         role.name: check_version(role, api.version(role.name, previous[role.name].version_id),
-                                 previous[role.name].version_id, catalog)
+                                 previous[role.name].version_id, catalog, predecessor=reconcile_capture)
         for role in roles
     }
     runtimes = {role.name: runtime_metadata(api, role, previous[role.name].version_id, contracts[role.name][1])
