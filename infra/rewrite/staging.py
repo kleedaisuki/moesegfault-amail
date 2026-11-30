@@ -48,13 +48,13 @@ RECOVERY_JOURNAL_SHA256 = "cea832a64bad19d4f493c8b0281b047d99f6e148419fc33115243
 # Successful Worker/Windows producers and verified staging deployment. This
 # read-only witness does not depend on a different native runner's availability.
 WITNESS_PRODUCER = {
-    "kind": "hosted", "run_id": "46474069588", "run_attempt": "1",
-    "source_sha": "fddbaeba15dbd4a5365098c053b1ff9d98a9ee83",
+    "kind": "hosted", "run_id": "46478880801", "run_attempt": "1",
+    "source_sha": "44755aa1f542a8a1de8bd99f848d93d791aa6041",
 }
-WITNESS_MANIFEST_SHA256 = "95e9bc2bd5b5544d652d8e48e55898ba36127e63d8847699c62558f31aebb4f7"
-WITNESS_RECEIPT_SHA256 = "c5d204b91538809a4960d0baf7ef76774b75e789b1ff385c02ee058bfeb27fcb"
-WITNESS_WINDOWS_SHA256 = "8130bcc2d11443f13ec6e218f2a3c0815f419dff480325d5ca420a0a0d504fbd"
-WITNESS_LEGACY_MIME = False
+WITNESS_MANIFEST_SHA256 = "21b4f31824d4bd84134492e940eb5fd619c5031f125199ccb7b48b8d6ccd707f"
+WITNESS_RECEIPT_SHA256 = "97b3090b7014ccdd964ed5523b34386840f4558db2f2f6de6b33614dbdb489b4"
+WITNESS_WINDOWS_SHA256 = "d451e5141ef0e1ed2ff1576f51d93dee8c39968c94f924df87bb35200aed3362"
+WITNESS_LEGACY_MIME = True
 PERIPHERAL_CONFIRM = "RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811"
 PERIPHERAL_PRODUCER = {
     "kind": "hosted", "run_id": "46447704811", "run_attempt": "1",
