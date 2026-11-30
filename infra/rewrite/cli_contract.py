@@ -205,6 +205,7 @@ def check_unix_path_boundary(cli: Cli) -> None:
         raw_archive = raw / os.fsdecode(b"output-\xfe.zip")
         result = cli.run("--machine", "pack", literal.name, "--out", str(raw_archive), code=1)
         assert not result.stdout and result.stderr == outcome
+        assert raw_archive.stat().st_mode & 0o777 == 0o600
         with ZipFile(raw_archive) as packed:
             assert packed.read("body.txt") == (literal / "body.txt").read_bytes()
         assert not (literal / "output-\ufffd.zip").exists()

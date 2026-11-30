@@ -16,11 +16,12 @@ internal static partial class UnixPath
         return bytes;
     }
 
-    // Intel Darwin retains the old inode ABI under unsuffixed directory symbols.
-    // https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/cdefs.h
-    private static bool MacIntel => OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
     private static int CloseOnExec => OperatingSystem.IsMacOS() ? 0x01000000 : 0x00080000;
-    private static int DirectoryFlag => OperatingSystem.IsMacOS() ? 0x00100000 : 0x00010000;
+    // Linux arm64 inherits older ARM values for O_DIRECTORY and O_NOFOLLOW.
+    // https://github.com/torvalds/linux/blob/master/arch/arm64/include/uapi/asm/fcntl.h
+    private static bool ArmLinux => OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+    private static int DirectoryFlag => OperatingSystem.IsMacOS() ? 0x00100000 : ArmLinux ? 0x4000 : 0x10000;
+    private static int NoFollowFlag => OperatingSystem.IsMacOS() ? 0x100 : ArmLinux ? 0x8000 : 0x20000;
 
     internal static FileStream OpenRead(string path) => HasRaw(path)
         ? OpenFile(path, CloseOnExec, FileAccess.Read) : File.OpenRead(path);
@@ -28,7 +29,7 @@ internal static partial class UnixPath
     internal static FileStream CreateFile(string path)
     {
         if (HasRaw(path))
-            return OpenFile(path, CloseOnExec | (OperatingSystem.IsMacOS() ? 0x0a01 : 0x00c1), FileAccess.Write);
+            return CreateRawFile(path);
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         return new FileStream(path, options);
@@ -36,7 +37,7 @@ internal static partial class UnixPath
 
     internal static FileStream OpenNoFollow(string path)
     {
-        int flags = CloseOnExec | (OperatingSystem.IsMacOS() ? 0x0104 : 0x020800);
+        int flags = CloseOnExec | NoFollowFlag | (OperatingSystem.IsMacOS() ? 0x4 : 0x800);
         return OpenFile(path, flags, FileAccess.Read);
     }
 
@@ -44,7 +45,22 @@ internal static partial class UnixPath
     {
         byte[] bytes = Encode(path);
         int fd;
-        fixed (byte* value = bytes) fd = Open(value, flags, 0x180);
+        fixed (byte* value = bytes) fd = Open(value, flags);
+        return OwnFile(fd, path, access);
+    }
+
+    private static unsafe FileStream CreateRawFile(string path)
+    {
+        // The runtime shim handles Darwin arm64's variadic open ABI.
+        const int writeCreateExclusive = 0x71;
+        byte[] bytes = Encode(path);
+        nint fd;
+        fixed (byte* value = bytes) fd = OpenWithMode(value, writeCreateExclusive, 0x180);
+        return OwnFile(fd, path, FileAccess.Write);
+    }
+
+    private static FileStream OwnFile(nint fd, string path, FileAccess access)
+    {
         if (fd < 0) throw Error("opening", path);
         var handle = new SafeFileHandle(fd, ownsHandle: true);
         try { return new FileStream(handle, access); }
@@ -56,7 +72,7 @@ internal static partial class UnixPath
         if (!HasRaw(path)) return Directory.Exists(path);
         byte[] bytes = Encode(path);
         int fd;
-        fixed (byte* value = bytes) fd = Open(value, CloseOnExec | DirectoryFlag, 0);
+        fixed (byte* value = bytes) fd = Open(value, CloseOnExec | DirectoryFlag);
         if (fd < 0) return false;
         using var handle = new SafeFileHandle(fd, ownsHandle: true);
         return true;
@@ -115,27 +131,21 @@ internal static partial class UnixPath
 
     private static unsafe IEnumerable<string> RawEntries(string path)
     {
-        // Supported 64-bit libc ABIs place d_name at Linux byte 19 / Darwin byte 21.
-        // https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/dirent.h
         var entries = new List<string>();
         byte[] bytes = Encode(path);
         nint directory;
-        fixed (byte* value = bytes)
-            directory = MacIntel ? OpenDirectoryMacIntel(value) : OpenDirectory(value);
+        fixed (byte* value = bytes) directory = OpenDirectory(value);
         if (directory == 0) throw Error("enumerating", path);
         try
         {
             while (true)
             {
-                Marshal.SetLastPInvokeError(0);
-                nint item = MacIntel ? ReadDirectoryMacIntel(directory) : ReadDirectory(directory);
-                if (item == 0)
-                {
-                    if (Marshal.GetLastPInvokeError() != 0) throw Error("enumerating", path);
-                    break;
-                }
-                byte* name = (byte*)item + (OperatingSystem.IsMacOS() ? 21 : 19);
-                string decoded = UnixArguments.Decode(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(name));
+                int result = ReadDirectory(directory, out var entry);
+                if (result == -1) break;
+                if (result != 0) throw Error("enumerating", path, result);
+                string decoded = UnixArguments.Decode(entry.Length < 0
+                    ? MemoryMarshal.CreateReadOnlySpanFromNullTerminated(entry.Name)
+                    : new ReadOnlySpan<byte>(entry.Name, entry.Length));
                 if (decoded is not ("." or "..")) entries.Add(Path.Combine(path, decoded));
             }
         }
@@ -205,7 +215,7 @@ internal static partial class UnixPath
         if (!HasRaw(path)) { Platform.FlushDirectory(path); return; }
         byte[] bytes = Encode(path);
         int fd;
-        fixed (byte* value = bytes) fd = Open(value, CloseOnExec | DirectoryFlag, 0);
+        fixed (byte* value = bytes) fd = Open(value, CloseOnExec | DirectoryFlag);
         if (fd < 0) throw Error("opening directory", path);
         using var handle = new SafeFileHandle(fd, ownsHandle: true);
         RandomAccess.FlushToDisk(handle);
@@ -214,14 +224,17 @@ internal static partial class UnixPath
     private static IOException Error(string operation, string path, int? error = null) =>
         new($"{operation} {path}", new Win32Exception(error ?? Marshal.GetLastPInvokeError()));
 
-    [LibraryImport("libc", EntryPoint = "open", SetLastError = true)] private static unsafe partial int Open(byte* path, int flags, int mode);
+    // https://github.com/dotnet/runtime/blob/v10.0.15/src/native/libs/System.Native/pal_io.h
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct DirEntry { internal byte* Name; internal int Length; internal int Type; }
+
+    [LibraryImport("libc", EntryPoint = "open", SetLastError = true)] private static unsafe partial int Open(byte* path, int flags);
+    [LibraryImport("System.Native", EntryPoint = "SystemNative_Open", SetLastError = true)] private static unsafe partial nint OpenWithMode(byte* path, int flags, int mode);
     [LibraryImport("libc", EntryPoint = "access", SetLastError = true)] private static unsafe partial int Access(byte* path, int mode);
     [LibraryImport("libc", EntryPoint = "mkdir", SetLastError = true)] private static unsafe partial int Mkdir(byte* path, int mode);
-    [LibraryImport("libc", EntryPoint = "opendir", SetLastError = true)] private static unsafe partial nint OpenDirectory(byte* path);
-    [LibraryImport("libc", EntryPoint = "opendir$INODE64", SetLastError = true)] private static unsafe partial nint OpenDirectoryMacIntel(byte* path);
-    [LibraryImport("libc", EntryPoint = "readdir$INODE64", SetLastError = true)] private static unsafe partial nint ReadDirectoryMacIntel(nint directory);
-    [LibraryImport("libc", EntryPoint = "readdir", SetLastError = true)] private static unsafe partial nint ReadDirectory(nint directory);
-    [LibraryImport("libc", EntryPoint = "closedir")] private static unsafe partial int CloseDirectory(nint directory);
+    [LibraryImport("System.Native", EntryPoint = "SystemNative_OpenDir", SetLastError = true)] private static unsafe partial nint OpenDirectory(byte* path);
+    [LibraryImport("System.Native", EntryPoint = "SystemNative_ReadDir")] private static partial int ReadDirectory(nint directory, out DirEntry entry);
+    [LibraryImport("System.Native", EntryPoint = "SystemNative_CloseDir")] private static partial int CloseDirectory(nint directory);
     [LibraryImport("libc", EntryPoint = "readlink", SetLastError = true)] private static unsafe partial nint ReadLink(byte* path, byte* output, nuint size);
     [LibraryImport("libc", EntryPoint = "link", SetLastError = true)] private static unsafe partial int Link(byte* source, byte* destination);
     [LibraryImport("libc", EntryPoint = "unlink", SetLastError = true)] private static unsafe partial int Unlink(byte* path);
