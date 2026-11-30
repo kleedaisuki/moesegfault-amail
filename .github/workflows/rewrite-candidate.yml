@@ -654,6 +654,17 @@ jobs:
             .temp/ci/rewrite/staging-journey/acceptance.json
           if-no-files-found: error
           retention-days: 14
+      - name: Retain redacted device fixture failures
+        if: failure() && env.AMAIL_REWRITE_MAIL_JOURNEY == 'device'
+        uses: actions/upload-artifact@v4
+        with:
+          name: amail-native-aot-staging-device-diagnostic-${{ github.sha }}
+          path: |
+            .temp/ci/rewrite/staging-journey/failure.json
+            .temp/ci/rewrite/staging-device/failure.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
 
   split-preview:
     name: Assemble the admitted split preview without publishing
