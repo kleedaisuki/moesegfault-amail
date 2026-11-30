@@ -12,7 +12,10 @@ import sys
 import tomllib
 from typing import Any
 
-from .staging import HANDLERS, SCOPES, WITNESS_MANIFEST_SHA256, WITNESS_PRODUCER, WITNESS_RECEIPT_SHA256, uuid
+from .staging import (
+    HANDLERS, PERIPHERAL_MANIFEST_SHA256, PERIPHERAL_PRODUCER, SCOPES, WITNESS_MANIFEST_SHA256,
+    WITNESS_PRODUCER, WITNESS_RECEIPT_SHA256, uuid,
+)
 from .worker_artifact import ROOT, safe_read, verify
 
 
@@ -29,22 +32,19 @@ class Evidence:
         return raw
 
 
-CANDIDATE_SOURCE = {
-    "kind": "hosted", "run_id": "46467174998", "run_attempt": "1",
-    "source_sha": "7f5994d5caaaf874c0249c768802a19de86d38ea",
-}
-CANDIDATE = Evidence(CANDIDATE_SOURCE["run_id"], "15400982993",
-                     "3a73e1a1c4da19349b6f8991b4aa49d9f8c9f6702959911b64de8b4d0252a5d5")
-STAGED = Evidence(WITNESS_PRODUCER["run_id"], "15393415259", WITNESS_MANIFEST_SHA256)
-DEPLOYMENT = Evidence(WITNESS_PRODUCER["run_id"], "15391947065", WITNESS_RECEIPT_SHA256)
+CANDIDATE_SOURCE = WITNESS_PRODUCER
+STAGED = Evidence(WITNESS_PRODUCER["run_id"], "15403623704", WITNESS_MANIFEST_SHA256)
+CANDIDATE = STAGED
+DEPLOYMENT = Evidence(WITNESS_PRODUCER["run_id"], "15404553482", WITNESS_RECEIPT_SHA256)
 ROLE_MONITOR = Evidence("46451952622", "15394587452",
                         "b5363a0ade5229bbb42e6806160fe80374ffc092e81d8fc8a30a4da524619e16")
+MONITOR_BUNDLE = Evidence(PERIPHERAL_PRODUCER["run_id"], "15393415259", PERIPHERAL_MANIFEST_SHA256)
 MONITOR_SOURCE = "44cf9c6035126665a160b18182bdbfeb260aacc0"
-INBOUND = Evidence("46463867242", "15399509427",
-                   "b56be834816518cb91878e82b234e7595621b029add370771b65e244ae20b830")
-OUTBOUND = Evidence("46466864783", "15402845014",
-                    "fd4b96527f3c47bf5bb21709a03dc037ca89f66765c17a478f0439f1f4d2e159")
-WINDOWS_SHA256 = "b2342029fd02d56b99ef2cd2fb3bd7649f4764fe25186901aef47f9a43cd39af"
+INBOUND = Evidence("46475482207", "15407080078",
+                   "229027842851e5dffe36337b2f7bf3eb36618173392053c51366bc45aa80bfff")
+OUTBOUND = Evidence("46475489916", "15405912574",
+                    "214da1da928d6bbc5a2a53d5f331152033680d0565725f8b92d51d6b1423fc10")
+WINDOWS_SHA256 = "8130bcc2d11443f13ec6e218f2a3c0815f419dff480325d5ca420a0a0d504fbd"
 RUNTIME_PATHS = ("workers/ts", "workers/deployment", ":(exclude)workers/ts/README.md")
 LEGACY = ROOT / "legacy"
 LEGACY_CONFIG = {
@@ -81,12 +81,13 @@ def staging_pins(file: Path, proof: Evidence, *, role_monitor: bool = False) -> 
     require(0 < len(lines) <= 100, "invalid staging journal")
     row = json.loads(lines[-1])
     identity = ({"kind": "hosted", "run_id": ROLE_MONITOR.run_id, "run_attempt": "1",
-                 "source_sha": MONITOR_SOURCE, "artifact_run_id": STAGED.run_id,
-                 "artifact_source_sha": WITNESS_PRODUCER["source_sha"]} if role_monitor else WITNESS_PRODUCER)
+                 "source_sha": MONITOR_SOURCE, "artifact_run_id": MONITOR_BUNDLE.run_id,
+                 "artifact_source_sha": PERIPHERAL_PRODUCER["source_sha"]} if role_monitor else WITNESS_PRODUCER)
     roles = SCOPES["role-monitor" if role_monitor else "mail"]
     require(isinstance(row, dict) and row.get("schema") == "amail-ts-staging/v1"
             and row.get("event") == "deployment_verified" and row.get("realm") == "staging"
-            and row.get("manifest_sha256") == STAGED.sha256 and all(row.get(k) == v for k, v in identity.items())
+            and row.get("manifest_sha256") == (MONITOR_BUNDLE if role_monitor else STAGED).sha256
+            and all(row.get(k) == v for k, v in identity.items())
             and isinstance(row.get("roles"), dict) and set(row["roles"]) == set(roles),
             "staging deployment does not attest these modules")
     return {role: {field: uuid(row["roles"][role][field]) for field in ("deployment_id", "version_id")}
@@ -138,13 +139,31 @@ def deployment_plan(folder: Path, sums: dict[str, str]) -> tuple[dict[str, Any],
     return roles, migrations
 
 
-def build(candidate: Path, staged: Path, deployment: Path, monitor: Path, inbound: Path, outbound: Path) -> dict[str, Any]:
+def monitor_witness(folder: Path, current: dict[str, str]) -> dict[str, str]:
+    """Retain the independent monitor proof only when every relevant byte agrees."""
+    artifact = json.loads(MONITOR_BUNDLE.checked_bytes(folder / "manifest.json"))
+    verify(folder, producer=PERIPHERAL_PRODUCER)
+
+    def files(inventory: dict[str, str]) -> dict[str, str]:
+        return {k: value for k, value in inventory.items()
+                if k in {"role-monitor.mjs", "role-monitor.json"} or k.startswith("role-monitor-migrations/")}
+    require(files(current) == files(artifact["files"]), "role monitor runtime differs from its retained staging proof")
+    return bundle(MONITOR_BUNDLE, PERIPHERAL_PRODUCER)
+
+
+def build(candidate: Path, staged: Path, deployment: Path, monitor: Path, inbound: Path, outbound: Path,
+          *, monitor_bundle: Path | None = None) -> dict[str, Any]:
     runtime_lineage()
     current = json.loads(CANDIDATE.checked_bytes(candidate / "manifest.json"))
     previous = json.loads(STAGED.checked_bytes(staged / "manifest.json"))
     verify(candidate, producer=CANDIDATE_SOURCE)
     verify(staged, producer=WITNESS_PRODUCER)
     require(current["files"] == previous["files"], "checked candidate differs from the staging bundle")
+    independent: dict[str, Any] = {}
+    if MONITOR_BUNDLE != STAGED:
+        require(monitor_bundle is not None, "missing independent role monitor staging artifact")
+        assert monitor_bundle is not None
+        independent["role_monitor_bundle"] = monitor_witness(monitor_bundle, current["files"])
     pins = staging_pins(deployment, DEPLOYMENT) | staging_pins(monitor, ROLE_MONITOR, role_monitor=True)
     mail_witness(inbound, INBOUND, "inbound", "tmpaddr", "native_pkce_smtp_zip_search_delete_and_cleanup_verified")
     mail_witness(outbound, OUTBOUND, "outbound", "managed_permanent",
@@ -155,7 +174,8 @@ def build(candidate: Path, staged: Path, deployment: Path, monitor: Path, inboun
         "candidate": bundle(CANDIDATE, CANDIDATE_SOURCE),
         "staging": {"bundle": bundle(STAGED, WITNESS_PRODUCER), "mail_deployment": asdict(DEPLOYMENT),
                     "role_monitor_deployment": asdict(ROLE_MONITOR), "verified_serving": pins,
-                    "inbound": asdict(INBOUND), "outbound": asdict(OUTBOUND), "windows_sha256": WINDOWS_SHA256},
+                    "inbound": asdict(INBOUND), "outbound": asdict(OUTBOUND), "windows_sha256": WINDOWS_SHA256,
+                    **independent},
         "workers": roles, "migration_history": migrations,
         "mail_activation_order": list(SCOPES["mail"]), "independent_production": ["role-monitor"],
         "staging_only": ["identity-test-inbox"],
@@ -167,9 +187,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("candidate", "staged", "deployment", "monitor", "inbound", "outbound"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--monitor-bundle", type=Path)
     args = parser.parse_args()
     try:
-        result = build(args.candidate, args.staged, args.deployment, args.monitor, args.inbound, args.outbound)
+        result = build(args.candidate, args.staged, args.deployment, args.monitor, args.inbound, args.outbound,
+                       monitor_bundle=args.monitor_bundle)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Production plan not prepared: {error}", file=sys.stderr)
         return 1

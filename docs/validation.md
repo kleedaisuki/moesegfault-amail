@@ -249,6 +249,15 @@ matched after independent download. Grouped or mixed quoted recipients and
 malformed encoded-word cases still have observed legacy differences and are
 not covered by this narrow compatibility correction.
 
+Mail witnesses [46475482207](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46475482207)
+and [46475489916](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46475489916)
+then passed against the updated staging API with the identical Windows binary
+from rollout `46474069588`. Receipts `15407080078` and `15405912574` attest
+real scoped inbound and self-send, including feedback, replay and cleanup. The
+production candidate plan incorporates these witnesses; it retains the
+independent monitor's original proof because the module, config and migration
+inputs are byte-identical. The production workflow was not dispatched.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)
