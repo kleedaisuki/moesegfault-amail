@@ -484,7 +484,10 @@ def staged_api(
         raise StageError("staging_recovery_confirmation_required")
     source = provenance()
     producer = WITNESS_PRODUCER if args.witness_mail else RECOVERY_PRODUCER if recovery else None
-    verify(OUTPUT, producer=producer)
+    try:
+        verify(OUTPUT, producer=producer)
+    except ValueError as error:
+        raise StageError(f"staging_worker_artifact_invalid: {error}") from error
     source["manifest_sha256"] = hashlib.sha256(safe_read(OUTPUT / "manifest.json")).hexdigest()
     if args.witness_mail:
         if source["manifest_sha256"] != WITNESS_MANIFEST_SHA256:

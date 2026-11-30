@@ -1,0 +1,2 @@
+# Worker artifact verification compares packaged migrations byte-for-byte.
+workers/deployment/*-migrations/*.sql text eol=lf
