@@ -5,11 +5,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import shutil
 import tarfile
 import zipfile
 
 from reference import ASSETS, ROOT
+
+
+def archive_name(rid: str, version: str) -> str:
+    if re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version) is None:
+        raise ValueError(f"invalid stable release version: {version!r}")
+    return f"amail-v{version}-{ASSETS[rid][0]}"
 
 
 def stage(rid: str, publish: Path, output: Path) -> None:
@@ -25,6 +32,7 @@ def stage(rid: str, publish: Path, output: Path) -> None:
 
 
 def package(rid: str, version: str, staged: Path, assets: Path) -> None:
+    archive = assets / archive_name(rid, version)
     executable = "amail.exe" if rid == "win-x64" else "amail"
     if {path.name for path in staged.iterdir()} != {executable}:
         raise ValueError("unexpected native runtime file next to the verified executable")
@@ -32,7 +40,6 @@ def package(rid: str, version: str, staged: Path, assets: Path) -> None:
     if binary.is_symlink() or not binary.is_file():
         raise ValueError("verified native executable is missing")
     assets.mkdir(parents=True, exist_ok=True)
-    archive = assets / f"amail-v{version}-{ASSETS[rid][0]}"
     members = ((binary, executable), (ROOT / "README.md", "README.md"), (ROOT / "LICENSE", "LICENSE"))
     if rid == "win-x64":
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as payload:
@@ -50,7 +57,7 @@ def package(rid: str, version: str, staged: Path, assets: Path) -> None:
 def install(rid: str, version: str, assets: Path, output: Path) -> None:
     """Restore only the verified executable, accepting either checksum line ending."""
     executable = "amail.exe" if rid == "win-x64" else "amail"
-    archive = assets / f"amail-v{version}-{ASSETS[rid][0]}"
+    archive = assets / archive_name(rid, version)
     checksum = archive.with_name(archive.name + ".sha256")
     if (archive.is_symlink() or not archive.is_file() or archive.stat().st_size > 128 * 1024 * 1024
             or checksum.is_symlink() or not checksum.is_file() or checksum.stat().st_size > 256):
@@ -84,15 +91,20 @@ def main() -> None:
     staging.add_argument("output", type=Path)
     packaging = tasks.add_parser("package")
     packaging.add_argument("rid", choices=ASSETS)
-    packaging.add_argument("version", choices=("0.4.0",))  # v0.4.0 wire parity candidate, not a published tag.
+    packaging.add_argument("version")
     packaging.add_argument("staged", type=Path)
     packaging.add_argument("assets", type=Path)
     installing = tasks.add_parser("install")
     installing.add_argument("rid", choices=ASSETS)
-    installing.add_argument("version", choices=("0.4.0",))
+    installing.add_argument("version")
     installing.add_argument("assets", type=Path)
     installing.add_argument("output", type=Path)
     args = parser.parse_args()
+    if args.task != "stage":
+        try:
+            archive_name(args.rid, args.version)
+        except ValueError as error:
+            parser.error(str(error))
     if args.task == "stage":
         stage(args.rid, args.publish, args.output)
     elif args.task == "package":

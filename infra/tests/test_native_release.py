@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from typing import Any
@@ -52,6 +53,20 @@ class NativeReleaseTest(unittest.TestCase):
         self.assertEqual({row["target"] for row in native_matrix()["include"]}, {name for name, _ in TARGETS})
         self.assertEqual({row["rid"] for row in native_matrix()["include"]},
                          {"linux-x64", "linux-arm64", "win-x64", "osx-arm64", "osx-x64"})
+
+    def test_future_version_round_trips_through_candidate_packager(self) -> None:
+        helper = ROOT / "infra/rewrite/native_artifact.py"
+        with tempfile.TemporaryDirectory(dir=ROOT / ".temp") as directory:
+            root = Path(directory)
+            staged, assets, installed = (root / name for name in ("staged", "assets", "installed"))
+            staged.mkdir()
+            (staged / "amail").write_bytes(b"verified binary bytes")
+            subprocess.run([sys.executable, helper, "package", "linux-x64", "0.4.1", staged, assets],
+                           check=True, timeout=15)
+            self.assertTrue((assets / "amail-v0.4.1-x86_64-unknown-linux-gnu.tar.gz").is_file())
+            subprocess.run([sys.executable, helper, "install", "linux-x64", "0.4.1", assets, installed],
+                           check=True, timeout=15)
+            self.assertEqual((installed / "amail").read_bytes(), (staged / "amail").read_bytes())
 
     def test_native_recovery_requires_original_same_tag_staging_journey(self) -> None:
         tag, repo = "v0.4.1", "owner/repo"
