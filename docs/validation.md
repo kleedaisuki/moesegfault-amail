@@ -227,6 +227,28 @@ remained an unresolved journal intent and did not replay the request. This prove
 the control flow, not current production graph admission or a serving receipt.
 The protected production workflow was not dispatched.
 
+The next rehearsal reproduced a cross-run failure: a lost upload
+acknowledgment can leave the original serving checksum unchanged. The normal
+apply now admits the original completed inspection run, its typed journal and
+the earlier operation journals under the existing writer lock. Offline tests
+reject replay after a lost upload even with a newer inspection that observes
+the same pins, and reject unproven or expired history. This is a production
+workflow prerequisite, not live production evidence.
+
+The isolated archived Rust comparison exposed ordinary MIME header leading
+padding and a bare quoted local part being stored differently in TypeScript.
+The [checked rollout 46474069588](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46474069588)
+passed the MIME/Worker and five Native AOT jobs, the isolated combined journey,
+and the same-run Windows staging identity check. This replaced only the staging
+API (version `9c10089c-e128-437b-a0df-8962ff0dc67b`); the other six module
+digests and deployment inputs were unchanged. The provider's rollout journal
+`15404553482` shows the retained Mail roles and exact API activation.
+[Preview 15404328362](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46475313417/artifacts/15404328362)
+contains the same-run checked five archives; their checksum list and bytes
+matched after independent download. Grouped or mixed quoted recipients and
+malformed encoded-word cases still have observed legacy differences and are
+not covered by this narrow compatibility correction.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)
