@@ -233,6 +233,7 @@ def execute() -> None:
     daemon_digest = os.environ.get("AMAIL_REWRITE_DAEMON_SHA256", "")
     outbound_digest = os.environ.get("AMAIL_REWRITE_OUTBOUND_SHA256", "")
     legacy_mime = os.environ.get("AMAIL_REWRITE_LEGACY_MIME_CASE") == "1"
+    legacy_regex = os.environ.get("AMAIL_REWRITE_LEGACY_REGEX_CASE") == "1"
     send_confirmation = os.environ.get("AMAIL_STAGING_CANARY_CONFIRM", "")
     rewrite_digest = inbound_digest or outbound_digest
     daemon = source.with_name("amaild.exe") if daemon_digest else None
@@ -245,6 +246,8 @@ def execute() -> None:
                 raise HostedProbeError("rewrite_companion_digest_mismatch")
     if legacy_mime and not inbound_digest:
         raise HostedProbeError("rewrite_legacy_mime_requires_inbound")
+    if legacy_regex and not legacy_mime:
+        raise HostedProbeError("rewrite_legacy_regex_requires_mime")
     if outbound_digest and (
         inbound_digest or send_confirmation != REWRITE_SEND_CONFIRMATION
         or os.environ.get("GITHUB_REF") != "refs/heads/codex/runtime-rewrite"
@@ -318,7 +321,8 @@ def execute() -> None:
                     "--home", str(home), "--amail", str(binary),
                 ]
                 try:
-                    outcome = staging_mail_e2e.main(temporary=bool(inbound_digest), legacy_mime=legacy_mime)
+                    outcome = staging_mail_e2e.main(temporary=bool(inbound_digest), legacy_mime=legacy_mime,
+                                                    legacy_regex=legacy_regex)
                 except staging_mail_e2e.ProbeFailure as error:
                     raise HostedProbeError(f"mail_{safe_stage_code(error)}") from None
                 if outcome != 0:
@@ -377,6 +381,8 @@ def execute() -> None:
         }
         if legacy_mime:
             receipt["mime_fixture"] = "archived_rust_header_values"
+        if legacy_regex:
+            receipt["regex_fixture"] = "archived_rust_counted_and_scalar_search"
         if daemon is not None:
             with daemon.open("rb") as stream:
                 if not hmac.compare_digest(hashlib.file_digest(stream, "sha256").hexdigest(), daemon_digest):

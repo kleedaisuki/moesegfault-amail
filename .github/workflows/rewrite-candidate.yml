@@ -604,6 +604,7 @@ jobs:
           AMAIL_REWRITE_DAEMON_SHA256: ${{ steps.installed.outputs.daemon }}
           AMAIL_REWRITE_OUTBOUND_SHA256: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'outbound' && steps.witness.outputs.windows_sha256 || '' }}
           AMAIL_REWRITE_LEGACY_MIME_CASE: ${{ (env.AMAIL_NATIVE_LAYOUT == 'split' || env.AMAIL_REWRITE_MAIL_JOURNEY == 'inbound' || env.AMAIL_REWRITE_MAIL_JOURNEY == 'rust-inbound') && steps.witness.outputs.legacy_mime || '' }}
+          AMAIL_REWRITE_LEGACY_REGEX_CASE: ${{ (env.AMAIL_NATIVE_LAYOUT == 'split' || env.AMAIL_REWRITE_MAIL_JOURNEY == 'inbound' || env.AMAIL_REWRITE_MAIL_JOURNEY == 'rust-inbound') && steps.witness.outputs.legacy_regex || '' }}
           AMAIL_STAGING_CANARY_CONFIRM: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'outbound' && 'RUN_STAGING_REWRITE_OWNED_SEND' || '' }}
           STAGING_E2E_USERNAME: ${{ secrets.STAGING_E2E_USERNAME }}
           STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}

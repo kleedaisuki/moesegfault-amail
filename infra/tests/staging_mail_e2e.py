@@ -1014,6 +1014,21 @@ def search_cases(binary: Path, env: dict[str, str], address: str, oracle: dict, 
     )
 
 
+def legacy_regex_cases(binary: Path, env: dict[str, str], address: str, signal: str, reply: str) -> None:
+    """Discriminate Rust's counted-pattern and byte-mode scalar semantics."""
+
+    queries = (
+        (r"^AMAIL-E2E-[a-f0-9]{ 16 }-Signal$", [signal]),
+        (r"(?x)^AMAIL-E2E-[a-f0-9]{16}-SignalX{1} ?$", []),
+        (r"(?-u:^R\x{E9}union )", [reply]),
+    )
+    for pattern, expected in queries:
+        results = rows(amail(binary, env, "search", "--mailbox", address, "--title", pattern,
+                             "--regex", "--case-sensitive", failure="legacy_regex_search_failed"))
+        check([result.get("id") for result in results] == expected, "legacy_regex_search_hit")
+    print("legacy_regex_search_verified")
+
+
 def cleanup_inventory(binary: Path, env: dict[str, str], address: str | None,
                       outer_deadline: float | None = None) -> dict[str, dict]:
     """Enumerate one complete owner-scoped snapshot, discarding stale partial pages."""
@@ -1356,7 +1371,7 @@ def semantic_journey(binary: Path, env: dict[str, str], address: str,
         raise failure
 
 
-def main(*, temporary: bool = False, legacy_mime: bool = False) -> int:
+def main(*, temporary: bool = False, legacy_mime: bool = False, legacy_regex: bool = False) -> int:
     """Run after native login, then retire only the run-owned alias. / 登录后执行并只清理本次别名。"""
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1366,6 +1381,7 @@ def main(*, temporary: bool = False, legacy_mime: bool = False) -> int:
     args = parser.parse_args()
     check(args.confirm_staging, "staging_confirmation_required")
     check(not legacy_mime or temporary, "staging_legacy_mime_requires_temporary_alias")
+    check(not legacy_regex or legacy_mime, "staging_legacy_regex_requires_mime_fixture")
     home, binary = inside_temp(args.home), inside_temp(args.amail)
     check(binary.is_file() and home.is_dir(), "cli_binary_or_home_missing")
     zone = os.environ.get("CLOUDFLARE_ZONE_ID", "")
@@ -1478,6 +1494,8 @@ def main(*, temporary: bool = False, legacy_mime: bool = False) -> int:
             check(len(hits) == 1 and hits[0].get("id") == distractor_id, "relation_search_hit")
         print("smtp_reply_relationship_search_verified")
         search_cases(binary, env, address, rich_oracle, rich_row)
+        if legacy_regex:
+            legacy_regex_cases(binary, env, address, target, distractor_id)
         if os.environ.get("GITHUB_REF") == "refs/heads/codex/v0.3.1-semantic-consent":
             semantic_journey(binary, env, address, {target, distractor_id})
         amail(binary, env, "mark", target, "--read", failure="mark_read_failed")

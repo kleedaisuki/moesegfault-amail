@@ -19,6 +19,7 @@ from .staging import (
     RUST_WINDOWS_SHA256,
     SCOPES,
     WITNESS_LEGACY_MIME,
+    WITNESS_LEGACY_REGEX,
     WITNESS_MANIFEST_SHA256,
     WITNESS_PRODUCER,
     WITNESS_RECEIPT_SHA256,
@@ -113,6 +114,8 @@ def mail_witness(file: Path, proof: Evidence, kind: str, mailbox: str, outcome: 
     }
     if kind == "inbound" and WITNESS_LEGACY_MIME:
         expected["mime_fixture"] = "archived_rust_header_values"
+    if kind == "inbound" and WITNESS_LEGACY_REGEX:
+        expected["regex_fixture"] = "archived_rust_counted_and_scalar_search"
     require(json.loads(proof.checked_bytes(file)) == expected,
             f"staging {kind} acceptance does not cover the expected binary and journey")
 
