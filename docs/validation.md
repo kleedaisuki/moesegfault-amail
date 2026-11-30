@@ -465,6 +465,12 @@ bind the same client and daemon hashes. All five archives in the
 match the original checked archives byte for byte. All four Mach-O members
 declare macOS 12.0. No production service or public release was modified.
 
+The [public Rust inbound replay](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46502364034)
+and the [one-acceptance outbound replay](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46503507391)
+also passed against those exact staged versions. The refreshed offline plan
+binds both receipts (`15419548781`, `15420190726`), the C# inbound receipt,
+and all 35 checked Worker members. It does not attest production serving.
+
 A controlled six-request v1 admission burst against the published Rust and
 the checked C# daemon independently returned pre-execution busy ACKs on both
 (9/30 and 10/30 respectively); every admitted request succeeded. The
