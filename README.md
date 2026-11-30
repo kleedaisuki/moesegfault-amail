@@ -23,6 +23,11 @@ semantic matching. The default CLI output is compact, pipe-friendly text;
 | Sending lifecycle Worker | `legacy/workers/mail-events` | Rust/Wasm Queue consumer for delivery, bounce and complaint feedback |
 | Public release site | `site` | Astro/TypeScript on Cloudflare Workers |
 
+The replacement candidates are the [C# CLI and daemon](native/amail/README.md)
+and [TypeScript Workers](workers/ts/README.md). Their
+[candidate workflow](.github/workflows/rewrite-candidate.yml) checks the five
+native packages and all seven Worker roles independently of the public release.
+
 ## Install
 
 Download the matching `v0.4.0` archive for your platform from

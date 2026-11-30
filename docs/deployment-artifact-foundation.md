@@ -1,5 +1,34 @@
 # Checked build artifacts
 
+## TypeScript staging candidate
+
+The rewrite candidate workflow builds and tests all seven bundles, then admits
+only its own immutable Worker artifact to the staging writer. The writer
+verifies the deployment config and bundle hashes again. Its default `mail`
+scope switches the five live Mail Workers; the independently deployed role
+monitor and Identity test inbox require distinct scopes and closed synthetic
+routes. No scope provisions a missing Worker or changes a paused schedule.
+
+The staging writer first records existing 100-percent deployment and version
+IDs. It uploads each verified module without activation through the
+[Worker Versions API](https://developers.cloudflare.com/api/resources/workers/subresources/beta/subresources/workers/subresources/versions/methods/create/),
+inheriting bindings directly from the observed predecessor version, not the
+latest upload. Before switching traffic it reads back the exact JavaScript,
+handler surface, bindings and runtime metadata. Only an explicit staging
+workflow dispatch under the shared writer lock can switch versions, via the
+[Worker Deployment API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/deployments/methods/create/).
+The writer never reconciles custom domains, Queue consumers, routing rules,
+Cron, or database migrations. Public health and control-plane readback are
+not acceptance of real mail delivery or Identity journeys.
+
+The JSONL receipt records predecessor IDs and each upload/deployment intent
+before the request. When a write result is unknown, stop; read the selected
+script's current version and deployment under the writer lock before deciding
+whether the next action should continue or pin the predecessor. Neither
+upload, switch, nor rollback is replayed automatically.
+
+## Legacy Rust builds
+
 Build Worker trees once in the credential-free hosted producer. The default deploy
 path requires full Worker acceptance and the same run's build. Restore its
 immutable artifact before secrets, migration, resource or code mutation; never

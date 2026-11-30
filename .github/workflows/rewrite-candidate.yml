@@ -1,0 +1,266 @@
+name: Native AOT and TypeScript candidates
+
+on:
+  push:
+    branches: [codex/runtime-rewrite]
+    paths:
+      - 'global.json'
+      - 'native/amail/**'
+      - 'workers/ts/**'
+      - 'workers/deployment/**'
+      - 'infra/rewrite/**'
+      - 'infra/tests/worker-boundary/**'
+      - 'scripts/v030_profile_journey.py'
+      - 'scripts/approval_journey.mjs'
+      - 'scripts/device_journey.mjs'
+      - '.github/workflows/rewrite-candidate.yml'
+  pull_request:
+    paths:
+      - 'global.json'
+      - 'native/amail/**'
+      - 'workers/ts/**'
+      - 'workers/deployment/**'
+      - 'infra/rewrite/**'
+      - 'infra/tests/worker-boundary/**'
+      - 'scripts/v030_profile_journey.py'
+      - 'scripts/approval_journey.mjs'
+      - 'scripts/device_journey.mjs'
+      - '.github/workflows/rewrite-candidate.yml'
+  workflow_dispatch:
+    inputs:
+      staging:
+        description: Existing staging Workers only
+        type: choice
+        options: [none, inspect, replace]
+        default: none
+      confirm:
+        description: RUN_AMAIL_TYPESCRIPT_STAGING to switch the checked staging bundle
+        type: string
+        required: false
+      scope:
+        description: Mail runtime or one independently deployed staging Worker
+        type: choice
+        options: [mail, role-monitor, identity-test-inbox]
+        default: mail
+  workflow_call:
+    inputs:
+      staging:
+        type: string
+        default: none
+      confirm:
+        type: string
+      scope:
+        type: string
+        default: mail
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rewrite-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Native AOT ${{ matrix.rid }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, rid: linux-x64 }
+          - { os: ubuntu-24.04-arm, rid: linux-arm64 }
+          - { os: macos-15-intel, rid: osx-x64 }
+          - { os: macos-latest, rid: osx-arm64 }
+          - { os: windows-latest, rid: win-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      RID: ${{ matrix.rid }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+      - name: Expose the Windows native compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $installation) { throw 'MSVC toolchain missing' }
+          $cmd = Join-Path $installation 'Common7/Tools/VsDevCmd.bat'
+          cmd.exe /s /c "`"`"$cmd`" -arch=x64 -host_arch=x64 && set`"" |
+            Where-Object { $_ -match '^(PATH|LIB|LIBPATH|INCLUDE)=' } |
+            Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw 'MSVC toolchain initialization failed' }
+      - name: Compile SQLite and publish the native executable
+        shell: pwsh
+        run: |
+          [string[]]$build = python native/amail/build_sqlite.py --rid $env:RID --out .temp/ci/rewrite/sqlite
+          if ($LASTEXITCODE -ne 0 -or -not $build) { throw 'Static SQLite build failed' }
+          $sqlite = $build[-1]
+          if (-not (Test-Path -LiteralPath $sqlite -PathType Leaf)) { throw 'Missing static SQLite archive' }
+          dotnet publish native/amail/amail.csproj -c Release -r $env:RID --self-contained -p:PublishAot=true -p:RestoreLockedMode=true "-p:SqliteNativeLibrary=$sqlite" -o .temp/ci/rewrite/publish
+      - name: Verify the exact shipped executable without adjacent libraries
+        shell: pwsh
+        run: |
+          python infra/rewrite/native_artifact.py stage $env:RID .temp/ci/rewrite/publish .temp/ci/rewrite/single
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $reference = python infra/rewrite/reference.py $env:RID
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $executable = if ($IsWindows) { 'amail.exe' } else { 'amail' }
+          $candidate = Join-Path '.temp/ci/rewrite/single' $executable
+          python infra/rewrite/cli_contract.py --reference "$reference" --candidate "$candidate"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/v030_profile_journey.py --binary "$candidate"
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Windows'
+        with:
+          node-version: '24'
+      - name: Exercise Windows browser approval and protected credentials
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.temp/ci/rewrite/chromium
+        run: |
+          tools=.temp/ci/rewrite/browser
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --package-lock=false playwright@1.51.1
+          node "$tools/node_modules/playwright/cli.js" install chromium
+          tls=.temp/ci/rewrite/tls
+          python infra/rewrite/tls_fixture.py "$tls"
+          candidate=.temp/ci/rewrite/single/amail.exe
+          playwright="$tools/node_modules/playwright/index.mjs"
+          node scripts/approval_journey.mjs --binary "$candidate" --browser-module "$playwright" \
+            --output .temp/ci/rewrite/approval
+          node scripts/device_journey.mjs --binary "$candidate" --browser-module "$playwright" \
+            --certificate "$tls/certificate.pem" --ca-certificate "$tls/ca.pem" --private-key "$tls/key.pem" \
+            --output .temp/ci/rewrite/device
+      - name: Package the inspected binary with the existing download layout
+        shell: pwsh
+        run: python infra/rewrite/native_artifact.py package $env:RID 0.4.0 .temp/ci/rewrite/single .temp/ci/rewrite/assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amail-native-aot-candidate-${{ matrix.rid }}-${{ github.sha }}
+          path: .temp/ci/rewrite/assets/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: amail-native-aot-windows-browser-${{ github.sha }}
+          path: |
+            .temp/ci/rewrite/approval/acceptance.json
+            .temp/ci/rewrite/device/acceptance.json
+          if-no-files-found: error
+          retention-days: 14
+
+  cloudflare:
+    name: TypeScript Worker roles and binding contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.temp/ci/rewrite/chromium
+    outputs:
+      artifact-id: ${{ steps.artifact.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+          package_json_file: workers/ts/package.json
+      - name: Typecheck and build all seven roles once
+        working-directory: workers/ts
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run typecheck
+          pnpm run build
+          pnpm test
+      - name: Install the browser used by the Billing handoff scenario
+        run: |
+          npm install --prefix .temp/ci/rewrite/browser --ignore-scripts --no-audit --no-fund --package-lock=false playwright@1.51.1
+          node .temp/ci/rewrite/browser/node_modules/playwright/cli.js install --with-deps chromium
+      - name: Exercise the staged bundle bytes with the established workerd scenarios
+        env:
+          AMAIL_DEVICE_BROWSER_MODULE: ${{ github.workspace }}/.temp/ci/rewrite/browser/node_modules/playwright/index.mjs
+        run: |
+          python -m unittest infra.rewrite.test_staging
+          python infra/rewrite/worker_artifact.py create
+          pnpm -C infra/tests/worker-boundary install --frozen-lockfile
+          export AMAIL_WORKER_CANDIDATE="$PWD/.temp/ci/rewrite/workers"
+          pnpm -C infra/tests/worker-boundary test
+          pnpm -C infra/tests/worker-boundary exec node --test peripheral-workers.candidate.mjs inbound-mail.candidate.mjs
+          python infra/rewrite/worker_artifact.py preflight
+      - uses: actions/upload-artifact@v4
+        id: artifact
+        with:
+          name: amail-workers-typescript-${{ github.sha }}
+          path: .temp/ci/rewrite/workers/
+          if-no-files-found: error
+          retention-days: 14
+
+  staging:
+    name: Inspect or replace the existing staging Worker versions
+    needs: cloudflare
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main') &&
+      (inputs.staging == 'inspect' ||
+       (inputs.staging == 'replace' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING'))
+    runs-on: ubuntu-24.04
+    environment: staging
+    concurrency:
+      group: amail-staging-graph-writer
+      cancel-in-progress: false
+    timeout-minutes: 20
+    env:
+      AMAIL_REWRITE_STAGING_MODE: ${{ inputs.staging }}
+      AMAIL_REWRITE_STAGING_SCOPE: ${{ inputs.scope }}
+      AMAIL_REWRITE_STAGING_CONFIRM: ${{ inputs.confirm }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.cloudflare.outputs.artifact-id }}
+          path: .temp/ci/rewrite/workers/
+          merge-multiple: true
+      - name: Apply the checked revision without changing the existing staging topology
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_EMAIL_ROUTING_TOKEN: ${{ secrets.CF_EMAIL_ROUTING_TOKEN }}
+        run: |
+          case "$AMAIL_REWRITE_STAGING_MODE" in
+            inspect) mode=--inspect ;;
+            replace) mode=--apply ;;
+            *) exit 2 ;;
+          esac
+          python infra/rewrite/staging.py "$mode" --scope "$AMAIL_REWRITE_STAGING_SCOPE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: amail-typescript-staging-receipt-${{ github.sha }}
+          path: .temp/ci/rewrite/staging-*.jsonl
+          if-no-files-found: ignore
+          retention-days: 14

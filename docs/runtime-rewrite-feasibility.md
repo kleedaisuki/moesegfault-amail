@@ -1,0 +1,142 @@
+# TypeScript Worker and C# native application feasibility
+
+The target is a TypeScript Cloudflare backend and a single native C# executable
+containing **both** the command client and the daemon. Treat them as two
+independent replacements, neither requiring the other. Keep the released Rust
+v0.4.0 client and current service as the compatibility baseline. See the active
+[role topology](operations.md), [artifact contract](deployment-artifact-foundation.md),
+and [credential contract](auth-storage.md).
+
+## Cloudflare Worker
+
+TypeScript is a viable replacement for the platform-facing Worker code.
+Use the current compatibility date/flags and generate binding types with
+[`wrangler types`](https://developers.cloudflare.com/workers/languages/typescript/).
+Keep Worker names, event surfaces and bindings in place: fetch-only API, private
+scheduled-only maintenance, email-only ingress, and separate lifecycle and
+trace Queue consumers. Keep D1 migrations, R2 keys, routing-rule ownership, and
+Queue payloads. A TypeScript bundle needs the same tests-to-deployment byte
+identity as the current Rust/Wasm artifact, not a weaker promotion lane.
+
+Start with message detail and archive retrieval, after the common authentication
+and profile preflight and without another network hop. Narrow the storage
+projection; the Rust query already omits actual body and embedding contents.
+Detail needs one D1 lookup after preflight. Archive needs a visibility lookup,
+one R2 GET, and a second visibility lookup after GET; return the native
+[R2 stream](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)
+unmodified. Keep the existing API headers, status and problem shape, no implicit
+read mutation, and the owner/profile/generation/deletion/accepted-projection
+rules, including a revoke or delete between R2 GET and the second lookup. Compare
+both versions on the same seeded fixtures with the released CLI. Collect D1/R2
+calls, CPU, time to first byte and full transfer for small and large ZIPs.
+
+Defer provider submission, address reconciliation, Billing and scheduled or
+queue-driven effects until their D1/R2 state and failure semantics are matched.
+Each effect has one writer; an ambiguous send keeps its existing idempotency key
+and is reconciled, never mirrored or blindly submitted again.
+[Cloudflare gradual deployments](https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/#version-skew)
+can mix request and binding versions. As in [F1 online schema evolution](https://research.google/pubs/online-asynchronous-schema-change-in-f1/),
+old and new readers/writers must agree on shared state during rollout and
+rollback. The read slice avoids this problem by changing no persisted format.
+The complete rewrite uses no Rust/Wasm application dependency. Preserve the
+exact-vector scorer and cursor boundary explicitly; use a bounded regular
+expression implementation rather than assuming JavaScript `RegExp` is
+equivalent to the Rust engine. Keep Rust under [legacy](../legacy/README.md)
+as a behavioral oracle and rollback source.
+
+## C# command client and daemon
+
+Use .NET 10 [Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)
+as the initial release candidate, with source-generated JSON. Preserve the
+existing executable name, release archives and five build targets (Linux and
+macOS x64/arm64, Windows x64), including minimum OS and native library
+compatibility. Test execution from a clean install with no auxiliary app DLL/SO
+or preinstalled .NET. Pin the SQLite source and compile flags if using
+[static linkage](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/interop);
+do not assume Native AOT embeds NuGet's native libraries.
+
+Keep the same state ownership: the C# daemon owns OAuth secrets and refresh,
+profile and lease state, durable sends, and lifecycle/sweep. Keep the daemon
+singleton/start locks and credential lock; Unix `FileStream.Lock` uses POSIX
+record locking, not the `flock` used by Rust. Preserve compatible Windows file
+locking and detached spawn without inherited capture handles. Reuse
+`AMAIL_HOME`, TOML and the current SQLite schemas, the platform keychain entry
+and exact credential encoding (12-byte nonce, ciphertext plus 16-byte tag and
+issuer/client AAD). Verify the native ChaCha20-Poly1305 capability on the
+existing minimum platforms rather than silently requiring newer Windows/OpenSSL.
+Preserve terminal fingerprint, enrollment, lease expiry and release. Device
+login disconnect cancels before credential persistence; a disconnect after a
+mail mutation was admitted is not a cancellation or permission to resubmit.
+The client remains a short-lived parser and renderer. The daemon should use a
+bounded execution queue, reject busy work before ACK, and release queued work
+only after the ACK is successfully sent. Stream stdout/stderr and exit frames
+per invocation; never redirect the daemon's process-wide console for a request.
+Shutdown stops admission and drains admitted work before releasing the lock.
+
+Keep v1 loopback framing and authenticated `Probe`/`Stop` for a predictable
+handoff. The current client already gates `Execute` on application version.
+Stop/drain the old daemon, then start the new client and daemon from the same
+binary; rollback reverses that handoff without a directory reset or parallel
+writers. A product candidate must exercise Rust → C# → Rust on the same
+fixture home, including saved credentials, pending send key, profiles, and
+refresh interruption, and drive the existing Windows browser and device login
+journeys with the resulting native release binary. Reuse the existing suite for
+ZIP, stdout JSONL and stderr machine schema parity; compare machine semantics,
+not incidental JSON ordering or framework-generated help.
+[McKeeman's differential testing](https://www.cs.tufts.edu/comp/150FP/archive/bill-mckeeman/DifferentailTesting.pdf)
+is the comparison model; live external writes are never replayed to compare them.
+
+## Local evidence
+
+November 30, 2026; isolated synthetic data on Debian 13 x86-64 VM, no service or
+provider traffic. Scratch sources and raw results are under
+`.temp/rewrite-feasibility/` while retained locally.
+
+| Probe | Result and scope |
+| --- | --- |
+| TypeScript archive with Wrangler 4.155.0 and workerd 1.20261023.1 | Strict type check against generated binding types. Applied migrations 0001–0020 to isolated D1 and seeded R2; streamed an 8,391,410-byte ZIP with byte equality and expected archive headers. Foreign, deleted, accepted-pending, and missing-object reads returned 404; unread state was unchanged. The fixture supplies a synthetic principal, not production OAuth/profile authorization or a revocation race. Repository-pinned workerd at the time of this probe cannot select the deployed 2026-09-25 compatibility date, so the probe used the newer runtime bundled with Wrangler. |
+| .NET SDK 10.0.404, Microsoft.Data.Sqlite 10.0.14, Native AOT linux-x64 | Opened an old-schema unresolved-send fixture and authenticated an independent ChaCha20-Poly1305 vector using the existing layout/AAD. Default package failed with only the executable present (missing `libe_sqlite3.so`); `DirectPInvoke` with the system static SQLite archive worked from an exe-only directory. The latter still used OS libraries, including `libz`, and is not evidence for the minimum deployment image. |
+| Native C# daemon handoff on Linux | C# probed the released Rust daemon. After stopping it, C# served protocol-v1 `Probe` and `Stop` to the released Rust CLI. A concurrent daemon could not acquire the same `daemon.lock` in either direction. The old CLI observed the C# daemon running and then stopped. The probe serves no `Execute` operation and does not establish a complete credential, profile, or pending-send handoff. |
+| Warm Rust daemon, newly launched command process per sample | Checksum-verified released v0.4.0 and C# Native AOT probe produced identical successful `daemon status` JSON against the same daemon in an isolated home. With 15 warmups and 150 alternating-order samples per executable (no shell or network call), Rust median/p95 were **5.32/6.48 ms**, C# **14.21/17.05 ms**. This is a concrete launch-plus-IPC regression on this host, not a prediction about complete C# mail operations or other OSes. |
+
+## Linux candidate profile and startup evidence
+
+The integrated Native AOT candidate passed the
+[profile journey](../scripts/v030_profile_journey.py) after statically linking
+SQLite 3.46.0. In a separate two-terminal same-home exercise, the published Rust
+v0.4.0 and C# executables each probed and stopped the other's daemon; a durable
+profile kept its original UUID, a C#-created ephemeral profile remained visible
+after rollback, and deactivation did not let another terminal seize the
+reservation. A separate isolated HTTPS fixture exercised authenticated cloud
+activation, permanent mailboxes with an empty generation, lease acquisition
+and release (including acquisition when no capability was retained locally),
+busy-lease errors, and already-expired profile release.
+
+Native AOT linkage on Linux x64 exposed
+[binutils PR32991](https://marc.info/?l=binutils&m=178362463035373&w=4):
+GNU as 2.46.1 emitted a relaxable GOT relocation for a push of the SQLite
+destructor callback. GNU ld 2.44 turned the push into a call, corrupting the
+argument frame before the first SQLite database could open. Compiling the
+private static SQLite archive with hidden visibility avoids that relocation;
+the fixed link passes both the isolated SQLite reproducer and the actual
+daemon profile journey.
+
+Each sample below launched a fresh process and drained stdout/stderr. The
+checksum-verified published Rust release and C# candidate from the working
+checkout (executable SHA-256
+`d92cc613757e132aa2d42dcee461d52017e5b37ea60cdf8db12b09b8ac4cfa3a`) used
+separate synthetic homes with resident daemons, telemetry off, and no network.
+The Debian 13 x86-64 VM processed five warmup and 40 measured pairs per command,
+alternating executable order within the pairs. Raw samples, where retained,
+are in `.temp/profile-rewrite-probe/linux-paired-profile-performance.json`.
+
+| Command | Rust median / p95 (ms) | C# median / p95 (ms) |
+| --- | ---: | ---: |
+| `--version` | 4.22 / 5.75 | 11.89 / 15.97 |
+| `discover` | 4.60 / 6.20 | 17.67 / 24.16 |
+| `daemon status` | 5.13 / 6.64 | 21.69 / 28.01 |
+| `config` (warm daemon) | 12.75 / 18.12 | 39.04 / 46.26 |
+
+The local startup regression remains visible even for offline commands. The
+measurements establish neither Linux distribution support nor behavior on
+Windows, macOS, or deployed Identity and Mail.

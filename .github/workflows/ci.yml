@@ -18,11 +18,16 @@ on:
         description: Run non-deploying checks, deploy staging, or promote production after review
         required: true
         type: choice
-        options: [device-production-inspect, device-production-complete, device-backend-complete, device-backend, device-acceptance, device-billing-acceptance, semantic-reuse-staging-restore-ingress, semantic-reuse-staging-resume, semantic-reuse-staging, semantic-reuse-production, checks, staging-inspect, staging, staging-e2e, staging-semantic-inspect, staging-semantic-recovery, staging-semantic-e2e, staging-semantic-diagnose, staging-billing-diagnose, staging-maintenance-repair, production-inspect, production, production-complete, production-api-only-maintenance, production-fresh-bootstrap, production-fresh-online]
+        options: [rewrite-staging, device-production-inspect, device-production-complete, device-backend-complete, device-backend, device-acceptance, device-billing-acceptance, semantic-reuse-staging-restore-ingress, semantic-reuse-staging-resume, semantic-reuse-staging, semantic-reuse-production, checks, staging-inspect, staging, staging-e2e, staging-semantic-inspect, staging-semantic-recovery, staging-semantic-e2e, staging-semantic-diagnose, staging-billing-diagnose, staging-maintenance-repair, production-inspect, production, production-complete, production-api-only-maintenance, production-fresh-bootstrap, production-fresh-online]
       confirm:
         description: Documented RUN_* or INSPECT_* confirmation; normal split upgrade preserves live policy
         required: false
         type: string
+      rewrite_scope:
+        description: Role group for a rewrite-staging dispatch
+        type: choice
+        options: [mail, role-monitor, identity-test-inbox]
+        default: mail
       trace_containment_run:
         description: Successful immutable staging capture-off attestation run
         required: false
@@ -106,6 +111,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'checks' }}
 
 jobs:
+  rewrite-staging:
+    name: Native AOT and TypeScript staging candidates
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.target == 'rewrite-staging' &&
+      (inputs.confirm == 'INSPECT_AMAIL_TYPESCRIPT_STAGING' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING') &&
+      (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main')
+    uses: ./.github/workflows/rewrite-candidate.yml
+    with:
+      staging: ${{ inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' && 'replace' || 'inspect' }}
+      confirm: ${{ inputs.confirm }}
+      scope: ${{ inputs.rewrite_scope }}
+    secrets: inherit
+
   device-backend:
     name: Device-code backend release
     permissions:
