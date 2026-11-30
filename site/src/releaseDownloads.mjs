@@ -1,6 +1,7 @@
 /** Current release coordinates; published links require the gated published build. */
 export const releaseVersion = 'v0.4.0';
 export const releaseTagUrl = `https://github.com/kleedaisuki/moesegfault-amail/releases/tag/${releaseVersion}`;
+export const lastRustReleaseUrl = 'https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0';
 
 /** Exact public assets produced by the current tag release workflow. */
 export const releaseDownloads = [

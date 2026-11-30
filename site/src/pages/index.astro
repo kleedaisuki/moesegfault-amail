@@ -16,7 +16,7 @@ import { candidateServiceNotice, releaseState } from '../releaseState';
           <a class="moe-button button button-primary" href="/manual/">{releaseState === 'published' ? '开始使用' : '了解候选设计'} <span aria-hidden="true">↗</span></a>
           <a class="moe-button button button-secondary" data-variant="secondary" href="/manual/#安装与首次登录">{releaseState === 'published' ? '选择安装包' : '预览安装指南'} <span aria-hidden="true">↗</span></a>
         </div>
-        <p class="hero-note">为 <code>mail.moesegfault.dev</code> 而生 · Linux / macOS / Windows<br />{releaseState === 'published' ? <>v0.4.0 已发布；<a href={releaseTagUrl}>下载安装包与 Agent Skill ↗</a></> : 'v0.4.0 尚未发布；安装包与 Agent Skill 将在验收后开放。'}</p>
+        <p class="hero-note">为 <code>mail.moesegfault.dev</code> 而生 · Linux / macOS / Windows<br />{releaseState === 'published' ? <>v0.4.0 已发布；<a href={releaseTagUrl}>下载安装包与 Agent Skill ↗</a> · <a href="/manual/#macos-download-compatibility">macOS 版本要求</a></> : 'v0.4.0 尚未发布；安装包与 Agent Skill 将在验收后开放。'}</p>
         {releaseState === 'candidate' && <p class="hero-note">{candidateServiceNotice}</p>}
       </div>
       <div class="hero-art" aria-label="amail 工作流示意：检索邮件、交给 Agent 处理并以 ZIP 发送">

@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { checkReleaseState, checkPublishedRelease } from './check-release-state.mjs';
-import { releaseDownloads, releaseTagUrl as tagUrl } from '../src/releaseDownloads.mjs';
+import { lastRustReleaseUrl, releaseDownloads, releaseTagUrl as tagUrl } from '../src/releaseDownloads.mjs';
 
 const releasesUrl = 'https://github.com/kleedaisuki/moesegfault-amail/releases';
 const serviceNotice = '这是 v0.4.0 staging 候选版本说明，尚未发布，不表示邮件服务或发送已开放。';
 const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+const macosLink = '<a href="/manual/#macos-download-compatibility">macOS 版本要求</a>';
+const macosNotice = `<aside id="macos-download-compatibility">sw_vers -productVersion、macOS 12 或更新版本。SHA256SUMS。
+  <a href="${lastRustReleaseUrl}">最后的 Rust 版 v0.4.0</a></aside>`;
 const claims = {
   index: ['v0.4.0 尚未发布', 'v0.4.0 已发布'],
   'manual/index': ['v0.4.0 尚未开放下载', 'v0.4.0 已发布'],
@@ -35,6 +38,8 @@ function fixture(state) {
      ${path === 'changelog/index' ? '<h2 id="v0.4.0">v0.4.0</h2><a href="#v0.4.0">v0.4.0</a><h2 id="v0.3.3">v0.3.3</h2><a href="#v0.3.3">v0.3.3</a><h2 id="v0.3.2">v0.3.2</h2><a href="#v0.3.2">v0.3.2</a><h2 id="v0.3.1">v0.3.1</h2><a href="#v0.3.1">v0.3.1</a><h2 id="v0.3.0">v0.3.0</h2><a href="#v0.3.0">v0.3.0</a><h2 id="v0.2.0">v0.2.0</h2><a href="#v0.2.0">v0.2.0</a><h2 id="v0.1.0">v0.1.0</h2><a href="#v0.1.0">v0.1.0</a>' : ''}
      <p>${state === 'candidate' ? candidate : published}</p>
      ${state === 'candidate' ? `<p>${serviceNotice}</p>` : ''}
+     ${state === 'published' && path === 'index' ? macosLink : ''}
+     ${state === 'published' && path === 'manual/index' ? macosNotice : ''}
      ${state === 'published' && path === 'manual/index' ? releaseDownloads.map((asset) => `<a href="${asset.href}">${asset.label}</a>`).join('') : ''}
      ${state === 'published' || path !== 'index' ? `<a href="${state === 'published' ? tagUrl : releasesUrl}">Release</a>` : ''}`,
   ]));
@@ -55,7 +60,7 @@ for (const state of ['candidate', 'published']) {
     test(`${state} ${path}: wrong link fails`, () => {
       const pages = fixture(state);
       if (state === 'published') {
-        pages[path] = pages[path].replace(`href="${tagUrl}"`, `href="${tagUrl}-wrong"`);
+        pages[path] = pages[path].replace(`href="${tagUrl}">Release`, `href="${tagUrl}-wrong">Release`);
         assert.throws(() => checkReleaseState(state, pages, headers), /exact v0.4.0 Release link/);
       } else if (path === 'index') {
         pages[path] += `<a href="${tagUrl}">premature</a>`;
@@ -70,7 +75,7 @@ for (const state of ['candidate', 'published']) {
       test(`${state} ${path}: data-href cannot substitute for href`, () => {
         const pages = fixture(state);
         const url = state === 'published' ? tagUrl : releasesUrl;
-        pages[path] = pages[path].replace(`href="${url}"`, `data-href="${url}"`);
+        pages[path] = pages[path].replace(`href="${url}">Release`, `data-href="${url}">Release`);
         assert.throws(() => checkReleaseState(state, pages, headers), /[Rr]elease[s]? link is missing/);
       });
     }
@@ -125,6 +130,23 @@ test('published manual exposes every CLI, Skill and checksum download', () => {
     pages['manual/index'] = pages['manual/index'].replace(`href="${asset.href}"`, 'href="#removed"');
     assert.throws(() => checkReleaseState('published', pages, headers), /published download is missing/);
   }
+});
+
+test('published macOS notice discloses the floor and keeps a specific verified-download route', () => {
+  for (const removal of ['macOS 12 或更新版本', 'SHA256SUMS', `href="${lastRustReleaseUrl}"`]) {
+    const pages = fixture('published');
+    pages['manual/index'] = pages['manual/index'].replace(macosNotice, macosNotice.replace(removal, 'removed'));
+    assert.throws(() => checkReleaseState('published', pages, headers), /macOS floor and exact Rust fallback/);
+  }
+  const pages = fixture('published');
+  pages.index = pages.index.replace(macosLink, '');
+  assert.throws(() => checkReleaseState('published', pages, headers), /macOS floor and exact Rust fallback/);
+});
+
+test('candidate manual does not expose the published macOS fallback', () => {
+  const pages = fixture('candidate');
+  pages['manual/index'] += macosNotice.replace(lastRustReleaseUrl, releasesUrl);
+  assert.throws(() => checkReleaseState('candidate', pages, headers), /published macOS fallback/);
 });
 
 test('candidate pages never expose not-yet-published asset links', () => {

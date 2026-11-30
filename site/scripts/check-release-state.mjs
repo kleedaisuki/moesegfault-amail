@@ -1,10 +1,11 @@
 /** Verify every rendered route has the selected release state and its own links. */
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { releaseDownloads, releaseVersion, releaseTagUrl as tagUrl } from '../src/releaseDownloads.mjs';
+import { lastRustReleaseUrl, releaseDownloads, releaseVersion, releaseTagUrl as tagUrl } from '../src/releaseDownloads.mjs';
 
 const releasesUrl = 'https://github.com/kleedaisuki/moesegfault-amail/releases';
 const serviceNotice = '这是 v0.4.0 staging 候选版本说明，尚未发布，不表示邮件服务或发送已开放。';
+const macOSNotice = /<aside\b[^>]*\bid="macos-download-compatibility"[^>]*>([\s\S]*?)<\/aside>/;
 const pages = [
   { path: 'index', label: 'home', candidate: 'v0.4.0 尚未发布', published: 'v0.4.0 已发布' },
   { path: 'manual/index', label: 'manual', candidate: 'v0.4.0 尚未开放下载', published: 'v0.4.0 已发布' },
@@ -68,7 +69,8 @@ export function checkReleaseState(state, htmlByPath, headers) {
     if ((state === 'candidate') !== html.includes(serviceNotice)) {
       throw new Error(`${page.label}: incorrect candidate service-availability boundary`);
     }
-    if (state === 'published' && !hasHref(html, tagUrl)) {
+    // v0.4.0 is currently both the regular release and the fallback; require both anchors.
+    if (state === 'published' && !hasHref(html.replace(macOSNotice, ''), tagUrl)) {
       throw new Error(`${page.label}: exact v0.4.0 Release link is missing`);
     }
     if (state === 'candidate' && hasHref(html, tagUrl)) {
@@ -89,6 +91,16 @@ export function checkReleaseState(state, htmlByPath, headers) {
   if (!htmlByPath['manual/index'].includes('aria-label="用户手册目录"') ||
       !htmlByPath['changelog/index'].includes('aria-label="更新日志目录"')) {
     throw new Error('Manual or changelog table of contents is missing');
+  }
+  const compat = htmlByPath['manual/index'].match(macOSNotice);
+  const compatibilityLink = hasHref(htmlByPath.index, '/manual/#macos-download-compatibility');
+  if (state === 'published') {
+    if (!compat || !compat[1].includes('macOS 12 或更新版本') || !compat[1].includes('sw_vers -productVersion') ||
+        !compat[1].includes('SHA256SUMS') || !hasHref(compat[1], lastRustReleaseUrl) || !compatibilityLink) {
+      throw new Error('Published downloads must disclose the Native AOT macOS floor and exact Rust fallback');
+    }
+  } else if (compat || compatibilityLink) {
+    throw new Error('Candidate pages cannot expose the published macOS fallback');
   }
   const changelog = htmlByPath['changelog/index'];
   if (!changelog.includes('id="v0.4.0"') || !hasHref(changelog, '#v0.4.0')) {
