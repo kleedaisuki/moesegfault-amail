@@ -1,0 +1,21 @@
+{
+  "schema": "amail-native-aot-preview-admission/v1",
+  "version": "0.4.0",
+  "producer": {
+    "run_id": 46460473098,
+    "source_sha": "13072f5aee7a99b25fca65efe3c04f0d257a3ef2"
+  },
+  "staging": {
+    "run_id": 46461121213,
+    "source_sha": "c2724009e1e65d2c4da8915ca99daac9ace7ec1a",
+    "artifact_id": 15399515689,
+    "receipt_sha256": "2923efdc48b9b6dc8b2453dcae1e0351761b45b521a79863cca081dea13f926a"
+  },
+  "archives": {
+    "linux-x64": {"artifact_id": 15398552238, "sha256": "686ef4132357745978ff7c53db1dae236ca4e5e3c196bedc07a2fab679633d85"},
+    "linux-arm64": {"artifact_id": 15398915838, "sha256": "c460d6edbcda53b4eed059109e0c1447fc71deaf3ec381819a63cd2d5b8bbcc7"},
+    "win-x64": {"artifact_id": 15399880186, "sha256": "852543d77617a64f1e5aa7f3b75c80cac1cc998283daad66f6eabb928deb82b8"},
+    "osx-x64": {"artifact_id": 15399330787, "sha256": "d2e391c5b4168d35d2348d3979c8ee5a061928c743f8f07fba1c6ada0daaedab"},
+    "osx-arm64": {"artifact_id": 15399560012, "sha256": "9d90f25668863b81e1e89e11e75bf0c280b6dfa8bfd3001929008fcd129d628f"}
+  }
+}

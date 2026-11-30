@@ -11,7 +11,7 @@ on:
         required: false
         type: string
       preview_native_aot:
-        description: Build and verify an unpublished Native AOT bundle, including at v0.4.0
+        description: Assemble an unpublished Native AOT preview; the rewrite branch reuses reviewed archives
         type: boolean
         default: false
 
@@ -37,6 +37,7 @@ jobs:
       source_sha: ${{ steps.version.outputs.source_sha }}
       native_aot: ${{ steps.version.outputs.native_aot }}
       preview_native_aot: ${{ steps.version.outputs.preview_native_aot }}
+      preview_reuse: ${{ steps.version.outputs.preview_reuse }}
       reuse_candidate: ${{ steps.candidate.outputs.reuse_candidate }}
       build_matrix: ${{ steps.native.outputs.build_matrix || steps.candidate.outputs.build_matrix }}
       focused_native: ${{ steps.patch.outputs.focused_native }}
@@ -62,9 +63,14 @@ jobs:
           PREVIEW_NATIVE_AOT: ${{ inputs.preview_native_aot == true }}
         run: |
           preview=()
+          preview_reuse=false
           if [ "$PREVIEW_NATIVE_AOT" = true ]; then
-            test "$GITHUB_EVENT_NAME:$GITHUB_REF" = 'workflow_dispatch:refs/heads/main'
             test -z "$RECOVER_RUN_ID"
+            case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+              workflow_dispatch:refs/heads/main) ;;
+              workflow_dispatch:refs/heads/codex/runtime-rewrite) preview_reuse=true ;;
+              *) echo '::error::Untrusted preview source'; exit 1 ;;
+            esac
             preview=(--preview-native-aot)
           fi
           selected=$(python infra/release/select_runtime.py version "${preview[@]}")
@@ -91,11 +97,14 @@ jobs:
                 publish=true
               fi
               ;;
+            workflow_dispatch:refs/heads/codex/runtime-rewrite)
+              test "$preview_reuse" = true
+              ;;
             *) echo '::error::Untrusted release source'; exit 1 ;;
           esac
           {
             printf 'tag=v%s\nrecover=%s\npublish=%s\nsource_sha=%s\n' "$version" "$recover" "$publish" "$source_sha"
-            printf 'native_aot=%s\npreview_native_aot=%s\n' "$native_aot" "$PREVIEW_NATIVE_AOT"
+            printf 'native_aot=%s\npreview_native_aot=%s\npreview_reuse=%s\n' "$native_aot" "$PREVIEW_NATIVE_AOT" "$preview_reuse"
           } >> "$GITHUB_OUTPUT"
       - name: Admit the reviewed native-only patch and compatible deployed runtime
         id: patch
@@ -109,7 +118,7 @@ jobs:
         run: python infra/release/promote_candidate.py admit '${{ steps.version.outputs.tag }}'
       - name: Select the Native AOT release matrix and Worker API contract
         id: native
-        if: steps.version.outputs.native_aot == 'true'
+        if: steps.version.outputs.native_aot == 'true' && steps.version.outputs.preview_reuse != 'true'
         shell: bash
         run: |
           matrix=$(python infra/release/select_runtime.py matrix)
@@ -121,7 +130,7 @@ jobs:
   build:
     name: Build ${{ matrix.target }}
     needs: preflight
-    if: needs.preflight.outputs.recover != 'true'
+    if: needs.preflight.outputs.recover != 'true' && needs.preflight.outputs.preview_reuse != 'true'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.preflight.outputs.build_matrix) }}
@@ -458,20 +467,57 @@ jobs:
     name: Assemble and verify release bundle
     needs: [preflight, build, reuse-candidate]
     if: >-
-      always() && !cancelled() && needs.preflight.outputs.recover != 'true' &&
-      needs.build.result == 'success' &&
-      (needs.preflight.outputs.reuse_candidate != 'true' || needs.reuse-candidate.result == 'success')
+      always() && !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.recover != 'true' &&
+      (needs.preflight.outputs.preview_reuse == 'true' ||
+        (needs.build.result == 'success' &&
+         (needs.preflight.outputs.reuse_candidate != 'true' || needs.reuse-candidate.result == 'success')))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
     permissions:
       contents: read
+      actions: read
       id-token: write
       attestations: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ needs.preflight.outputs.preview_reuse == 'true' && '0' || '1' }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: needs.preflight.outputs.preview_reuse == 'true'
+        with:
+          python-version: '3.12'
+      - name: Admit the original successful native and staging runs
+        if: needs.preflight.outputs.preview_reuse == 'true'
+        id: preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python infra/release/native_aot_preview.py admit
       - uses: actions/download-artifact@v4
+        if: needs.preflight.outputs.preview_reuse == 'true'
+        with:
+          artifact-ids: ${{ steps.preview.outputs.native_artifacts }}
+          run-id: ${{ steps.preview.outputs.producer_run }}
+          github-token: ${{ github.token }}
+          path: .temp/release-preview/native
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: needs.preflight.outputs.preview_reuse == 'true'
+        with:
+          artifact-ids: ${{ steps.preview.outputs.staging_artifact }}
+          run-id: ${{ steps.preview.outputs.staging_run }}
+          github-token: ${{ github.token }}
+          path: .temp/release-preview/staging
+          merge-multiple: true
+      - name: Copy the five checked archives without changing their bytes
+        if: needs.preflight.outputs.preview_reuse == 'true'
+        run: >-
+          python infra/release/native_aot_preview.py assemble .temp/release-preview/native
+          .temp/release-preview/staging/acceptance.json dist
+      - uses: actions/download-artifact@v4
+        if: needs.preflight.outputs.preview_reuse != 'true'
         with:
           pattern: amail-*
           path: dist
