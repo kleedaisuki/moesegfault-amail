@@ -442,6 +442,12 @@ staged bytes (`A B`) and passes on the corrected bundle (`AB`), including an
 authenticated search hit and an HTML-only download (no synthesized
 `body.txt` member). Three malformed Worker block/anchor cases and one C#
 whitespace-only paragraph inside an anchor still differ in block layout.
+The [HTML projection rollout](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46499946176)
+changed `api.mjs` and `maintenance.mjs` out of 35 artifact members. The
+[deployment journal](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46499946176/artifacts/15419635291)
+verified API `ebe4fc94-6407-48af-9a51-14ee34701319` and maintenance
+`fb588c44-a0a2-47e9-a046-ae9002f3a6ef`, with the other three Mail roles
+unchanged. The exact deployed modules match the local Workerd candidate.
 
 A controlled six-request v1 admission burst against the published Rust and
 the checked C# daemon independently returned pre-execution busy ACKs on both
