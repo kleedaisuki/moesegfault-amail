@@ -52,11 +52,13 @@ def select(root: Path, *, preview_native_aot: bool = False) -> tuple[str, bool]:
     return site, native
 
 
-def native_matrix() -> dict[str, list[dict[str, str]]]:
+def native_matrix(*, macos_arm64_only: bool = False) -> dict[str, list[dict[str, str]]]:
     rows = [{"os": runner, "target": target, "rid": rid}
             for runner, target, rid in NATIVE_PLATFORMS]
     if len(rows) != len(TARGETS) or {row["target"] for row in rows} != {name for name, _ in TARGETS}:
         raise ValueError("native release matrix differs from the public download contract")
+    if macos_arm64_only:
+        rows = [row | {"os": "macos-15"} for row in rows if row["rid"] == "osx-arm64"]
     return {"include": rows}
 
 
@@ -74,12 +76,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("field", choices=("version", "matrix", "worker"))
     parser.add_argument("--preview-native-aot", action="store_true")
+    parser.add_argument("--macos-arm64-only", action="store_true")
     args = parser.parse_args()
+    if args.macos_arm64_only and args.field != "matrix":
+        parser.error("--macos-arm64-only requires the matrix command")
     if args.field == "version":
         version, native = select(ROOT, preview_native_aot=args.preview_native_aot)
         print(f"{version} {str(native).lower()}")
     elif args.field == "matrix":
-        print(json.dumps(native_matrix(), separators=(",", ":")))
+        print(json.dumps(native_matrix(macos_arm64_only=args.macos_arm64_only), separators=(",", ":")))
     else:
         service, api = worker_versions(ROOT)
         print(f"v{service} {api}")

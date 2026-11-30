@@ -18,6 +18,10 @@ on:
         description: Build both Native AOT release layouts and verify them on staging without publishing
         type: boolean
         default: false
+      rehearse_macos_arm64_only:
+        description: Check only both Apple Silicon layouts on macOS 15; no assembly or staging login
+        type: boolean
+        default: false
 
 env:
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -43,6 +47,7 @@ jobs:
       preview_native_aot: ${{ steps.version.outputs.preview_native_aot }}
       preview_reuse: ${{ steps.version.outputs.preview_reuse }}
       rehearse_native_release: ${{ steps.version.outputs.rehearse_native_release }}
+      rehearse_macos_arm64_only: ${{ steps.version.outputs.rehearse_macos_arm64_only }}
       split_assets: ${{ steps.version.outputs.split_assets }}
       reuse_candidate: ${{ steps.candidate.outputs.reuse_candidate }}
       build_matrix: ${{ steps.native.outputs.build_matrix || steps.candidate.outputs.build_matrix }}
@@ -68,9 +73,11 @@ jobs:
           RECOVER_RUN_ID: ${{ inputs.recover_run_id }}
           PREVIEW_NATIVE_AOT: ${{ inputs.preview_native_aot == true }}
           REHEARSE_NATIVE_RELEASE: ${{ inputs.rehearse_native_release == true }}
+          REHEARSE_MACOS_ARM64_ONLY: ${{ inputs.rehearse_macos_arm64_only == true }}
         run: |
           preview=()
           preview_reuse=false
+          if [ "$REHEARSE_MACOS_ARM64_ONLY" = true ]; then test "$REHEARSE_NATIVE_RELEASE" = true; fi
           if [ "$REHEARSE_NATIVE_RELEASE" = true ]; then
             test "$GITHUB_EVENT_NAME:$GITHUB_REF" = workflow_dispatch:refs/heads/codex/runtime-rewrite
             test "$PREVIEW_NATIVE_AOT" = false && test -z "$RECOVER_RUN_ID" || exit 1
@@ -121,6 +128,7 @@ jobs:
             printf 'tag=v%s\nrecover=%s\npublish=%s\nsource_sha=%s\n' "$version" "$recover" "$publish" "$source_sha"
             printf 'native_aot=%s\npreview_native_aot=%s\npreview_reuse=%s\n' "$native_aot" "$PREVIEW_NATIVE_AOT" "$preview_reuse"
             printf 'split_assets=%s\nrehearse_native_release=%s\n' "$split_assets" "$REHEARSE_NATIVE_RELEASE"
+            printf 'rehearse_macos_arm64_only=%s\n' "$REHEARSE_MACOS_ARM64_ONLY"
           } >> "$GITHUB_OUTPUT"
       - name: Admit the reviewed native-only patch and compatible deployed runtime
         id: patch
@@ -136,8 +144,12 @@ jobs:
         id: native
         if: steps.version.outputs.native_aot == 'true' && steps.version.outputs.preview_reuse != 'true'
         shell: bash
+        env:
+          REHEARSE_MACOS_ARM64_ONLY: ${{ steps.version.outputs.rehearse_macos_arm64_only }}
         run: |
-          matrix=$(python infra/release/select_runtime.py matrix)
+          args=()
+          if [ "$REHEARSE_MACOS_ARM64_ONLY" = true ]; then args=(--macos-arm64-only); fi
+          matrix=$(python infra/release/select_runtime.py matrix "${args[@]}")
           worker=$(python infra/release/select_runtime.py worker)
           read -r runtime_tag api_version <<< "$worker"
           printf 'build_matrix=%s\nruntime_tag=%s\napi_version=%s\nacceptance_kind=native-aot\n' \
@@ -397,6 +409,7 @@ jobs:
       always() && !cancelled() && needs.preflight.result == 'success' &&
       (needs.preflight.outputs.acceptance_kind == 'device-code' || needs.preflight.outputs.acceptance_kind == 'native-aot') &&
       (needs.preflight.outputs.publish == 'true' || needs.preflight.outputs.rehearse_native_release == 'true') &&
+      needs.preflight.outputs.rehearse_macos_arm64_only != 'true' &&
       needs.preflight.outputs.recover != 'true' && needs.build.result == 'success'
     runs-on: windows-latest
     timeout-minutes: 25
@@ -555,6 +568,7 @@ jobs:
     needs: [preflight, build, reuse-candidate]
     if: >-
       always() && !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.recover != 'true' &&
+      needs.preflight.outputs.rehearse_macos_arm64_only != 'true' &&
       (needs.preflight.outputs.preview_reuse == 'true' ||
         (needs.build.result == 'success' &&
          (needs.preflight.outputs.reuse_candidate != 'true' || needs.reuse-candidate.result == 'success')))

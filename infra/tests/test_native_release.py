@@ -53,6 +53,8 @@ class NativeReleaseTest(unittest.TestCase):
         self.assertEqual({row["target"] for row in native_matrix()["include"]}, {name for name, _ in TARGETS})
         self.assertEqual({row["rid"] for row in native_matrix()["include"]},
                          {"linux-x64", "linux-arm64", "win-x64", "osx-arm64", "osx-x64"})
+        self.assertEqual(native_matrix(macos_arm64_only=True)["include"],
+                         [{"os": "macos-15", "target": "aarch64-apple-darwin", "rid": "osx-arm64"}])
 
     def test_future_version_round_trips_through_candidate_packager(self) -> None:
         helper = ROOT / "infra/rewrite/native_artifact.py"
