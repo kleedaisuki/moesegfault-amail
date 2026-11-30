@@ -534,6 +534,32 @@ manifest. All five split archives have exactly the expected members. All four
 macOS split executables declare a 12.0 load floor; these hosted runs do not
 exercise macOS 12–14. The public Release and production were untouched.
 
+The next candidate restores legacy configured HTTP URL spellings. The public
+Rust binary accepted percent-encoded host labels, nonstandard HTTP authority
+slashes, a trailing backslash, and embedded ASCII tabs; the prior Native AOT
+candidate rejected eight of 40 actual status/config fixtures. The updated
+candidate matches all 40, including rejection of encoded delimiters, and
+stores and displays the same raw configured strings. Adapting the parsed
+HTTP URI only after appending the request path is important: a legacy trailing
+backslash plus `/v1/messages` is a double slash on the wire, not a normalized
+single slash. Credential and profile identity keys keep the raw issuer and
+configuration. The isolated HTTPS journey uses an escaped Mail host with the
+legacy slash form and an alternate loopback callback spelling; all eleven
+checks passed including actual login, archive export and Rust send recovery.
+The canonical absent-daemon status benchmark's paired median changed by
+`+0.17 ms` over 60 alternating Linux x64 pairs.
+
+At the MIME boundary, the previous bundle produced phantom container
+attachments when the first delimiter was already closed, and accepted
+unpadded Base64 while rejecting valid legacy concatenated padded strings.
+The corrected bundle matches the archived Rust Worker in 62 real Workerd
+transfer/container comparisons and five actual R2 ZIP entry comparisons.
+The permanent ingress fixture checks byte-exact attachment content across
+independently padded Base64 segments and no archive asset for an empty
+multipart container. The predecessor rejects that fixture. In 40 alternating
+pairs of 20 local inbound-archive calls, a short memo cost `+0.002 ms` per
+message and a 70 KB Base64 memo `+0.085 ms` per message (paired medians).
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)

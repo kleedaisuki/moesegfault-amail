@@ -105,8 +105,9 @@ Cloudflare deployments. It requires the checked TypeScript files to match
 the current staging witness, then tests device and real inbound use on the
 same Windows pair. Isolated HTTPS records both Linux executable digests.
 The same run can assemble an unpublished preview only from its original
-archives and matching receipts. Public standalone archive names and the
-release workflow are unchanged.
+archives and matching receipts. The separately gated tagged release keeps the
+original standalone names and adds all five split archives; see the
+[release bundle contract](deployment-artifact-foundation.md#submission-and-release).
 If only assembly was skipped or interrupted, use
 `confirm=ASSEMBLE_AMAIL_SPLIT_PREVIEW` with `source_run` set to the original
 successful split run. This mode checks the original five platforms,
