@@ -57,12 +57,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: rewrite-candidate-${{ github.ref }}
+  group: rewrite-candidate-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
   native:
     name: Native AOT ${{ matrix.rid }}
+    if: inputs.staging != 'inspect'
     strategy:
       fail-fast: false
       matrix:
@@ -267,4 +268,75 @@ jobs:
           name: amail-typescript-staging-receipt-${{ github.sha }}
           path: .temp/ci/rewrite/staging-*.jsonl
           if-no-files-found: ignore
+          retention-days: 14
+
+  staging-native:
+    name: Exercise the shipped Windows executable on the new staging runtime
+    needs: [native, cloudflare, staging]
+    if: inputs.staging == 'replace' && inputs.scope == 'mail'
+    runs-on: windows-latest
+    environment: staging
+    concurrency:
+      group: amail-staging-graph-writer
+      cancel-in-progress: false
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.temp/ci/rewrite/chromium
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: amail-native-aot-candidate-win-x64-${{ github.sha }}
+          path: .temp/ci/rewrite/installation
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.cloudflare.outputs.artifact-id }}
+          path: .temp/ci/rewrite/workers/
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: amail-typescript-staging-receipt-${{ github.sha }}
+          path: .temp/ci/rewrite/witness
+      - name: Install the exact Windows package and browser fixture
+        shell: bash
+        run: |
+          cd .temp/ci/rewrite/installation
+          sha256sum --check ./*.sha256
+          unzip -q ./*.zip
+          cd "$GITHUB_WORKSPACE"
+          tools=.temp/ci/rewrite/browser
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --package-lock=false playwright@1.51.1
+          node "$tools/node_modules/playwright/cli.js" install chromium
+      - name: Require checked Mail versions before the real-user journey
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-apply-${{ github.run_id }}.jsonl"
+      - name: Exercise real staging Identity and subscription navigation without authorization to spend
+        shell: bash
+        env:
+          STAGING_E2E_USERNAME: ${{ secrets.STAGING_E2E_USERNAME }}
+          STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
+        run: |
+          node scripts/staging_device_journey.mjs --binary .temp/ci/rewrite/installation/amail.exe \
+            --browser-module .temp/ci/rewrite/browser/node_modules/playwright/index.mjs \
+            --output .temp/ci/rewrite/staging-journey
+      - name: Require that the same versions served the whole journey
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-apply-${{ github.run_id }}.jsonl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amail-native-aot-staging-acceptance-${{ github.sha }}
+          path: .temp/ci/rewrite/staging-journey/acceptance.json
+          if-no-files-found: error
           retention-days: 14

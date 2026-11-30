@@ -500,16 +500,40 @@ def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool)
     journal.emit("deployment_verified", roles={name: asdict(value) for name, value in current.items()})
 
 
+def check_receipt(api: Cloudflare, source: dict[str, str], scope: str, path: Path) -> None:
+    """Bracket an actual staging user journey with the same-run serving versions."""
+    lines = safe_read(path).splitlines()
+    if not lines or len(lines) > 100:
+        raise StageError("staging_receipt_unverified")
+    last = json.loads(lines[-1])
+    names = SCOPES[scope]
+    if (not isinstance(last, dict) or last.get("schema") != "amail-ts-staging/v1"
+            or last.get("realm") != "staging" or last.get("event") != "deployment_verified"
+            or any(last.get(key) != value for key, value in source.items())
+            or not isinstance(last.get("roles"), dict) or set(last["roles"]) != set(names)):
+        raise StageError("staging_receipt_unverified")
+    for name in names:
+        expected = last["roles"][name]
+        if api.serving(name) != Pin(uuid(expected["deployment_id"]), uuid(expected["version_id"])):
+            raise StageError("staging_journey_serving_version_changed")
+    health(names)
+    print(f"PASS staging serving versions match the checked artifact for {scope}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--inspect", action="store_true")
     mode.add_argument("--apply", action="store_true")
+    mode.add_argument("--check-receipt", type=Path)
     parser.add_argument("--scope", choices=tuple(SCOPES), default="mail")
     args = parser.parse_args()
     try:
         api, source = staged_api(args)
-        replace(api, source, args.scope, apply=args.apply)
+        if args.check_receipt is None:
+            replace(api, source, args.scope, apply=args.apply)
+        else:
+            check_receipt(api, source, args.scope, args.check_receipt)
     except StageError as error:
         print(f"staging_rewrite=UNVERIFIED reason={error}", file=sys.stderr)
         return 1

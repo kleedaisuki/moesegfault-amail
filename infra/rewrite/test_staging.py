@@ -146,6 +146,17 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(self.provider.uploads, [ROLE])
         self.assertEqual(self.provider.deployments, [])
 
+    def test_acceptance_requires_the_same_run_and_serving_version(self) -> None:
+        self.run_candidate()
+        journal, = self.folder.parent.glob("staging-*.jsonl")
+        with redirect_stdout(io.StringIO()):
+            staging.check_receipt(self.provider, self.source, ROLE, journal)
+        with self.assertRaisesRegex(staging.StageError, "staging_receipt_unverified"):
+            staging.check_receipt(self.provider, self.source | {"run_id": "124"}, ROLE, journal)
+        self.provider.active = OLD
+        with self.assertRaisesRegex(staging.StageError, "staging_journey_serving_version_changed"):
+            staging.check_receipt(self.provider, self.source, ROLE, journal)
+
     def test_ambiguous_deployment_is_neither_retried_nor_rolled_back(self) -> None:
         self.provider.ambiguous = True
         with self.assertRaisesRegex(staging.StageError, "provider_write_outcome_unknown"):

@@ -140,3 +140,37 @@ are in `.temp/profile-rewrite-probe/linux-paired-profile-performance.json`.
 The local startup regression remains visible even for offline commands. The
 measurements establish neither Linux distribution support nor behavior on
 Windows, macOS, or deployed Identity and Mail.
+
+### Two-candidate HTTPS journey
+
+The Linux x64 C# Native AOT executable
+`9102654e7c5a37df140ff9783ff6ab3ef080c59c2b60839e90aaa20b5b5463fd`
+passed the Rust → C# → Rust state handoff and an independent localhost HTTPS
+journey through TypeScript API bundle
+`d359b2a57bc10614839e3613fcb41616ad5321cb2aa83b79429bc2a2614e8316`.
+The API ran in workerd with compatibility date `2026-09-25`, existing D1
+migrations and isolated R2. A synthetic OIDC issuer and real isolated Linux
+Secret Service exercised PKCE, protected storage, signed access-token
+validation, write-lease acquisition, and the logout revocation. Search/get
+enforced ownership and kept the typed foreign-message error. ZIP bytes were
+unchanged across R2, HTTPS and native extraction, with no implicit read
+mutation; explicit mark/delete wrote the expected D1 state. The fixture
+rejected all nonfixture provider egress. The script and digest-bound receipt,
+where retained, are under `.temp/cli-rewrite/`.
+
+The final service keeps asynchronous admission and workers but uses bounded
+synchronous loopback I/O in the short-lived native frontend. Offline discovery
+can write the shipped JSONL directly; the experimental version fast path was
+not kept. On the same Linux VM with resident daemons and telemetry off, rotating
+three executables over 40 measured samples per workload gave these medians:
+
+| Command | Released Rust (ms) | Initial C# (ms) | Final C# (ms) |
+| --- | ---: | ---: | ---: |
+| `--version` | 5.30 | 13.12 | 13.25 |
+| `discover` | 4.99 | 18.07 | 17.50 |
+| `daemon status` | 5.48 | 21.49 | 20.75 |
+| `config` (warm daemon) | 12.15 | 37.10 | 35.33 |
+
+The raw samples are in `.temp/cli-rewrite/paired-final.json` where retained.
+These local results establish behavior and expose the remaining startup cost;
+they do not establish native platform coverage or deployed provider behavior.
