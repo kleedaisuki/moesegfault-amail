@@ -592,10 +592,34 @@ passed the missing standalone and split checks with unchanged application and
 archive inputs. Locally assembling the ten checked archives from those runs
 plus Agent Skill passed the eleven-name/hash check and exact split member check.
 Both Apple Silicon executables still declare a macOS 12.0 load floor. The
-normal native matrix now uses the verified macOS 15 Apple Silicon image. This
-is five-platform build and compatibility evidence, not a successful combined
-rehearsal or live acceptance for the Windows archives in the local assembly:
-their binary hashes differ from the independently staged Windows executable.
+normal native matrix now uses the verified macOS 15 Apple Silicon image. That
+local assembly demonstrated five-platform build and compatibility, not real
+device acceptance for its Windows binaries: those hashes differ from the
+independently staged Windows executable.
+
+The [reviewed archive rehearsal](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46521530587)
+closed that gap without rebuilding. It reused the four successful
+platform jobs from attempt 1 of the original run and the successful
+Apple Silicon supplement. Both original Windows ZIPs passed real staging
+Identity device login, denial, Billing handoff and cancel, and cleanup.
+The [device receipts](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46521530587/artifacts/15426419875)
+identify the standalone client (`2062ec4ecb89…`), split client
+(`52467b554045…`) and split daemon (`858922a40aed…`) separately.
+The workflow confirmed the pinned Mail Worker serving versions before and
+after the two journeys.
+
+The [unpublished preview](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46521530587/artifacts/15426872738)
+contains eleven archives (five standalone, five split, and Agent Skill) and
+`SHA256SUMS`. A separate download verified the complete inventory and
+checksums, compared all ten native archives byte for byte with their originals,
+and matched the two receipt hashes to
+[the provenance record](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46521530587/artifacts/15427237508).
+Compared with the standalone archives, the split archives are 25–29% larger
+compressed (1.58–1.87 MiB more across these five targets); these figures measure
+download size, not process latency or memory. This was an unpublished preview,
+not the original run retroactively passing or tagged publication. The release,
+production and site jobs were skipped. macOS 12–14 still lack live execution
+evidence; the loader's 12.0 floor is not runtime acceptance.
 
 ## v0.4.0 device login — published
 

@@ -167,6 +167,27 @@ When only Apple Silicon proof is missing, adding
 runner without rebuilding the other targets. The focused run emits only the
 two arm64 archives; it does not assemble a release or execute a staging device
 login.
+
+If existing platform jobs already checked all ten archives, the rewrite branch
+can rehearse the reviewed originals without rebuilding:
+
+```sh
+gh workflow run release.yml --ref codex/runtime-rewrite \
+  -f rehearse_reviewed_native=REHEARSE_REVIEWED_NATIVE_ARCHIVES
+```
+
+The [reviewed source record](../infra/release/reviewed-native-rehearsal.json)
+pins the original run attempts, archive artifact IDs and SHA-256 digests.
+The rehearsal verifies the original producer job and checkout inputs for each
+archive, then runs the real Windows staging device flow against the extracted
+standalone executable and the original split pair. It requires the same
+staging Worker versions before and after the device flow. On success, the
+same run emits the checksummed `reviewed-native-preview-v*` bundle and a
+separate `reviewed-native-provenance-v*` artifact with
+`REVIEWED-PROVENANCE.json`. Use both artifacts from that run when trying the
+unpublished split package. Cross-run archive reuse is a rehearsal path, not
+tagged release or recovery evidence.
+
 Recovery can reuse only the original tagged run's assembled and accepted
 assets, with a fresh production check.
 
