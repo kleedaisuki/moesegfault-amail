@@ -171,6 +171,38 @@ test("HTML-only MIME preserves the released Worker plain-text layout", async () 
   }
 });
 
+test("HTML-only links preserve Rust shallow anchor projection and whitespace", async () => {
+  const href = "https://example.test";
+  const footnote = `\n\n[1]: ${href}\n`;
+  const fixtures = [
+    ["ascii", `<p>A<a href='${href}'> \n </a>B</p>`, "AB\n"],
+    ["no href", "<p>A<a> \n </a>B</p>", "A B\n"],
+    ["nbsp", `<p>A<a href='${href}'>&nbsp;</a>B</p>`, "AB\n"],
+    ["unicode whitespace", `<p>A<a href='${href}'>&#x2003;</a>B</p>`, "AB\n"],
+    ["BOM is not whitespace", `<p>A<a href='${href}'>&#xfeff;</a>B</p>`, `A[\ufeff][1]B${footnote}`],
+    ["nested whitespace", `<p>A<a href='${href}'><span> \n </span></a>B</p>`, `A[ ][1]B${footnote}`],
+    ["nested emphasis", `<p>A<a href='${href}'><em> </em></a>B</p>`, `A[* *][1]B${footnote}`],
+    ["empty emphasis", `<p>A<a href='${href}'><em></em></a>B</p>`, `A[**][1]B${footnote}`],
+    ["empty strong", `<p>A<a href='${href}'><strong></strong></a>B</p>`, `A[****][1]B${footnote}`],
+    ["empty code", `<p>A<a href='${href}'><code></code></a>B</p>`, "A[``][1]B" + footnote],
+    ["empty unmarked container", `<p>A<a href='${href}'><span></span></a>B</p>`, "AB\n"],
+    ["line break only", `<p>A<a href='${href}'><br></a>B</p>`, "AB\n"],
+    ["word break", `<p>A<a href='${href}'><wbr></a>B</p>`, `A[][1]B${footnote}`],
+    ["nested line break", `<p>A<a href='${href}'><span><br></span></a>B</p>`, `A[\n][1]B${footnote}`],
+    ["visible nested text", `<p>A<a href='${href}'><em>V</em></a>B</p>`, `A[*V*][1]B${footnote}`],
+    ["image", `<p>A<a href='${href}'><img src='cid:x' alt='X'></a>B</p>`, `A[[X]][1]B${footnote}`],
+    ["empty image", `<p>A<a href='${href}'><img src='cid:x' alt=''></a>B</p>`, "AB\n"],
+    ["formatting", `<p><em>A</em><a href='${href}'> \n </a><strong>B</strong></p>`, "*A***B**\n"],
+    ["preformatted", `<pre>A<a href='${href}'> \n </a>B</pre>`, "AB\n"],
+  ];
+  for (const [name, html, expected] of fixtures) {
+    const mime = strToU8("Content-Type: text/html; charset=utf-8\r\n\r\n" + html);
+    const result = await inboundArchive(mime, name, "2026-10-03T00:00:00Z");
+    assert.equal(result.bodyText, expected, name);
+    assert.ok(unzipSync(result.archive)["body.html"], name);
+  }
+});
+
 test("draft ZIP supports deflate and validates typed manifest, ownership-independent shape and real expansion limit", async () => {
   const manifest = "version=1\nfrom='author@example.org'\nto=['reader@example.org']\nsubject='Demo'\n";
   const archive = (toml, body, extra = {}) => zipSync({"manifest.toml": strToU8(toml), "body.txt": strToU8(body), ...extra}, {level: 6});

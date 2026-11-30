@@ -91,6 +91,9 @@ export default class Fixture extends MailApi {
     await db.prepare(`INSERT INTO addresses(address,local_part,owner_iss,owner_sub,slot,state,created_at)
       VALUES(?1,'fixture',?2,?3,0,'active',0)`).bind(recipient, issuer, owner).run();
     const sender = "fixture-sender@example.test";
+    const deliver = (body) => mf.dispatchFetch(`${ingressOrigin}/cdn-cgi/local/email?${new URLSearchParams({
+      from: sender, to: recipient.toUpperCase(),
+    })}`, { method: "POST", body });
     const displayedRecipient = '"person, family"@example.test';
     const text = "A界🙂".repeat(12_000);
     const attachment = Buffer.from([1, 2, 3, 4, 5]);
@@ -105,9 +108,7 @@ export default class Fixture extends MailApi {
       "Content-Transfer-Encoding: base64", "", attachment.toString("base64"), "--fixture--", "",
     ].join("\r\n");
 
-    const delivered = await mf.dispatchFetch(`${ingressOrigin}/cdn-cgi/local/email?${new URLSearchParams({
-      from: sender, to: recipient.toUpperCase(),
-    })}`, { method: "POST", body: mime });
+    const delivered = await deliver(mime);
     assert.equal(delivered.status, 200, await delivered.text());
     const row = await db.prepare(`SELECT id,body_text,r2_key,size_bytes,storage_bytes FROM messages
       WHERE owner_iss=?1 AND owner_sub=?2`).bind(issuer, owner).first();
@@ -154,6 +155,27 @@ export default class Fixture extends MailApi {
     const zip = unzipSync(new Uint8Array(await archive.arrayBuffer()));
     assert.equal(new TextDecoder().decode(zip["body.txt"]), text);
     assert.deepEqual(Buffer.from(zip["assets/1-sample.bin"]), attachment);
+
+    const htmlOnly = await deliver([
+      `From: ${sender}`, `To: ${recipient}`, "Subject: HTML-only linked text",
+      "Message-ID: <linked-text@example.test>", "MIME-Version: 1.0", "Content-Type: text/html; charset=utf-8",
+      "", '<p>A<a href="https://example.test/"> \r\n </a>B</p>',
+    ].join("\r\n"));
+    assert.equal(htmlOnly.status, 200, await htmlOnly.text());
+    const { id: linkedId, ...projection } = await db.prepare(`SELECT id,body_text,has_text,has_html FROM messages
+      WHERE owner_iss=?1 AND owner_sub=?2 AND subject='HTML-only linked text'`).bind(issuer, owner).first();
+    assert.deepEqual(projection, { body_text: "AB\n", has_text: 0, has_html: 1 });
+    const search = await access("/v1/messages/search", {
+      method: "POST", session, body: { mailbox: recipient, body: "AB", case_sensitive: true },
+    });
+    assert.equal(search.status, 200);
+    assert.deepEqual((await search.json()).messages.map((message) => message.id), [linkedId]);
+    const htmlArchive = await access(`/v1/messages/${linkedId}/archive`, { session });
+    assert.equal(htmlArchive.status, 200);
+    const htmlZip = unzipSync(new Uint8Array(await htmlArchive.arrayBuffer()));
+    assert.ok(htmlZip["body.html"], "the HTML-only message retains its archive HTML");
+    assert.equal(htmlZip["body.txt"], undefined, "search projection is not a synthesized MIME part");
+
     const generation = () => db.prepare("SELECT generation FROM search_generations WHERE owner_iss=?1 AND owner_sub=?2")
       .bind(issuer, owner).first("generation");
     const before = await generation();

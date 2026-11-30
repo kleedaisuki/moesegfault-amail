@@ -515,7 +515,7 @@ class Renderer {
       case "dd": this.#prefixed(node, lines, depth, "  ", "  "); return;
       case "dt": lines.flush(); break;
       case "table": this.#table(node, lines, depth); return;
-      case "a": if (this.#link(node, lines, depth)) return; break;
+      case "a": this.#link(node, lines, depth); return;
       case "img":
         if (node.attribs.src && node.attribs.alt) lines.text(`[${node.attribs.alt}]`);
         return;
@@ -547,27 +547,49 @@ class Renderer {
     if (mark) lines.text(mark);
   }
 
-  #link(node: Element, lines: Lines, depth: number): boolean {
+  #link(node: Element, lines: Lines, depth: number): void {
     const href = node.attribs.href;
-    if (href === undefined || !visible(node)) return false;
+    if (href === undefined) {
+      this.#children(node, lines, depth);
+      return;
+    }
+    if (!node.children.some(child => linkProjection(child, depth) === "content")) return;
     const number = this.#links.push(href);
     lines.text("[");
     this.#children(node, lines, depth);
     lines.text(`][${number}]`);
-    return true;
   }
 }
 
-function visible(root: Element): boolean {
-  const pending = [...root.children];
-  while (pending.length) {
-    const node = pending.pop()!;
-    if (node.type === "text" && node.data.trim()) return true;
-    if (!isElement(node) || invisible.has(node.name)) continue;
-    if (node.name === "img" && node.attribs.src && node.attribs.alt) return true;
-    for (const child of node.children) pending.push(child);
+type LinkProjection = "absent" | "empty" | "content";
+
+function linkProjection(node: ChildNode, depth: number): LinkProjection {
+  if (node.type === "text") return /^\p{White_Space}*$/u.test(node.data) ? "empty" : "content";
+  if (!isElement(node) || invisible.has(node.name)) return "absent";
+  if (depth >= maxDepth) throw new Error("html_text_depth");
+  if (node.name === "br") return "empty";
+  if (node.name === "wbr") return "content";
+  if (node.name === "img") {
+    if (!node.attribs.src) return "absent";
+    return /^\p{White_Space}*$/u.test(node.attribs.alt ?? "") ? "empty" : "content";
   }
-  return false;
+  // Their established text decorations survive even without text children.
+  if (node.name === "em" || node.name === "strong" || node.name === "b" || node.name === "code") return "content";
+  const children = node.children.map(child => linkProjection(child, depth + 1));
+  if (node.name === "a" && node.attribs.href !== undefined) {
+    return children.includes("content") ? "content" : "absent";
+  }
+  const exists = children.some(child => child !== "absent");
+  // html2text tests render nodes shallowly: a container around whitespace is
+  // content even though its text child is empty. Do not recurse for visibility.
+  if (node.name === "ol" || node.name === "dl") {
+    if (!exists) return "absent";
+    const kinds = node.name === "ol" ? ["li"] : ["dt", "dd"];
+    return node.children.some((child, i) => isElement(child) && kinds.includes(child.name) && children[i] !== "absent")
+      ? "content" : "empty";
+  }
+  if (exists) return "content";
+  return /^(?:em|i|ins|strong|b|s|del|code|h[1-6]|li|sup|pre|dt|dd)$/.test(node.name) ? "empty" : "absent";
 }
 
 export function htmlToText(source: string): string {
