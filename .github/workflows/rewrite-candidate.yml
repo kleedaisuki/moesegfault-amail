@@ -454,7 +454,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: inputs.staging == 'witness'
         with:
-          artifact-ids: '15391947065'
+          artifact-ids: '15404553482'
           run-id: '46474069588'
           github-token: ${{ github.token }}
           path: .temp/ci/rewrite/witness/
