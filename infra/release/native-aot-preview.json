@@ -2,20 +2,35 @@
   "schema": "amail-native-aot-preview-admission/v1",
   "version": "0.4.0",
   "producer": {
-    "run_id": 46460473098,
-    "source_sha": "13072f5aee7a99b25fca65efe3c04f0d257a3ef2"
+    "run_id": 46471147864,
+    "source_sha": "0a1976d103cc41d681f6f061fa3b8b5ed5b5c3f4"
   },
   "staging": {
-    "run_id": 46461121213,
-    "source_sha": "c2724009e1e65d2c4da8915ca99daac9ace7ec1a",
-    "artifact_id": 15399515689,
-    "receipt_sha256": "2923efdc48b9b6dc8b2453dcae1e0351761b45b521a79863cca081dea13f926a"
+    "run_id": 46472023912,
+    "source_sha": "2e5587698eed8a5f60b65fbc95508f263e774f10",
+    "artifact_id": 15403956924,
+    "receipt_sha256": "a3e92e3d4cca9f3de1f787f158b9d2e5dedd18a9a19e67dadc4b0ce6a742e87f"
   },
   "archives": {
-    "linux-x64": {"artifact_id": 15398552238, "sha256": "686ef4132357745978ff7c53db1dae236ca4e5e3c196bedc07a2fab679633d85"},
-    "linux-arm64": {"artifact_id": 15398915838, "sha256": "c460d6edbcda53b4eed059109e0c1447fc71deaf3ec381819a63cd2d5b8bbcc7"},
-    "win-x64": {"artifact_id": 15399880186, "sha256": "852543d77617a64f1e5aa7f3b75c80cac1cc998283daad66f6eabb928deb82b8"},
-    "osx-x64": {"artifact_id": 15399330787, "sha256": "d2e391c5b4168d35d2348d3979c8ee5a061928c743f8f07fba1c6ada0daaedab"},
-    "osx-arm64": {"artifact_id": 15399560012, "sha256": "9d90f25668863b81e1e89e11e75bf0c280b6dfa8bfd3001929008fcd129d628f"}
+    "linux-x64": {
+      "artifact_id": 15402528674,
+      "sha256": "1b4cc355b1ed440735388352f3cf810dca09564ad18da9e339e9eff9b0b553c0"
+    },
+    "linux-arm64": {
+      "artifact_id": 15404180757,
+      "sha256": "4382af4c4a5c30197218d1231a8d0a35e075f0a4acb84e27e7d66ec6c2921928"
+    },
+    "win-x64": {
+      "artifact_id": 15403032202,
+      "sha256": "ea200c21a1e3727fe13b68983f6ff1297277b0caa47c5a0fa852e75656dbc9da"
+    },
+    "osx-x64": {
+      "artifact_id": 15402977313,
+      "sha256": "346be0d0475e739836f9cb1796c8b438721f8c3b5bd1d68122c38b4dfef5f6ad"
+    },
+    "osx-arm64": {
+      "artifact_id": 15403172000,
+      "sha256": "641c989c2711910f264e9c0656074d0567c24bbbebb4e0748f67c2282686ecdc"
+    }
   }
 }
