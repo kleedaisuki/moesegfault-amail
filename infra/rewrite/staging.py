@@ -388,15 +388,6 @@ def script_topology(api: Cloudflare, role: Role, *, check_capture: bool = True) 
     if role.name == "trace-sink":
         if not safe_settings(settings, sink=True):
             raise StageError("staging_trace_sink_settings_unreviewed")
-    elif role.name == "identity-test-inbox":
-        # Original inbox predates per-section configuration. It has capture off
-        # at the root, and cannot acquire a new capture/export via a code switch.
-        observability = settings.get("observability")
-        if (not isinstance(observability, dict) or observability.get("enabled") is not False
-                or any(isinstance(section, dict) and section.get("enabled") is True
-                       for section in observability.values())
-                or settings.get("logpush") is True or settings.get("tail_consumers")):
-            raise StageError(f"staging_inbox_settings_unreviewed {json.dumps(capture_switches(settings), sort_keys=True)}")
     else:
         current = api.request(f"workers/workers/{SCRIPTS[role.name]}")
         if not effective_api_settings(current, SCRIPTS[role.name], settings):

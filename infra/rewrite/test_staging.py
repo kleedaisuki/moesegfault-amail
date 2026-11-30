@@ -60,8 +60,14 @@ class Provider:
         return {
             "schedules": {"schedules": []},
             "subdomain": {"enabled": False, "previews_enabled": False},
-            "script-settings": {"observability": {"enabled": False}},
+            "script-settings": {"observability": None, "logpush": False},
         }[path]
+
+    def request(self, path: str) -> dict[str, Any]:
+        assert path == "workers/workers/amail-identity-test-inbox-staging"
+        return {"id": "isolated-inbox", "name": "amail-identity-test-inbox-staging", "logpush": False,
+                "tail_consumers": [], "observability": {"enabled": False, "logs": {"enabled": False},
+                                                         "traces": {"enabled": False}}}
 
     def version_metadata(self, role: str, version: str) -> dict[str, Any]:
         assert role == ROLE
