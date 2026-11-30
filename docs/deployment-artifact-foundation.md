@@ -139,6 +139,9 @@ gh workflow run release.yml --ref codex/runtime-rewrite -f preview_native_aot=tr
 
 That retained-input dispatch is valid only while the pinned archives are
 available and the reviewed build-input closure still matches the producer.
+The original producer and staging attestations keep their recorded test
+closure; newer test-only changes do not replace those attestations or require
+rebuilding the archived preview.
 The tagged build checks the exact shipped executable against the published Rust
 baseline, and its same-run Windows archive must pass real staging device login.
 Recovery can reuse only the original tagged run's assembled and accepted

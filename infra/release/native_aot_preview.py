@@ -20,10 +20,12 @@ from verify_published_assets import TARGETS
 REPO = "kleedaisuki/moesegfault-amail"
 BRANCH = "codex/runtime-rewrite"
 RECORD = ROOT / "infra/release/native-aot-preview.json"
-CLOSURE = ("global.json", "native/amail", "workers/ts", "workers/deployment", "site/package.json",
-           "infra/rewrite", "infra/tests/worker-boundary", ".github/actions/publish-native-aot",
-           "scripts/approval_journey.mjs", "scripts/device_journey.mjs", "scripts/staging_device_journey.mjs",
-           "scripts/v030_profile_journey.py", "README.md", "LICENSE", "skills/amail")
+PACKAGED_INPUTS = ("global.json", "native/amail", "workers/ts", "workers/deployment", "site/package.json",
+                   ".github/actions/publish-native-aot", "infra/release/select_runtime.py",
+                   "infra/rewrite/native_artifact.py", "infra/rewrite/worker_artifact.py",
+                   "README.md", "LICENSE", "skills/amail")
+WITNESSES = ("infra/rewrite", "infra/tests/worker-boundary", "scripts/approval_journey.mjs",
+             "scripts/device_journey.mjs", "scripts/staging_device_journey.mjs", "scripts/v030_profile_journey.py")
 PLATFORMS = {row["rid"]: row["target"] for row in native_matrix()["include"]}
 STAGING_JOB = "Native AOT and TypeScript staging candidates / Exercise the shipped Windows executable on the new staging runtime"
 
@@ -41,10 +43,9 @@ def github(path: str) -> dict[str, Any]:
     return value
 
 
-def closure(source: str, checkout: str) -> None:
+def closure(source: str, checkout: str, paths: tuple[str, ...]) -> None:
     for args in (("merge-base", "--is-ancestor", source, checkout),
-                 ("diff", "--quiet", source, checkout, "--", *CLOSURE),
-                 ("diff", "--quiet", "HEAD", "--", *CLOSURE)):
+                 ("diff", "--quiet", source, checkout, "--", *paths)):
         subprocess.run(["git", *args], cwd=ROOT, check=True, timeout=30)
 
 
@@ -62,8 +63,11 @@ def record() -> dict[str, Any]:
     for digest in [staging["receipt_sha256"], *(item["sha256"] for item in value["archives"].values())]:
         require(re.fullmatch(r"[0-9a-f]{64}", digest) is not None, "invalid preview digest")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=15).strip()
-    closure(producer["source_sha"], staging["source_sha"])
-    closure(staging["source_sha"], head)
+    closure(producer["source_sha"], staging["source_sha"], PACKAGED_INPUTS + WITNESSES)
+    # An archived preview keeps its original witnesses even as current CI gains tests.
+    closure(staging["source_sha"], head, PACKAGED_INPUTS)
+    subprocess.run(["git", "diff", "--quiet", "HEAD", "--", *PACKAGED_INPUTS],
+                   cwd=ROOT, check=True, timeout=30)
     return value
 
 
