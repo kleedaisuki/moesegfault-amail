@@ -44,7 +44,7 @@ internal sealed class DaemonArguments : JsonConverter<string[]>
             if (arg.ValueKind == JsonValueKind.String)
                 return arg.GetString()!;
             if (arg.TryGetProperty("Unix", out var unix))
-                return new UTF8Encoding(false, true).GetString(unix.EnumerateArray().Select(b => b.GetByte()).ToArray());
+                return UnixArguments.Decode(unix.EnumerateArray().Select(b => b.GetByte()).ToArray());
             if (arg.TryGetProperty("Windows", out var win))
                 return new string(win.EnumerateArray().Select(c => (char)c.GetUInt16()).ToArray());
             throw new JsonException("invalid daemon argument");
@@ -66,7 +66,7 @@ internal sealed class DaemonArguments : JsonConverter<string[]>
             }
             else
             {
-                foreach (byte unit in Encoding.UTF8.GetBytes(value))
+                foreach (byte unit in UnixArguments.Encode(value))
                     writer.WriteNumberValue(unit);
             }
             writer.WriteEndArray();
@@ -128,7 +128,7 @@ internal static class Daemon
         if (endpoint.Version != App.Version || endpoint.Implementation != Implementation)
             throw new IOException("amail daemon version differs from this client; run `amail daemon stop` before upgrading");
         var request = new DaemonRequest([Environment.ProcessPath ?? "amail", .. arguments],
-            Environment.CurrentDirectory, Platform.TerminalId(config), config, telemetryEnabled);
+            Platform.WorkingDirectoryForWire(), Platform.TerminalId(config), config, telemetryEnabled);
         var operation = JsonSerializer.SerializeToElement(new DaemonExecute(request), DaemonJson.Default.DaemonExecute);
         using var stream = Connect(endpoint);
         Say(stream, endpoint, operation);

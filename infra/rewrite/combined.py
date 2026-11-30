@@ -220,9 +220,12 @@ def native_journey(binary: Path, origin: str, certificate: Path, home: Path,
         env.pop(name.upper(), None)
     outcomes: list[str] = []
 
+    def command(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([binary, *args], cwd=home, env=env, timeout=30,
+                              capture_output=True, text=True, encoding="utf-8")
+
     def request(*args: str, status: int = 0) -> list[Any]:
-        result = subprocess.run([binary, *args], cwd=home, env=env, timeout=30,
-                                capture_output=True, text=True, encoding="utf-8")
+        result = command(*args)
         assert result.returncode == status, (args, result.returncode, result.stderr, result.stdout)
         payload = result.stdout if status == 0 else result.stderr
         return [json.loads(line) for line in payload.splitlines()]
@@ -265,6 +268,27 @@ def native_journey(binary: Path, origin: str, certificate: Path, home: Path,
         assert (extracted / "body.txt").read_bytes() == TEXT
         assert (extracted / "assets/octet.bin").read_bytes() == BINARY_BYTES
         outcomes.append("R2 archive returns byte-for-byte, unpacks in Native AOT and does not mark read")
+
+        def committed_without_json(*args: str) -> None:
+            result = command(*args)
+            assert result.returncode == 1 and not result.stdout
+            assert result.stderr == "amail: daemon operation failed unexpectedly; mutation outcome may be unknown\n"
+
+        raw_dir = home / os.fsdecode(b"archives-\xff")
+        literal_dir = home / "archives-\ufffd"
+        literal_dir.mkdir()
+        assert [row["id"] for row in request("sync", "--out-dir", str(raw_dir))] == [OWN_ID]
+        assert (raw_dir / f"{OWN_ID}.zip").read_bytes() == archive.read_bytes()
+        assert not list(literal_dir.iterdir())
+        raw_read = raw_dir / os.fsdecode(b"one-\xfe.zip")
+        committed_without_json("--machine", "read", OWN_ID, "--out", str(raw_read))
+        assert raw_read.read_bytes() == archive.read_bytes()
+        raw_export = raw_dir / os.fsdecode(b"mailbox-\xfd.zip")
+        committed_without_json("--machine", "mailbox", "export", MAILBOX, "--out", str(raw_export))
+        with ZipFile(raw_export) as export:
+            assert export.read(f"messages/{OWN_ID}.zip") == archive.read_bytes()
+        assert evidence()["row"]["is_read"] == 0
+        outcomes.append("sync, direct read and mailbox export use original Unix path bytes")
 
         assert request("mark", OWN_ID, "--read")[0]["read"]
         assert evidence()["row"]["is_read"] == 1

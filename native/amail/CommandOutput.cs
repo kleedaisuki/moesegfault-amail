@@ -5,6 +5,8 @@ using System.Text.Json.Nodes;
 
 namespace Amail;
 
+internal sealed class UnrepresentableOutputPath : Exception;
+
 internal static class HelpText
 {
     private static readonly Lazy<JsonObject> Help = new(() => ReadCatalog("help.json"));
@@ -59,6 +61,10 @@ internal sealed class CommandOutput(TextWriter stdout, TextWriter stderr, bool h
     internal TextWriter Stderr { get; } = stderr;
     internal bool Human { get; } = human;
     internal bool MachineMode { get; } = machine;
+
+    // Rust finishes the file operation before trying to serialize a PathBuf.
+    internal static string PathValue(string path) => UnixArguments.HasRaw(path)
+        ? throw new UnrepresentableOutputPath() : path;
 
     internal void Raw(string line) => Stdout.WriteLine(line);
     internal void RawError(string line) => Stderr.WriteLine(line);

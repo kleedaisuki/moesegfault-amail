@@ -253,7 +253,7 @@ internal static class MailCommands
         var partial = ctx.Line.Option("out-dir");
         var output = partial is null ? null : ctx.Resolve(partial);
         if (output is not null)
-            Directory.CreateDirectory(output);
+            UnixPath.CreateDirectory(output);
 
         do
         {
@@ -276,12 +276,22 @@ internal static class MailCommands
             throw new InvalidOperationException("unsafe message id");
         var path = Path.Combine(output, $"{id}.zip");
         var bytes = await api.ArchiveAsync(id, ct);
-        if (!File.Exists(path))
+        if (!UnixPath.FileExists(path))
             WriteNew(path, bytes);
-        else
+        else if (!UnixPath.HasRaw(path))
         {
             var existing = await File.ReadAllBytesAsync(path, ct);
             if (!bytes.AsSpan().SequenceEqual(existing))
+                throw new InvalidOperationException($"existing archive differs: {path}");
+        }
+        else
+        {
+            using var file = UnixPath.OpenRead(path);
+            if (file.Length != bytes.Length)
+                throw new InvalidOperationException($"existing archive differs: {path}");
+            byte[] existing = GC.AllocateUninitializedArray<byte>(bytes.Length);
+            if (await file.ReadAtLeastAsync(existing, existing.Length, false, ct) != bytes.Length ||
+                !bytes.AsSpan().SequenceEqual(existing) || file.ReadByte() != -1)
                 throw new InvalidOperationException($"existing archive differs: {path}");
         }
     }
@@ -296,32 +306,32 @@ internal static class MailCommands
             Archive.Unpack(bytes, path);
         else
             WriteNew(path, bytes);
-        ctx.Output.Emit(new JsonObject { ["id"] = id, ["path"] = path, ["unpacked"] = unpack });
+        ctx.Output.Emit(new JsonObject { ["id"] = id, ["path"] = CommandOutput.PathValue(path), ["unpacked"] = unpack });
     }
 
     internal static void WriteNew(string path, byte[] bytes)
     {
-        if (File.Exists(path) || Directory.Exists(path))
+        if (UnixPath.Exists(path))
             throw new IOException($"refusing to overwrite {path}");
         var temporary = Path.ChangeExtension(path, $"amail-{Guid.NewGuid():D}.tmp");
         try
         {
-            using (var stream = Platform.CreatePrivateFile(temporary))
+            using (var stream = UnixPath.CreateFile(temporary))
             {
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
-            try { File.Move(temporary, path, overwrite: false); }
-            catch (IOException) when (File.Exists(path) || Directory.Exists(path))
+            try { UnixPath.MoveFile(temporary, path); }
+            catch (IOException) when (UnixPath.Exists(path))
             {
                 throw new IOException($"refusing to overwrite {path}");
             }
             var parent = Path.GetDirectoryName(path);
-            Platform.FlushDirectory(string.IsNullOrEmpty(parent) ? "." : parent);
+            UnixPath.FlushDirectory(string.IsNullOrEmpty(parent) ? "." : parent);
         }
         finally
         {
-            try { File.Delete(temporary); }
+            try { UnixPath.DeleteFile(temporary); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }

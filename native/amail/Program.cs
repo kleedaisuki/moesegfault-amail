@@ -35,8 +35,8 @@ internal static class App
         bool machine = Machine.Requested(args);
         try
         {
+            args = Platform.LosslessArguments(args);
             var parsed = CommandLine.Parse(args);
-            Platform.RequireLosslessArguments(args);
             var output = new CommandOutput(Console.Out, Console.Error, parsed.Human, parsed.Machine);
             if (parsed.Name == "discover")
             {
@@ -124,7 +124,7 @@ internal static class App
             new CommandOutput(stdout, stderr, false, machine).Error(Machine.InvalidInput(syntax.Diagnostic));
             return 1;
         }
-        catch (Exception error)
+        catch (Exception error) when (error is not UnrepresentableOutputPath)
         {
             new CommandOutput(stdout, stderr, false, machine).Error(error);
             return 1;
@@ -265,12 +265,14 @@ internal static class App
                 });
                 return;
             case ("pack", _):
-                Archive.Pack(ctx.Resolve(First()), Destination());
-                output.Emit(new JsonObject { ["packed"] = true, ["path"] = Destination() });
+                var packed = Destination();
+                Archive.Pack(ctx.Resolve(First()), packed);
+                output.Emit(new JsonObject { ["packed"] = true, ["path"] = CommandOutput.PathValue(packed) });
                 return;
             case ("unpack", _):
-                Archive.Unpack(Archive.ReadInbound(ctx.Resolve(First())), Destination());
-                output.Emit(new JsonObject { ["unpacked"] = true, ["path"] = Destination() });
+                var unpacked = Destination();
+                Archive.Unpack(Archive.ReadInbound(ctx.Resolve(First())), unpacked);
+                output.Emit(new JsonObject { ["unpacked"] = true, ["path"] = CommandOutput.PathValue(unpacked) });
                 return;
             case ("discover", _):
                 HelpText.Discover(output, line.Positionals.FirstOrDefault());

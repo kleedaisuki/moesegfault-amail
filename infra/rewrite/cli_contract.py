@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import closing
 from dataclasses import dataclass
+import errno
 import hashlib
 import json
 import os
@@ -28,7 +29,7 @@ class Cli:
     exe: Path
     home: Path
 
-    def run(self, *args: str, code: int = 0) -> subprocess.CompletedProcess[str]:
+    def run(self, *args: str, code: int = 0, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         env = os.environ | {
             "AMAIL_HOME": str(self.home), "AMAIL_TELEMETRY": "off", "NO_COLOR": "1",
             "AMAIL_TERMINAL_ID": "rewrite cafe\u0301 ✳\ufe0f ｶﾞ",
@@ -36,7 +37,7 @@ class Cli:
             "AMAIL_ISSUER": "https://identity.example.test",
             "AMAIL_CLIENT_ID": "synthetic", "AMAIL_REDIRECT_URI": "http://127.0.0.1/callback",
         }
-        result = subprocess.run([str(self.exe), *args], cwd=self.home, env=env,
+        result = subprocess.run([str(self.exe), *args], cwd=cwd or self.home, env=env,
                                 capture_output=True, text=True, encoding="utf-8",
                                 timeout=30, check=False)
         if result.returncode != code:
@@ -171,19 +172,58 @@ def check_unix_path_boundary(cli: Cli) -> None:
         return
     literal = cli.home / "literal-\ufffd"
     create_draft(cli.home).rename(literal)
+    raw = cli.home / os.fsdecode(b"literal-\xff")
+    status = cli.run("--machine", "get", raw.name, code=1)
+    rejected, = (json.loads(line) for line in status.stderr.splitlines())
+    assert not status.stdout and rejected["data"]["code"] == "invalid_arguments"
+
     archive = cli.home / "out.zip"
-    decoded_with_substitution = os.fsdecode(b"literal-\xff")
+    outcome = "amail: daemon operation failed unexpectedly; mutation outcome may be unknown\n"
     try:
-        result = cli.run("--machine", "pack", decoded_with_substitution, "--out", str(archive), code=1)
-        assert not result.stdout and not archive.exists()
-        rejected, = (json.loads(line) for line in result.stderr.splitlines())
-        assert rejected["data"]["code"] == "invalid_input"
-        assert cli.json("pack", str(literal), "--out", str(archive))["packed"]
+        assert json.loads(cli.run("pack", ".", "--out", str(archive), cwd=literal).stdout)["packed"]
         with ZipFile(archive) as packed:
             assert packed.read("body.txt") == (literal / "body.txt").read_bytes()
+        try:
+            create_draft(cli.home).rename(raw)
+        except OSError as error:
+            if sys.platform != "darwin" or error.errno not in (errno.EILSEQ, errno.EINVAL, errno.ENOENT):
+                raise
+            assert not raw.exists(), "raw path unexpectedly exists after refusal"
+            print("PASS native UTF-8 filename; macOS fixture filesystem refuses arbitrary bytes")
+            return
+
+        (raw / "body.txt").write_bytes(b"raw-name body")
+        wrong_cwd = cli.home / "wrong-cwd.zip"
+        invalid = cli.run("pack", ".", "--out", str(wrong_cwd), code=1, cwd=raw)
+        assert invalid.stderr == "amail: path contains invalid UTF-8 characters\n"
+        assert not invalid.stdout and not wrong_cwd.exists()
+        raw_source = cli.home / "from-raw.zip"
+        assert cli.json("pack", raw.name, "--out", str(raw_source))["packed"]
+        with ZipFile(raw_source) as packed:
+            assert packed.read("body.txt") == b"raw-name body"
+
+        raw_archive = raw / os.fsdecode(b"output-\xfe.zip")
+        result = cli.run("--machine", "pack", literal.name, "--out", str(raw_archive), code=1)
+        assert not result.stdout and result.stderr == outcome
+        with ZipFile(raw_archive) as packed:
+            assert packed.read("body.txt") == (literal / "body.txt").read_bytes()
+        assert not (literal / "output-\ufffd.zip").exists()
+        assert cli.json("unpack", str(raw_archive), "--out", "restored")["unpacked"]
+        assert (cli.home / "restored" / "body.txt").read_bytes() == (literal / "body.txt").read_bytes()
+
+        raw_destination = cli.home / os.fsdecode(b"extract-\xff")
+        result = cli.run("--machine", "unpack", str(raw_source), "--out", str(raw_destination), code=1)
+        assert not result.stdout and result.stderr == outcome
+        assert (raw_destination / "body.txt").read_bytes() == b"raw-name body"
+        assert not (cli.home / "extract-\ufffd").exists()
+
+        raw_entry = literal / "assets" / os.fsdecode(b"entry-\xff.txt")
+        raw_entry.write_bytes(b"not a valid archive entry name")
+        invalid = cli.run("pack", literal.name, "--out", "invalid.zip", code=1)
+        assert not invalid.stdout and not (cli.home / "invalid.zip").exists()
     finally:
         cli.stop()
-    print("PASS invalid Unix argv cannot select a different UTF-8 file")
+    print("PASS byte-native archive inputs and outputs, without changing UTF-8 filenames")
 
 
 def main() -> None:
@@ -202,10 +242,12 @@ def main() -> None:
         old, new = Cli(old_exe, home), Cli(new_exe, home)
         compare_offline(old, new, args.candidate_version)
         compare_handoff(old, new)
-    with tempfile.TemporaryDirectory(prefix="unix-argv-", dir=scratch) as directory:
-        home = Path(directory)
-        (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
-        check_unix_path_boundary(Cli(new_exe, home))
+    if sys.platform in ("linux", "darwin"):
+        for executable in (old_exe, new_exe):
+            with tempfile.TemporaryDirectory(prefix="unix-argv-", dir=scratch) as directory:
+                home = Path(directory)
+                (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+                check_unix_path_boundary(Cli(executable, home))
 
 
 if __name__ == "__main__":

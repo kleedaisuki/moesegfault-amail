@@ -26,7 +26,7 @@ internal static partial class MailboxExport
             {
                 ["exported"] = true,
                 ["address"] = address,
-                ["path"] = output,
+                ["path"] = CommandOutput.PathValue(output),
                 ["messages"] = count
             };
         }
@@ -131,6 +131,12 @@ internal static partial class MailboxExport
 
     private static void Publish(string temporary, string output)
     {
+        if (UnixArguments.HasRaw(temporary) || UnixArguments.HasRaw(output))
+        {
+            UnixPath.MoveFile(temporary, output);
+            UnixPath.FlushDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
+            return;
+        }
         if (OperatingSystem.IsWindows())
         {
             if (!CreateHardLink(output, temporary, 0))

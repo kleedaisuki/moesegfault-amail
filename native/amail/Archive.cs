@@ -1,11 +1,8 @@
 using System.Buffers;
 using System.Buffers.Binary;
-using System.ComponentModel;
 using System.IO.Compression;
 using System.IO.Hashing;
-using System.Runtime.InteropServices;
 using System.Text;
-using Microsoft.Win32.SafeHandles;
 using Tomlyn;
 using Tomlyn.Model;
 using Tomlyn.Serialization;
@@ -51,11 +48,11 @@ internal static partial class Archive
 
     internal static void Pack(string directory, string output)
     {
-        Require(Directory.Exists(directory), "draft must be a directory");
+        Require(UnixPath.DirectoryExists(directory), "draft must be a directory");
         Require(!Exists(output), "output archive already exists");
         var files = Gather(directory);
         Require(files.Count <= MaxEntries, "too many draft files");
-        bool needsText = !Exists(Path.Combine(directory, "body.txt")) && File.Exists(Path.Combine(directory, "body.html"));
+        bool needsText = !Exists(Path.Combine(directory, "body.txt")) && UnixPath.FileExists(Path.Combine(directory, "body.html"));
         string temporary = TemporaryPath(output);
         try
         {
@@ -67,7 +64,7 @@ internal static partial class Archive
             }
             _ = OutboundDraft(temporary);
             Require(!Exists(output), "output archive already exists");
-            File.Move(temporary, output, overwrite: false);
+            UnixPath.MoveFile(temporary, output);
         }
         finally { DeleteFile(temporary); }
     }
@@ -82,28 +79,27 @@ internal static partial class Archive
             entries.ContainsKey("body.html")), "incomplete message archive");
         string temporary = TemporaryPath(destination);
         string parent = Path.GetDirectoryName(Path.GetFullPath(temporary))!;
-        if (!Directory.Exists(parent))
+        if (!UnixPath.DirectoryExists(parent))
             throw new DirectoryNotFoundException(parent);
-        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(temporary);
-        else Directory.CreateDirectory(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        UnixPath.CreateDirectory(temporary, privateDirectory: true);
         try
         {
             foreach (var (name, entry) in entries)
             {
                 string target = ExtractionPath(temporary, name);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                UnixPath.CreateDirectory(Path.GetDirectoryName(target)!);
                 using var file = PrivateFile(target);
                 CopyVerified(entry, file);
                 file.Flush(flushToDisk: true);
             }
             Require(!Exists(destination), "destination already exists");
-            Directory.Move(temporary, destination);
+            UnixPath.MoveDirectory(temporary, destination);
         }
         finally
         {
-            if (Directory.Exists(temporary))
+            if (UnixPath.DirectoryExists(temporary))
             {
-                try { Directory.Delete(temporary, recursive: true); }
+                try { UnixPath.DeleteDirectory(temporary, recursive: true); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
@@ -118,20 +114,14 @@ internal static partial class Archive
         return entry;
     }
 
-    internal static FileStream PrivateFile(string path)
-    {
-        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-        if (!OperatingSystem.IsWindows())
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        return new FileStream(path, options);
-    }
+    internal static FileStream PrivateFile(string path) => UnixPath.CreateFile(path);
 
     internal static string TemporaryPath(string path) => Path.ChangeExtension(path, $"amail-{Guid.NewGuid():D}.tmp");
-    internal static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
+    internal static bool Exists(string path) => UnixPath.Exists(path);
 
     internal static void DeleteFile(string path)
     {
-        try { File.Delete(path); }
+        try { UnixPath.DeleteFile(path); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
@@ -223,7 +213,7 @@ internal static partial class Archive
 
     private static byte[] ReadBounded(string path, int limit, string message)
     {
-        using var stream = File.OpenRead(path);
+        using var stream = UnixPath.OpenRead(path);
         long initialLength = stream.Length;
         Require(initialLength <= limit, message);
         byte[] bytes = GC.AllocateUninitializedArray<byte>((int)initialLength);
@@ -254,32 +244,11 @@ internal static partial class Archive
     {
         if (OperatingSystem.IsWindows()) return File.OpenRead(path);
         // A path can be replaced between enumeration and open; a FIFO must not block the daemon.
-        const int DarwinCloseOnExecNoFollowNonBlocking = 0x01000104;
-        const int LinuxCloseOnExecNoFollowNonBlocking = 0x000a0800;
-        int openFlags = OperatingSystem.IsMacOS() ? DarwinCloseOnExecNoFollowNonBlocking : LinuxCloseOnExecNoFollowNonBlocking;
-        SafeFileHandle handle = OpenNoFollow(path, openFlags);
-        if (handle.IsInvalid)
-        {
-            int error = Marshal.GetLastPInvokeError();
-            handle.Dispose();
-            throw new IOException($"reading {path}", new Win32Exception(error));
-        }
-        try
-        {
-            var stream = new FileStream(handle, FileAccess.Read);
-            if (stream.CanSeek) return stream;
-            stream.Dispose();
-            throw new IOException("unsupported draft file type");
-        }
-        catch
-        {
-            handle.Dispose();
-            throw;
-        }
+        var stream = UnixPath.OpenNoFollow(path);
+        if (stream.CanSeek) return stream;
+        stream.Dispose();
+        throw new IOException("unsupported draft file type");
     }
-
-    [LibraryImport("libc", EntryPoint = "open", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-    private static partial SafeFileHandle OpenNoFollow(string path, int flags);
 
     private static Dictionary<string, ZipArchiveEntry> Entries(ZipArchive archive, int limit, bool outbound)
     {
@@ -361,16 +330,18 @@ internal static partial class Archive
         pending.Push(directory);
         while (pending.TryPop(out var current))
         {
-            foreach (string item in Directory.EnumerateFileSystemEntries(current))
+            foreach (string item in UnixPath.Entries(current))
             {
-                var type = File.GetAttributes(item);
+                var type = UnixPath.Attributes(item);
                 Require((type & FileAttributes.ReparsePoint) == 0, "symlink in draft directory");
                 if ((type & FileAttributes.Directory) != 0)
                     pending.Push(item);
                 else
                 {
                     Require((type & FileAttributes.Device) == 0, "unsupported draft file type");
-                    files.Add(Path.GetRelativePath(directory, item));
+                    string relative = Path.GetRelativePath(directory, item);
+                    Require(!UnixPath.HasRaw(relative), "draft entry names must be UTF-8");
+                    files.Add(relative);
                     Require(files.Count <= MaxEntries, "too many draft files");
                 }
             }

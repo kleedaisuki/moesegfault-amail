@@ -26,9 +26,9 @@ internal sealed record CommandLine(
     internal ulong WideNumber(string option, ulong fallback) => Option(option) is string value ? ulong.Parse(value, System.Globalization.CultureInfo.InvariantCulture) : fallback;
     internal uint Number(string option, uint fallback) => Option(option) is string value ? uint.Parse(value, System.Globalization.CultureInfo.InvariantCulture) : fallback;
 
-    private enum Operand { Flag, Text, Repeated, Number, Uuid }
+    private enum Operand { Flag, Text, Path, Repeated, Number, Uuid }
     private sealed record Argument(string Name, Operand Type, params string[] Aliases);
-    private sealed record Shape(string[] Required, string[] Optional, Argument[] Arguments)
+    private sealed record Shape(string[] Required, string[] Optional, Argument[] Arguments, bool PathOperand = false)
     {
         public string Usage(string name, string? action) => $"amail {name}{(action is null ? "" : " " + action)}" +
             (Arguments.Length > 0 ? " [OPTIONS]" : "") +
@@ -37,9 +37,11 @@ internal sealed record CommandLine(
     }
 
     private static Argument Text(string name, params string[] aliases) => new(name, Operand.Text, aliases);
+    private static Argument FilePath(string name, params string[] aliases) => new(name, Operand.Path, aliases);
     private static Argument NumberArg(string name) => new(name, Operand.Number);
     private static Shape Empty() => new([], [], []);
     private static Shape Args(string required, params Argument[] arguments) => new([required], [], arguments);
+    private static Shape PathArgs(string required, params Argument[] arguments) => new([required], [], arguments, PathOperand: true);
     private static Shape Flags(params Argument[] arguments) => new([], [], arguments);
     private static Argument Flag(string name) => new(name, Operand.Flag);
     private static Shape Login() => Flags(Flag("no-browser"), Flag("device-code"));
@@ -66,7 +68,7 @@ internal sealed record CommandLine(
         ["profile release"] = new([], ["NAME"], []),
         ["mailbox acquire"] = Args("ADDRESS", Text("mode")),
         ["mailbox release"] = Args("ADDRESS"),
-        ["mailbox export"] = Args("ADDRESS", Text("out", "o", "output")),
+        ["mailbox export"] = Args("ADDRESS", FilePath("out", "o", "output")),
         ["billing status"] = Empty(),
         ["billing subscribe"] = Args("PLAN", Flag("no-browser"), Flag("device-code"), Text("idempotency-key"), NumberArg("wait-seconds")),
         ["billing manage"] = Flags(Flag("no-browser"), Flag("device-code"), Text("idempotency-key"), NumberArg("wait-seconds")),
@@ -79,17 +81,17 @@ internal sealed record CommandLine(
         ["sending-status"] = Empty(),
         ["send-status"] = Args("ID", Flag("local")),
         ["send-receipts"] = Flags(NumberArg("limit")),
-        ["sync"] = Flags(NumberArg("limit"), Text("cursor"), Flag("all"), Text("out-dir")),
+        ["sync"] = Flags(NumberArg("limit"), Text("cursor"), Flag("all"), FilePath("out-dir")),
         ["search"] = Flags(Text("resume"), NumberArg("wait-seconds"), Text("mailbox"), Text("after"),
             Text("before"), Text("title"), Text("from"), Text("to"), Text("body"), new Argument("meta", Operand.Repeated),
             Text("semantic"), Flag("regex"), Flag("case-sensitive"), Flag("read"), Flag("unread"), NumberArg("limit"), Text("cursor")),
         ["get"] = Args("ID"),
-        ["read"] = Args("ID", Text("out", "o"), Flag("unpack")),
+        ["read"] = Args("ID", FilePath("out", "o"), Flag("unpack")),
         ["mark"] = Args("ID", Flag("read"), Flag("unread")),
         ["delete"] = Args("ID"),
-        ["pack"] = Args("DIRECTORY", Text("out", "o")),
-        ["unpack"] = Args("ARCHIVE", Text("out", "o")),
-        ["send"] = Args("ARCHIVE", Text("idempotency-key", "intent")),
+        ["pack"] = PathArgs("DIRECTORY", FilePath("out", "o")),
+        ["unpack"] = PathArgs("ARCHIVE", FilePath("out", "o")),
+        ["send"] = PathArgs("ARCHIVE", Text("idempotency-key", "intent")),
         ["config"] = Empty(),
     };
 
@@ -213,6 +215,8 @@ internal sealed record CommandLine(
                 throw new CommandSyntax($"unexpected argument '{args[i + 1]}' found", usage);
             value = args[++i];
         }
+        if (arg.Type != Operand.Path && UnixArguments.HasRaw(value))
+            throw new CommandSyntax($"invalid UTF-8 in '{Descriptor(arg)}'", usage);
         if (arg.Type == Operand.Number)
         {
             var culture = System.Globalization.CultureInfo.InvariantCulture;
@@ -248,6 +252,8 @@ internal sealed record CommandLine(
         }
         if (operands.Count > shape.Required.Length + shape.Optional.Length)
             throw new CommandSyntax($"unexpected argument '{operands[shape.Required.Length + shape.Optional.Length]}' found", usage);
+        if (!shape.PathOperand && operands.Exists(UnixArguments.HasRaw))
+            throw new CommandSyntax("invalid UTF-8 in command argument", usage);
         if (options.ContainsKey("read") && options.ContainsKey("unread"))
             throw new CommandSyntax("the argument '--read' cannot be used with '--unread'", usage);
         if (name == "billing")

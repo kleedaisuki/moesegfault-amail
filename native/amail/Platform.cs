@@ -17,36 +17,64 @@ internal static partial class Platform
 
     internal static string ReadUtf8(string path) => StrictUtf8.GetString(File.ReadAllBytes(path));
 
-    internal static unsafe void RequireLosslessArguments(string[] args)
+    internal static unsafe string WorkingDirectoryForWire()
+    {
+        string directory = Environment.CurrentDirectory;
+        if (OperatingSystem.IsWindows() || !directory.Contains('\uFFFD'))
+            return directory;
+        byte* native = GetWorkingDirectory(null, OperatingSystem.IsMacOS() ? 1024u : 0u);
+        if (native == null)
+            throw NativeIOException("reading the working directory", Marshal.GetLastPInvokeError());
+        try
+        {
+            return StrictUtf8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(native));
+        }
+        catch (DecoderFallbackException error)
+        {
+            // The existing v1 request encodes cwd as a JSON PathBuf, not an OsString.
+            throw new IOException("path contains invalid UTF-8 characters", error);
+        }
+        finally { Free(native); }
+    }
+
+    internal static unsafe string[] LosslessArguments(string[] args)
     {
         // The managed entry point has already decoded argv. Inspect native
         // bytes only when it may have substituted the Unicode replacement character.
         if (OperatingSystem.IsWindows() || !Array.Exists(args, static arg => arg.Contains('\uFFFD')))
-            return;
+            return args;
         try
         {
             if (OperatingSystem.IsLinux())
             {
-                ReadOnlySpan<byte> commandLine = File.ReadAllBytes("/proc/self/cmdline");
-                int programEnd = commandLine.IndexOf((byte)0);
-                if (programEnd >= 0)
-                    _ = StrictUtf8.GetCharCount(commandLine[(programEnd + 1)..]);
+                byte[] commandLine = File.ReadAllBytes("/proc/self/cmdline");
+                var native = new List<string>();
+                int start = 0;
+                for (int i = 0; i < commandLine.Length; i++)
+                {
+                    if (commandLine[i] != 0) continue;
+                    native.Add(UnixArguments.Decode(commandLine.AsSpan(start, i - start)));
+                    start = i + 1;
+                }
+                if (native.Count >= args.Length + 1)
+                    return native.GetRange(native.Count - args.Length, args.Length).ToArray();
             }
             else if (OperatingSystem.IsMacOS())
             {
                 byte** argv = *GetArgumentsMac();
-                for (int i = 1; argv[i] != null; i++)
-                    _ = StrictUtf8.GetCharCount(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(argv[i]));
+                var native = new List<string>();
+                for (int i = 0; argv[i] != null; i++)
+                    native.Add(UnixArguments.Decode(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(argv[i])));
+                if (native.Count >= args.Length + 1)
+                    return native.GetRange(native.Count - args.Length, args.Length).ToArray();
             }
-        }
-        catch (DecoderFallbackException)
-        {
-            throw Machine.InvalidInput("command-line arguments contain non-UTF-8 bytes; use an exact UTF-8 path");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            // procfs is optional; fail only when the substitution is proven.
+            // procfs is optional, but substituted arguments cannot be used as paths.
+            throw Machine.InvalidInput("native command-line bytes are unavailable");
         }
+        throw Machine.InvalidInput("native command-line arguments do not match the process");
     }
 
     internal static unsafe string? GetUtf8Environment(string name)
@@ -397,6 +425,12 @@ internal static partial class Platform
 
     [LibraryImport("libc", EntryPoint = "getenv", StringMarshalling = StringMarshalling.Utf8)]
     private static unsafe partial byte* GetEnvironmentVariableUnix(string name);
+
+    [LibraryImport("libc", EntryPoint = "getcwd", SetLastError = true)]
+    private static unsafe partial byte* GetWorkingDirectory(byte* buffer, nuint length);
+
+    [LibraryImport("libc", EntryPoint = "free")]
+    private static unsafe partial void Free(byte* buffer);
 
     [LibraryImport("libc", EntryPoint = "getsid")]
     private static partial int GetSessionId(int pid);
