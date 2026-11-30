@@ -437,9 +437,9 @@ jobs:
       - uses: actions/download-artifact@v4
         if: inputs.staging == 'witness'
         with:
-          # Windows package checked with the final byte-native path implementation.
-          artifact-ids: '15399880186'
-          run-id: '46460473098'
+          # Mail receipts keep their original binary; the device witness admits the current preview.
+          artifact-ids: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'device' && '15403032202' || '15399880186' }}
+          run-id: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'device' && '46471147864' || '46460473098' }}
           github-token: ${{ github.token }}
           path: .temp/ci/rewrite/installation/
           merge-multiple: true
