@@ -75,6 +75,15 @@ confirmed byte-identical ZIPs for sync, read and mailbox export to raw paths,
 with no implicit mark-read or external provider calls. These Linux results do
 not establish behavior on macOS filesystems that reject non-UTF-8 names.
 
+The first hosted Unix path run [46459476579](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46459476579)
+passed Windows, macOS Intel/Apple Silicon and Linux x64, but caught a Linux
+arm64 directory-open error in the rewritten path check. The arm64 Linux UAPI
+overrides `O_DIRECTORY` and `O_NOFOLLOW` relative to x64. The correction also
+uses the linked .NET native layer's fixed-signature create and directory-entry
+operations rather than relying on Darwin arm64's variadic argument placement
+or platform-specific `dirent` layouts. The corrected Linux x64 Native AOT
+binary passed the raw path and no-overwrite contracts again.
+
 The two independent staging Workers switched to the same checked TypeScript
 artifact `15393415259`. Each run read back the exact module and serving
 version, with private routes closed:
