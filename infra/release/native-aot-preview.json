@@ -1,36 +1,36 @@
 {
   "schema": "amail-native-aot-preview-admission/v1",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "producer": {
-    "run_id": 46478880801,
-    "source_sha": "44755aa1f542a8a1de8bd99f848d93d791aa6041"
+    "run_id": 46492453372,
+    "source_sha": "7dbbfc1e364c3bc1f881cd7716e09414ddc87656"
   },
   "staging": {
-    "run_id": 46478880801,
-    "source_sha": "44755aa1f542a8a1de8bd99f848d93d791aa6041",
-    "artifact_id": 15407174025,
-    "receipt_sha256": "3688d085e6577ceb0d253605469648417ae689151ced29265d665444149f439b"
+    "run_id": 46492453372,
+    "source_sha": "7dbbfc1e364c3bc1f881cd7716e09414ddc87656",
+    "artifact_id": 15412509434,
+    "receipt_sha256": "387bb58ff03c17a722fb353ee6e0538662261255295dd6829c60ec17feec4644"
   },
   "archives": {
     "linux-x64": {
-      "artifact_id": 15406202794,
-      "sha256": "0604c3b162b116fd3bffa6f0fe235b6046653d13303011b967a6bb44d553620c"
+      "artifact_id": 15411423657,
+      "sha256": "27cd400d5ca1f611850b7874e30dabc195054442753fcef4f011369adf74377e"
     },
     "linux-arm64": {
-      "artifact_id": 15405513622,
-      "sha256": "2657e5667cab9e2c65b4a07652d54cbb95432e9c23c09d28a54393bfb74ba64d"
+      "artifact_id": 15411773676,
+      "sha256": "7819d23fa6a8f77daa783284a7e85c82ebd35cac5d3b39bc73cb6e182488d0dc"
     },
     "win-x64": {
-      "artifact_id": 15406218170,
-      "sha256": "58bf9f5e7d80a38b65c1b41395421c1dff3b4c81b1fc27d43b94eb71c894a0a9"
+      "artifact_id": 15412178582,
+      "sha256": "cfc2d6de0daf50ad03cb67f30996907d37e8f0c9cf8fb62da22ca5f80278e6ac"
     },
     "osx-x64": {
-      "artifact_id": 15406617509,
-      "sha256": "88fc547960f6c4f6c65206398b1d3b42543db9336f7f84c05e4453847614a396"
+      "artifact_id": 15413157286,
+      "sha256": "d3eb6f5a2f2ba79c4f0f3754bf6aea3943694658581c34f8cbb733c9e8faa086"
     },
     "osx-arm64": {
-      "artifact_id": 15405114899,
-      "sha256": "1705d22de4e1208dac0ea946ef8422b48571747e9ccc664f0fbe79dd12c4337d"
+      "artifact_id": 15413007293,
+      "sha256": "f10ecfb63b4b811320cfe9c91e5f2d08b69a09d39b730084794f79f4200a349e"
     }
   }
 }
