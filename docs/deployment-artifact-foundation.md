@@ -126,10 +126,19 @@ a dependent deploy. Lost logs/watch handles never authorize provider-write repla
 The published Rust release `v0.4.0` and its assets remain immutable. The next
 stable release and later tags select the C# CLI and daemon when the site,
 Native AOT project, executable version and release notes agree. The five public
-platform names and archive layout stay unchanged. A main-branch release
-dispatch with `preview_native_aot` may exercise the same build and packaging
-without a version bump: the Actions artifact is labeled
-`preview-native-aot-<tag>`, with no public Release, production check or site write.
+platform names and archive layout stay unchanged. A release dispatch with
+`preview_native_aot` assembles `preview-native-aot-<tag>` without a version bump,
+public Release, production check, or site write. On `main` this exercises the
+normal native build path. On the named rewrite branch, it exercises the same
+assembler with the exact five archived, accepted platform inputs, bound to the
+producer and real staging receipts by `infra/release/native-aot-preview.json`:
+
+```sh
+gh workflow run release.yml --ref codex/runtime-rewrite -f preview_native_aot=true
+```
+
+That retained-input dispatch is valid only while the pinned archives are
+available and the reviewed build-input closure still matches the producer.
 The tagged build checks the exact shipped executable against the published Rust
 baseline, and its same-run Windows archive must pass real staging device login.
 Recovery can reuse only the original tagged run's assembled and accepted

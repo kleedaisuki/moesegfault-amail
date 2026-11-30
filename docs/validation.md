@@ -102,6 +102,36 @@ all match executable SHA-256
 The real staging receipt is `15399515689`; cleanup completed, spending remained
 unchanged, and both readbacks matched the existing staging Worker versions.
 
+The ordinary release assembler produced the
+[Native AOT preview](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46462642738/artifacts/15398747331)
+without rebuilding the accepted Windows, Linux, or macOS archives. Each of the
+five downloaded archives is byte-for-byte identical to its hosted producer
+archive; all six files, including the Agent Skill, pass the assembled
+`SHA256SUMS`. `PREVIEW-PROVENANCE.json` links the archived inputs to the
+successful native, browser, and staging runs. The tag, production checks,
+public Release, and public site were not changed.
+
+[Staging run 46463325338](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46463325338)
+also passed real Windows native browser PKCE, Mail authorization and the
+read-only discovery/policy/events checks with the same executable. Permanent
+alias creation returned `409 address_limit`, before any SMTP submission. D1
+and routing readbacks found no test alias to remove; the checked Worker
+versions were unchanged.
+
+[Staging run 46463867242](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46463867242)
+reused the same Windows executable, with a run-owned temporary alias instead
+of changing the account's permanent quota. Real native PKCE and two SMTP
+submissions passed through the retained TypeScript ingress and Mail API.
+The native CLI and daemon verified the SMTP receipts, message and reply
+metadata, ZIP/body/inline/attachment contents, composed searches, explicit
+read-state changes, and deletion. Cleanup retired the exact alias and route,
+verified no active fixture mail remained, released the owned user profile,
+and stopped the daemon. The before/after readbacks matched the same deployed
+Worker versions. Content-free receipt [15399509427](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46463867242/artifacts/15399509427)
+binds this result to executable SHA-256
+`b2342029fd02d56b99ef2cd2fb3bd7649f4764fe25186901aef47f9a43cd39af`.
+This inbound receipt does not establish amail outbound provider acceptance.
+
 The two independent staging Workers switched to the same checked TypeScript
 artifact `15393415259`. Each run read back the exact module and serving
 version, with private routes closed:
