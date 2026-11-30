@@ -203,3 +203,15 @@ applicable. Keep the original assets available; do not advertise the C#
 candidate as a drop-in upgrade for pre-12 macOS or lower the Mach-O marker
 without running the resulting runtime on the claimed older systems. See the
 [.NET supported OS matrix](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md).
+
+The pinned Native AOT 10.0.15 runtime's macOS object archives themselves carry
+the 12.0 deployment target. The SDK's
+[`AppleMinOSVersion`](https://github.com/dotnet/runtime/blob/v10.0.15/src/coreclr/nativeaot/BuildIntegration/Microsoft.NETCore.Native.Unix.targets#L100-L104)
+sets the application's compiler target, not the target used to build those
+archives. The Intel executable also strongly links `CryptoKit.framework`,
+introduced with Catalina (10.15); lowering the Mach-O marker cannot make it
+load on 10.12. See [Apple's CryptoKit introduction](https://developer.apple.com/videos/play/wwdc2019/709/).
+An arm64 port to Big Sur remains unverified; it needs a toolchain/runtime with
+that deployment target and a real same-home upgrade test on macOS 11, including
+TLS/OIDC, credentials, SQLite, and daemon IPC. Keep the old release available
+for those systems rather than labeling it as a C# artifact.
