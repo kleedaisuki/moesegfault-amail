@@ -423,7 +423,8 @@ The C# frontend recovers native argument bytes when the managed argv contains
 `U+FFFD`, using [procfs](https://man7.org/linux/man-pages/man5/proc_pid_cmdline.5.html)
 on Linux and [the native argv accessor](https://github.com/apple-oss-distributions/Libc/blob/main/include/crt_externs.h)
 on macOS. `UnixArguments` carries undecodable bytes in an internal
-surrogate-escape representation; only path operands accept it. The v1 `Unix`
+[surrogate-escape representation](https://peps.python.org/pep-0383/); only path
+operands accept it. The v1 `Unix`
 IPC arrays remain byte-for-byte compatible with Rust, and `UnixPath` passes the
 original bytes to the filesystem. Normal UTF-8 paths use the existing managed
 operations. If the Linux raw argv snapshot is unavailable, a possibly lossy
@@ -439,3 +440,22 @@ artifact in place, print the daemon's existing uncertain-outcome error, and
 exit `1`. They do not publish a JSON `path` containing replaced characters.
 The cross-runtime Native AOT check exercises input/output names, path collisions,
 ordinary UTF-8 filenames containing U+FFFD, and this post-commit behavior.
+
+The state-root variables are a different boundary from argv.
+`AMAIL_HOME`, fallback `HOME`, and the Linux legacy `XDG_DATA_HOME` lookup
+follow [Rust's native environment strings](https://doc.rust-lang.org/std/env/fn.var_os.html).
+The managed environment reader had selected the literal U+FFFD directory
+instead of the byte-named state root. The C# port now preserves those bytes
+through directory creation, daemon endpoint publication and native file
+locks. At the SQLite boundary a [filename URI](https://www.sqlite.org/uri.html)
+percent-encodes the original bytes instead of substituting characters; valid
+UTF-8 paths retain the previous provider inputs.
+
+Keep the native and serialized boundaries distinct. Rust can start, probe and
+stop the daemon in a byte-named home; an ordinary forwarded command then
+fails because v1 JSON cannot represent the home path. The replacement does
+the same, including cross-runtime status and stop on the original endpoint.
+An existing legacy database can migrate from a byte-named source, but the
+legacy snapshot destination still requires Unicode. On a filesystem refusing
+the raw name, the command must fail rather than touching a similarly named
+Unicode directory.

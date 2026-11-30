@@ -621,6 +621,35 @@ not the original run retroactively passing or tagged publication. The release,
 production and site jobs were skipped. macOS 12–14 still lack live execution
 evidence; the loader's 12.0 floor is not runtime acceptance.
 
+Source `0b3edac` later fixed a state-root compatibility issue: a raw Unix
+`AMAIL_HOME` or `HOME` previously opened the different U+FFFD directory.
+The released Rust reference and the replacement now cross-probe and stop
+each other's daemon in the original byte-named home. They still fail before
+dispatch when the v1 JSON path is unrepresentable, and both keep the pending
+marker when a legacy snapshot destination is not Unicode. Linux also migrates
+a byte-named `XDG_DATA_HOME` source under the same refresh lock. The checked
+filesystem refusal branch on macOS requires that neither executable touch
+the replacement-character directory.
+
+The [next Native AOT rehearsal](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46523653783)
+built the changed CLI and daemon; the prior native preview cannot attest this
+source. Both layouts passed their published-Rust comparisons on all five
+targets, and the [new bundle](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46523653783/artifacts/15428617061)
+contains eleven checksummed archives. Both macOS runner filesystems refused
+the raw name without touching the Unicode directory. On Linux x64 the exact
+split archive (client `ddab3764a2e5…`, daemon `d4613958746c…`) also passed
+eleven isolated HTTPS checks against the already-staged API module
+(`4a0264795586…`), including lost-acceptance recovery and Rust rollback.
+The Worker source and deployed configuration inputs were unchanged.
+
+The same rehearsal completed successfully. Its real staging Windows
+[standalone receipt](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46523653783/artifacts/15429196191)
+and [split receipt](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46523653783/artifacts/15427904800)
+match all three executable hashes extracted from the newly assembled bundle.
+Device login, denial, Billing cancel and cleanup passed for both layouts.
+The production, GitHub Release and public site jobs were skipped. The
+published release remains Rust v0.4.0.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)

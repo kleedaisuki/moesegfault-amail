@@ -178,6 +178,8 @@ gh workflow run release.yml --ref codex/runtime-rewrite \
 
 The [reviewed source record](../infra/release/reviewed-native-rehearsal.json)
 pins the original run attempts, archive artifact IDs and SHA-256 digests.
+It is tied to those runtime inputs: use the normal rehearsal after a native
+source or contract change, rather than replaying obsolete binaries as current.
 The rehearsal verifies the original producer job and checkout inputs for each
 archive, then runs the real Windows staging device flow against the extracted
 standalone executable and the original split pair. It requires the same
