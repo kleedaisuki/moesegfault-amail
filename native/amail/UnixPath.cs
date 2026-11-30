@@ -8,6 +8,9 @@ internal static partial class UnixPath
 {
     internal static bool HasRaw(string path) => !OperatingSystem.IsWindows() && UnixArguments.HasRaw(path);
 
+    internal static bool NeedsNative(string path) => !OperatingSystem.IsWindows()
+        && (HasParentTraversal(path) || UnixArguments.HasRaw(path));
+
     internal static byte[] Encode(string path)
     {
         byte[] bytes = UnixArguments.Encode(path);
@@ -23,12 +26,12 @@ internal static partial class UnixPath
     private static int DirectoryFlag => OperatingSystem.IsMacOS() ? 0x00100000 : ArmLinux ? 0x4000 : 0x10000;
     private static int NoFollowFlag => OperatingSystem.IsMacOS() ? 0x100 : ArmLinux ? 0x8000 : 0x20000;
 
-    internal static FileStream OpenRead(string path) => HasRaw(path)
+    internal static FileStream OpenRead(string path) => NeedsNative(path)
         ? OpenFile(path, CloseOnExec, FileAccess.Read) : File.OpenRead(path);
 
     internal static FileStream CreateFile(string path)
     {
-        if (HasRaw(path))
+        if (NeedsNative(path))
             return CreateRawFile(path);
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
@@ -80,15 +83,34 @@ internal static partial class UnixPath
     internal static unsafe void SetMode(string path, UnixFileMode mode)
     {
         if (OperatingSystem.IsWindows()) return;
-        if (!HasRaw(path)) { File.SetUnixFileMode(path, mode); return; }
+        if (!NeedsNative(path)) { File.SetUnixFileMode(path, mode); return; }
         byte[] bytes = Encode(path);
         fixed (byte* value = bytes)
             if (Chmod(value, (uint)mode) != 0) throw Error("setting permissions", path);
     }
 
-    internal static unsafe bool DirectoryExists(string path)
+    internal static bool DirectoryExists(string path) => NeedsNative(path) ? NativeDirectoryExists(path) : Directory.Exists(path);
+
+    internal static string ResolveStateHome(string path)
     {
-        if (!HasRaw(path)) return Directory.Exists(path);
+        if (!NeedsPhysicalResolution(path)) return path;
+        CreateNativeDirectory(path, recursive: true, privateDirectory: true);
+        return PhysicalPath(path) ?? throw Error("resolving directory", path);
+    }
+
+    internal static string? ResolveExistingDirectory(string path)
+    {
+        if (!NeedsPhysicalResolution(path)) return path;
+        return NativeDirectoryExists(path) ? PhysicalPath(path) : null;
+    }
+
+    private static bool NeedsPhysicalResolution(string path) => !OperatingSystem.IsWindows() && HasParentTraversal(path);
+
+    private static bool HasParentTraversal(string path) => path == ".." || path.StartsWith("../", StringComparison.Ordinal)
+        || path.EndsWith("/..", StringComparison.Ordinal) || path.Contains("/../", StringComparison.Ordinal);
+
+    private static unsafe bool NativeDirectoryExists(string path)
+    {
         byte[] bytes = Encode(path);
         int fd;
         fixed (byte* value = bytes) fd = Open(value, CloseOnExec | DirectoryFlag);
@@ -97,40 +119,55 @@ internal static partial class UnixPath
         return true;
     }
 
-    internal static bool FileExists(string path)
+    private static unsafe void CreateNativeDirectory(string path, bool recursive, bool privateDirectory)
     {
-        if (!HasRaw(path)) return File.Exists(path);
-        return Exists(path) && !DirectoryExists(path);
-    }
-
-    internal static unsafe bool Exists(string path)
-    {
-        if (!HasRaw(path)) return File.Exists(path) || Directory.Exists(path);
-        byte[] bytes = Encode(path);
-        fixed (byte* value = bytes) return Access(value, 0) == 0;
-    }
-
-    internal static unsafe void CreateDirectory(string path, bool recursive = true, bool privateDirectory = false)
-    {
-        if (!HasRaw(path))
-        {
-            if (!OperatingSystem.IsWindows() && privateDirectory)
-                Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            else Directory.CreateDirectory(path);
-            return;
-        }
-        if (DirectoryExists(path)) return;
-        string? parent = Path.GetDirectoryName(path);
-        if (recursive && !string.IsNullOrEmpty(parent) && parent != path) CreateDirectory(parent);
+        if (NativeDirectoryExists(path)) return;
+        if (recursive && Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } parent && parent != path)
+            CreateNativeDirectory(parent, recursive: true, privateDirectory: false);
         byte[] bytes = Encode(path);
         int result;
         fixed (byte* value = bytes) result = Mkdir(value, privateDirectory ? 0x1c0 : 0x1ff);
         if (result == 0) return;
         int error = Marshal.GetLastPInvokeError();
-        if (error != 17 || !DirectoryExists(path)) throw Error("creating directory", path, error);
+        if (error != 17 || !NativeDirectoryExists(path)) throw Error("creating directory", path, error);
     }
 
-    internal static IEnumerable<string> Entries(string path) => HasRaw(path) ? RawEntries(path) : ManagedEntries(path);
+    private static unsafe string? PhysicalPath(string path)
+    {
+        byte[] bytes = Encode(path);
+        byte* resolved;
+        fixed (byte* value = bytes) resolved = RealPath(value, null);
+        if (resolved == null) return null;
+        try { return UnixArguments.Decode(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(resolved)); }
+        finally { Free(resolved); }
+    }
+
+    internal static bool FileExists(string path)
+    {
+        if (!NeedsNative(path)) return File.Exists(path);
+        return Exists(path) && !DirectoryExists(path);
+    }
+
+    internal static unsafe bool Exists(string path)
+    {
+        if (!NeedsNative(path)) return File.Exists(path) || Directory.Exists(path);
+        byte[] bytes = Encode(path);
+        fixed (byte* value = bytes) return Access(value, 0) == 0;
+    }
+
+    internal static void CreateDirectory(string path, bool recursive = true, bool privateDirectory = false)
+    {
+        if (NeedsNative(path))
+        {
+            CreateNativeDirectory(path, recursive, privateDirectory);
+            return;
+        }
+        if (!OperatingSystem.IsWindows() && privateDirectory)
+            Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        else Directory.CreateDirectory(path);
+    }
+
+    internal static IEnumerable<string> Entries(string path) => NeedsNative(path) ? RawEntries(path) : ManagedEntries(path);
 
     private static IEnumerable<string> ManagedEntries(string path)
     {
@@ -174,7 +211,7 @@ internal static partial class UnixPath
 
     internal static unsafe FileAttributes Attributes(string path)
     {
-        if (!HasRaw(path)) return File.GetAttributes(path);
+        if (!NeedsNative(path)) return File.GetAttributes(path);
         byte[] bytes = Encode(path);
         byte target;
         fixed (byte* value = bytes)
@@ -184,7 +221,7 @@ internal static partial class UnixPath
 
     internal static unsafe void MoveFile(string source, string destination, bool overwrite = false)
     {
-        if (!HasRaw(source) && !HasRaw(destination)) { File.Move(source, destination, overwrite); return; }
+        if (!NeedsNative(source) && !NeedsNative(destination)) { File.Move(source, destination, overwrite); return; }
         if (overwrite)
         {
             byte[] from = Encode(source), to = Encode(destination);
@@ -205,7 +242,7 @@ internal static partial class UnixPath
 
     internal static unsafe void MoveDirectory(string source, string destination)
     {
-        if (!HasRaw(source) && !HasRaw(destination)) { Directory.Move(source, destination); return; }
+        if (!NeedsNative(source) && !NeedsNative(destination)) { Directory.Move(source, destination); return; }
         byte[] from = Encode(source), to = Encode(destination);
         fixed (byte* a = from, b = to)
         {
@@ -216,7 +253,7 @@ internal static partial class UnixPath
 
     internal static unsafe void DeleteFile(string path)
     {
-        if (!HasRaw(path)) { File.Delete(path); return; }
+        if (!NeedsNative(path)) { File.Delete(path); return; }
         byte[] bytes = Encode(path);
         fixed (byte* value = bytes)
             if (Unlink(value) != 0 && Marshal.GetLastPInvokeError() != 2) throw Error("removing", path);
@@ -224,7 +261,7 @@ internal static partial class UnixPath
 
     internal static unsafe void DeleteDirectory(string path, bool recursive = false)
     {
-        if (!HasRaw(path)) { Directory.Delete(path, recursive); return; }
+        if (!NeedsNative(path)) { Directory.Delete(path, recursive); return; }
         if (recursive)
             foreach (string item in Entries(path))
             {
@@ -238,7 +275,7 @@ internal static partial class UnixPath
 
     internal static unsafe void FlushDirectory(string path)
     {
-        if (!HasRaw(path)) { Platform.FlushDirectory(path); return; }
+        if (!NeedsNative(path)) { Platform.FlushDirectory(path); return; }
         byte[] bytes = Encode(path);
         int fd;
         fixed (byte* value = bytes) fd = Open(value, CloseOnExec | DirectoryFlag);
@@ -264,6 +301,8 @@ internal static partial class UnixPath
     [LibraryImport("libc", EntryPoint = "access", SetLastError = true)] private static unsafe partial int Access(byte* path, int mode);
     [LibraryImport("libc", EntryPoint = "mkdir", SetLastError = true)] private static unsafe partial int Mkdir(byte* path, int mode);
     [LibraryImport("libc", EntryPoint = "chmod", SetLastError = true)] private static unsafe partial int Chmod(byte* path, uint mode);
+    [LibraryImport("libc", EntryPoint = "realpath", SetLastError = true)] private static unsafe partial byte* RealPath(byte* path, byte* resolved);
+    [LibraryImport("libc", EntryPoint = "free")] private static unsafe partial void Free(byte* pointer);
     [LibraryImport("System.Native", EntryPoint = "SystemNative_OpenDir", SetLastError = true)] private static unsafe partial nint OpenDirectory(byte* path);
     [LibraryImport("System.Native", EntryPoint = "SystemNative_ReadDir")] private static partial int ReadDirectory(nint directory, out DirEntry entry);
     [LibraryImport("System.Native", EntryPoint = "SystemNative_CloseDir")] private static partial int CloseDirectory(nint directory);

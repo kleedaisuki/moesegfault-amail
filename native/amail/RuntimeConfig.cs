@@ -19,6 +19,10 @@ internal sealed record RuntimeConfig(
     [property: JsonPropertyName("yolo")] bool Yolo,
     [property: JsonPropertyName("daemon")] DaemonConfig Daemon)
 {
+    // Keep the configured spelling on the v1 wire and in config output.
+    [JsonIgnore]
+    internal string StateHome { get; init; } = Home;
+
     internal static RuntimeConfig Load(bool machine = false)
     {
         string? explicitHome = Platform.GetPathEnvironment("AMAIL_HOME");
@@ -26,16 +30,20 @@ internal sealed record RuntimeConfig(
         string home = explicitHome ?? Path.Combine(homeDirectory!, ".amail");
         if (!Path.IsPathFullyQualified(home))
             home = Path.Combine(Platform.WorkingDirectory(), home);
-        Platform.CreatePrivateDirectory(home);
-        if (homeDirectory is not null)
+        string stateHome = UnixPath.ResolveStateHome(home);
+        Platform.CreatePrivateDirectory(stateHome);
+        if (homeDirectory is not null && LegacyDirectory(homeDirectory) is { } legacy && legacy != home
+            && UnixPath.ResolveExistingDirectory(legacy) is { } source)
+        {
 #if AMAIL_CLIENT
-            PrepareMigration(LegacyDirectory(homeDirectory), home, machine);
+            PrepareMigration(source, stateHome, machine);
 #else
-            MigrateLegacy(LegacyDirectory(homeDirectory), home);
+            MigrateLegacy(source, stateHome);
 #endif
-        UnixPath.CreateDirectory(Path.Combine(home, "bin"));
+        }
+        UnixPath.CreateDirectory(Path.Combine(stateHome, "bin"));
 
-        string path = Path.Combine(home, "config.toml");
+        string path = Path.Combine(stateHome, "config.toml");
         TomlTable options = [];
         bool yolo = false;
         long concurrency = 4, timeout = 15;
@@ -54,7 +62,7 @@ internal sealed record RuntimeConfig(
         }
         catch (Exception error) when (error is InvalidDataException or TomlException)
         {
-            throw new InvalidDataException($"parsing {path}", error);
+            throw new InvalidDataException($"parsing {Path.Combine(home, "config.toml")}", error);
         }
         if (concurrency is < 1 or > 32)
             throw new InvalidDataException("daemon.max_concurrency must be 1..32");
@@ -63,7 +71,7 @@ internal sealed record RuntimeConfig(
 
         return new RuntimeConfig(
             HttpsOrigin("api_base", api), HttpsOrigin("issuer", issuer), clientId, redirectUri, home, yolo,
-            new DaemonConfig((int)concurrency, (int)timeout));
+            new DaemonConfig((int)concurrency, (int)timeout)) { StateHome = stateHome };
     }
 
     private static TomlTable ReadToml(string path)
@@ -156,19 +164,18 @@ internal sealed record RuntimeConfig(
     }
 
 #if AMAIL_CLIENT
-    private static void PrepareMigration(string? legacy, string home, bool machine)
+    private static void PrepareMigration(string legacy, string home, bool machine)
     {
-        if (legacy is null || legacy == home || !UnixPath.DirectoryExists(legacy)
-            || UnixPath.FileExists(Path.Combine(home, ".legacy-migration-complete")))
+        if (!UnixPath.DirectoryExists(legacy) || UnixPath.FileExists(Path.Combine(home, ".legacy-migration-complete")))
             return;
         int code = Platform.RunCompanion(machine ? ["_migrate", "--machine"] : ["_migrate"]);
         if (code != 0)
             throw new DisplayText("", code);
     }
 #else
-    private static void MigrateLegacy(string? legacy, string home)
+    private static void MigrateLegacy(string legacy, string home)
     {
-        if (legacy is null || legacy == home || !UnixPath.DirectoryExists(legacy))
+        if (!UnixPath.DirectoryExists(legacy))
             return;
         string complete = Path.Combine(home, ".legacy-migration-complete");
         if (UnixPath.FileExists(complete))

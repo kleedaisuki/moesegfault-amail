@@ -255,7 +255,7 @@ internal static partial class Platform
     {
         string fingerprint = TerminalFingerprint();
         string name = Convert.ToHexStringLower(SHA256.HashData(StrictUtf8.GetBytes(fingerprint)));
-        string directory = Path.Combine(config.Home, "terminals");
+        string directory = Path.Combine(config.StateHome, "terminals");
         CreatePrivateDirectory(directory);
         using var tokenFile = Lock(Path.Combine(directory, name));
         using var reader = new StreamReader(tokenFile, StrictUtf8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);

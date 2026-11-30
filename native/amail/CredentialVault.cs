@@ -24,7 +24,7 @@ internal sealed class CredentialVault(RuntimeConfig config)
     internal string SessionKey => $"{config.Issuer}|{config.ClientId}";
     private byte[] AssociatedData => Encoding.UTF8.GetBytes($"amail-auth-v2\0{config.Issuer}\0{config.ClientId}");
 
-    internal IDisposable Lock() => Platform.Lock(Path.Combine(config.Home, "refresh.lock"));
+    internal IDisposable Lock() => Platform.Lock(Path.Combine(config.StateHome, "refresh.lock"));
 
     internal async ValueTask<OwnerTokens?> ReadAsync()
     {
@@ -137,7 +137,7 @@ internal sealed class CredentialVault(RuntimeConfig config)
 
     private SqliteConnection OpenDb(string file)
     {
-        string path = Path.Combine(config.Home, file);
+        string path = Path.Combine(config.StateHome, file);
         var db = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = SqlitePath.Filename(path), DefaultTimeout = 30, Pooling = false,

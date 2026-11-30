@@ -95,7 +95,7 @@ internal static class MailCommands
     {
         var draft = ctx.PreparedDraft ?? Prepare(ctx.Resolve(ctx.Line.Positionals[0]));
         var hash = Convert.ToHexStringLower(SHA256.HashData(draft.Bytes));
-        var state = new SendState(ctx.Config.Home, ctx.Session.AccountScope, ctx.Active?.Id, ctx.Active?.Name);
+        var state = new SendState(ctx.Config.StateHome, ctx.Session.AccountScope, ctx.Active?.Id, ctx.Active?.Name);
         var key = ctx.Line.Option("idempotency-key");
         if (key is null)
             key = state.SendKey(hash, Guid.NewGuid().ToString("D"));
@@ -278,7 +278,7 @@ internal static class MailCommands
         var bytes = await api.ArchiveAsync(id, ct);
         if (!UnixPath.FileExists(path))
             WriteNew(path, bytes);
-        else if (!UnixPath.HasRaw(path))
+        else if (!UnixPath.NeedsNative(path))
         {
             var existing = await File.ReadAllBytesAsync(path, ct);
             if (!bytes.AsSpan().SequenceEqual(existing))

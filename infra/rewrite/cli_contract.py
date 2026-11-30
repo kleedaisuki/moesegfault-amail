@@ -514,6 +514,62 @@ def compare_unix_home(old: Path, new: Path, scratch: Path) -> None:
     print("PASS raw AMAIL_HOME and HOME retain Rust daemon startup, cross-runtime stop and path serialization")
 
 
+def compare_home_traversal(old: Path, new: Path, scratch: Path) -> None:
+    physical_roots = [scratch / "physical"]
+    if sys.platform == "linux":
+        physical_roots.append(scratch / os.fsdecode(b"physical-\xff"))
+    baseline, replacement = Cli(old, scratch), Cli(new, scratch)
+    for index, physical in enumerate(physical_roots):
+        lexical = scratch / f"lexical-{index}"
+        target = physical / "target"
+        target.mkdir(parents=True)
+        shadow, state = lexical / "state", physical / "state"
+        shadow.mkdir(parents=True)
+        state.mkdir()
+        (lexical / "link").symlink_to(target, target_is_directory=True)
+        (shadow / "config.toml").write_text("yolo = false\n", encoding="utf-8")
+        (state / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+        create_draft(lexical)
+        draft = create_draft(physical)
+        body = b"physical draft\n"
+        (draft / "body.txt").write_bytes(body)
+        (lexical / "archive.zip").write_bytes(b"untouched lexical file")
+        route = lexical / "link" / ".."
+        home, archive, unpacked = (route / part for part in ("state", "archive.zip", "unpacked"))
+        settings = {"AMAIL_HOME": str(home)}
+        try:
+            baseline.run("profile", "create", "path-handoff", settings=settings)
+            assert json.loads(replacement.run("daemon", "status", settings=settings).stdout)["running"]
+            replacement.run("daemon", "stop", settings=settings)
+            actual = json.loads(replacement.run("config", settings=settings).stdout)
+            assert actual["home"] == str(home) and actual["yolo"] is True
+            profiles = json.loads(replacement.run("profile", "list", settings=settings).stdout)["profiles"]
+            assert any(row["name"] == "path-handoff" for row in profiles)
+            packed = replacement.run("pack", str(route / "draft"), "--out", str(archive), settings=settings)
+            assert json.loads(packed.stdout) == {"packed": True, "path": str(archive)}
+            with ZipFile(physical / "archive.zip") as zipped:
+                assert zipped.read("body.txt") == body
+            restored = replacement.run("unpack", str(archive), "--out", str(unpacked), settings=settings)
+            assert json.loads(restored.stdout)["path"] == str(unpacked)
+            assert (physical / "unpacked/body.txt").read_bytes() == body
+            assert not (lexical / "unpacked").exists()
+            assert (lexical / "archive.zip").read_bytes() == b"untouched lexical file"
+            assert json.loads(baseline.run("daemon", "status", settings=settings).stdout)["running"]
+            baseline.run("daemon", "stop", settings=settings)
+            assert {item.name for item in shadow.iterdir()} == {"config.toml"}
+        finally:
+            if (state / "daemon.json").exists():
+                baseline.run("daemon", "stop", settings=settings)
+
+    for label, cli in (("reference", baseline), ("replacement", replacement)):
+        base = scratch / label
+        prefix = base / "missing"
+        request = prefix / ".." / "state"
+        assert json.loads(cli.run("daemon", "status", settings={"AMAIL_HOME": str(request)}).stdout) == {"running": False}
+        assert prefix.is_dir() and (base / "state/bin").is_dir()
+    print("PASS physical parent traversal preserves profile handoff, archive bytes and reported path spelling")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, required=True)
@@ -548,7 +604,9 @@ def main() -> None:
         compare_html_blocks(old, new)
     if sys.platform in ("linux", "darwin"):
         with tempfile.TemporaryDirectory(prefix="unix-home-", dir=scratch) as directory:
-            compare_unix_home(old_exe, new_exe, Path(directory))
+            root = Path(directory)
+            compare_unix_home(old_exe, new_exe, root)
+            compare_home_traversal(old_exe, new_exe, root)
         for executable in (old_exe, new_exe):
             with tempfile.TemporaryDirectory(prefix="unix-argv-", dir=scratch) as directory:
                 home = Path(directory)

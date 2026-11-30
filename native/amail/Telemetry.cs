@@ -368,7 +368,7 @@ internal sealed class Telemetry(
 
     private DiagnosticDatabase Open()
     {
-        var db = new DiagnosticDatabase(config.Home);
+        var db = new DiagnosticDatabase(config.StateHome);
         try
         {
             db.Script("""

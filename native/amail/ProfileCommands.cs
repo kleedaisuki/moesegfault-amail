@@ -42,7 +42,7 @@ internal static class ProfileCommands
     }
 
     private static async Task<bool> AuthenticatedAsync(CommandContext ctx) =>
-        File.Exists(Path.Combine(ctx.Config.Home, "auth.sqlite3"))
+        UnixPath.FileExists(Path.Combine(ctx.Config.StateHome, "auth.sqlite3"))
             && await ctx.Auth.StatusAsync().ConfigureAwait(false) is not null;
 
     private static async Task ListAsync(CommandContext ctx)

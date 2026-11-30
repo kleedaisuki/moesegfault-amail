@@ -131,10 +131,10 @@ internal static partial class MailboxExport
 
     private static void Publish(string temporary, string output)
     {
-        if (UnixArguments.HasRaw(temporary) || UnixArguments.HasRaw(output))
+        if (UnixPath.NeedsNative(temporary) || UnixPath.NeedsNative(output))
         {
             UnixPath.MoveFile(temporary, output);
-            UnixPath.FlushDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
+            UnixPath.FlushDirectory(Path.GetDirectoryName(output) ?? ".");
             return;
         }
         if (OperatingSystem.IsWindows())

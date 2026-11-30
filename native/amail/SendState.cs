@@ -136,9 +136,8 @@ internal sealed class SendState(string home, string? accountScope = null, string
 
     private static SqliteConnection OpenIsolated(string directory)
     {
-        Directory.CreateDirectory(directory);
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        UnixPath.CreateDirectory(directory);
+        Platform.ProtectDirectory(directory);
         var db = LocalJournalDatabase.Open(Path.Combine(directory, "sends.sqlite3"));
         try
         {

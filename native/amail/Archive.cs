@@ -78,7 +78,9 @@ internal static partial class Archive
         Require(entries.ContainsKey("manifest.toml") && (entries.ContainsKey("body.txt") ||
             entries.ContainsKey("body.html")), "incomplete message archive");
         string temporary = TemporaryPath(destination);
-        string parent = Path.GetDirectoryName(Path.GetFullPath(temporary))!;
+        string parent = OperatingSystem.IsWindows()
+            ? Path.GetDirectoryName(Path.GetFullPath(temporary))!
+            : Path.GetDirectoryName(temporary) ?? ".";
         if (!UnixPath.DirectoryExists(parent))
             throw new DirectoryNotFoundException(parent);
         UnixPath.CreateDirectory(temporary, privateDirectory: true);

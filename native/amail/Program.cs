@@ -140,7 +140,7 @@ internal static class App
     }
 
     private static ProfileStore OpenProfiles(RuntimeConfig config) =>
-        new(config.Home, config.ApiBase, config.Issuer, config.ClientId, null);
+        new(config.StateHome, config.ApiBase, config.Issuer, config.ClientId, null);
 
     private static void InitializeProfiles(RuntimeConfig config)
     {
@@ -188,12 +188,12 @@ internal static class App
         ProfileSession? scope = null;
         var auth = new OwnerAuth(config, output.Raw, output.MachineMode ? output.Event : null,
             disconnected, output.RawError, subject => scope?.ValidateAccount(subject));
-        var session = scope = new ProfileSession(config.Home, config.ApiBase, config.Issuer, config.ClientId,
+        var session = scope = new ProfileSession(config.StateHome, config.ApiBase, config.Issuer, config.ClientId,
             auth.AccessTokenAsync);
-        if (File.Exists(Path.Combine(config.Home, "auth.sqlite3")))
+        if (UnixPath.FileExists(Path.Combine(config.StateHome, "auth.sqlite3")))
         {
             session.SetAccount((await auth.StatusAsync())?.Subject);
-            new SendState(config.Home, session.AccountScope).BindAccount();
+            new SendState(config.StateHome, session.AccountScope).BindAccount();
         }
 
         using var profiles = session.OpenStore();
@@ -217,7 +217,7 @@ internal static class App
             return;
         }
         telemetry.Initialize();
-        var journal = new OperationJournal(config.Home, request.TelemetryEnabled, output.Stderr);
+        var journal = new OperationJournal(config.StateHome, request.TelemetryEnabled, output.Stderr);
         await journal.RunAsync<int>(Kind(line), async id =>
         {
             await ExecuteAsync(ctx with { CommandId = id }, request.TelemetryEnabled);
@@ -333,7 +333,7 @@ internal static class App
     }
 
     private static SendState SendHistory(CommandContext ctx) =>
-        new(ctx.Config.Home, ctx.Session.AccountScope, ctx.Active?.Id, ctx.Active?.Name);
+        new(ctx.Config.StateHome, ctx.Session.AccountScope, ctx.Active?.Id, ctx.Active?.Name);
 
     private static CommandKind? Kind(CommandLine line) => (line.Name, line.Action) switch
     {

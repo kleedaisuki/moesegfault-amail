@@ -93,8 +93,8 @@ internal static class Daemon
     private const int MaxChunk = 64 * 1024;
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(3);
 
-    private static string EndpointPath(RuntimeConfig config) => Path.Combine(config.Home, "daemon.json");
-    private static string LockPath(RuntimeConfig config) => Path.Combine(config.Home, "daemon.lock");
+    private static string EndpointPath(RuntimeConfig config) => Path.Combine(config.StateHome, "daemon.json");
+    private static string LockPath(RuntimeConfig config) => Path.Combine(config.StateHome, "daemon.lock");
     private static TimeSpan Budget(RuntimeConfig config) => TimeSpan.FromSeconds(Math.Clamp(config.Daemon.StartTimeoutSeconds, 1, 120));
 
     internal static System.Text.Json.Nodes.JsonObject Status(RuntimeConfig config)
@@ -143,7 +143,7 @@ internal static class Daemon
     {
         if (Probe(config) is DaemonEndpoint endpoint)
             return endpoint;
-        using var startup = Platform.Lock(Path.Combine(config.Home, "daemon-start.lock"));
+        using var startup = Platform.Lock(Path.Combine(config.StateHome, "daemon-start.lock"));
         if (Probe(config) is DaemonEndpoint started)
             return started;
 #if AMAIL_CLIENT
@@ -273,7 +273,7 @@ internal static class Daemon
                 Admission admission;
                 try
                 {
-                    admission = await AdmitAsync(client, config.Home, endpoint.Token, queue.Writer);
+                    admission = await AdmitAsync(client, config, endpoint.Token, queue.Writer);
                 }
                 catch (Exception ex) when (ex is IOException or SocketException or JsonException
                     or InvalidOperationException or ArgumentException or FormatException or OperationCanceledException)
@@ -303,7 +303,7 @@ internal static class Daemon
         internal TaskCompletionSource<bool> Ack { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private static async Task<Admission> AdmitAsync(TcpClient client, string home, string token, ChannelWriter<Invocation> queue)
+    private static async Task<Admission> AdmitAsync(TcpClient client, RuntimeConfig config, string token, ChannelWriter<Invocation> queue)
     {
         client.NoDelay = true;
         var stream = client.GetStream();
@@ -332,11 +332,13 @@ internal static class Daemon
             !hello.Operation.TryGetProperty("execute", out var data) ||
             data.Deserialize(DaemonJson.Default.DaemonRequest) is not { Config.Home: var requestHome,
                 Arguments.Length: > 0, Cwd.Length: > 0, Terminal.Length: > 0 } request ||
-            requestHome != home)
+            requestHome != config.Home)
         {
             await AckAsync(0);
             return Admission.Drop;
         }
+        if (config.StateHome != config.Home)
+            request = request with { Config = request.Config with { StateHome = config.StateHome } };
         var work = new Invocation(client, request);
         if (!queue.TryWrite(work))
         {
@@ -423,7 +425,7 @@ internal static class Daemon
 
     private static void PublishEndpoint(RuntimeConfig config, DaemonEndpoint endpoint)
     {
-        string scratch = Path.Combine(config.Home, $"daemon-{Guid.NewGuid()}.json");
+        string scratch = Path.Combine(config.StateHome, $"daemon-{Guid.NewGuid()}.json");
         try
         {
             using (var output = Platform.CreatePrivateFile(scratch, FileShare.None))
