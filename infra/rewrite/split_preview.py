@@ -5,7 +5,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import re
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -14,6 +17,14 @@ from .native_artifact import archive_name, executable_names, install
 from .reference import ASSETS
 from .staging import WITNESS_MANIFEST_SHA256, WITNESS_PRODUCER
 from .worker_artifact import ROOT, provenance
+
+REPO = "kleedaisuki/moesegfault-amail"
+REQUIRED_JOBS = {
+    *(f"Native AOT {rid}" for rid in ASSETS),
+    "TypeScript Worker roles and binding contracts",
+    "Isolated HTTPS journey using both checked runtime artifacts",
+    "Exercise the shipped Windows executable on the new staging runtime",
+}
 
 
 def digest(path: Path) -> str:
@@ -30,8 +41,38 @@ def load(path: Path) -> dict[str, Any]:
     return value
 
 
-def assemble(artifacts: Path, version: str, output: Path, scratch: Path) -> None:
-    source = provenance()
+def github(path: str) -> dict[str, Any]:
+    result = subprocess.check_output(["gh", "api", f"repos/{REPO}/actions/{path}"], cwd=ROOT, timeout=40)
+    if len(result) > 1024 * 1024:
+        raise ValueError("unbounded GitHub Actions metadata")
+    return json.loads(result)
+
+
+def admit_source(run: str, evidence: Path) -> None:
+    if re.fullmatch(r"[1-9][0-9]{0,19}", run) is None:
+        raise ValueError("invalid original split candidate run")
+    metadata = github(f"runs/{run}")
+    sha = metadata["head_sha"]
+    expected = {"id": int(run), "head_branch": "codex/runtime-rewrite", "event": "workflow_dispatch",
+                "status": "completed", "conclusion": "success", "run_attempt": 1}
+    if (re.fullmatch(r"[a-f0-9]{40}", sha) is None
+            or metadata["head_repository"]["full_name"] != REPO
+            or metadata["path"] not in (".github/workflows/ci.yml", ".github/workflows/rewrite-candidate.yml")
+            or any(metadata.get(key) != value for key, value in expected.items())):
+        raise ValueError("the original split candidate is not an accepted run")
+    listing = github(f"runs/{run}/attempts/1/jobs?per_page=100")
+    jobs = listing["jobs"]
+    passed = {job["name"].rsplit(" / ", 1)[-1] for job in jobs if job["conclusion"] == "success"}
+    if listing["total_count"] != len(jobs) or not REQUIRED_JOBS <= passed:
+        raise ValueError("the original run did not pass platform, HTTPS and live staging checks")
+    source = {"kind": "hosted", "source_sha": sha, "run_id": run, "run_attempt": "1"}
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    evidence.write_text(json.dumps(source), encoding="utf-8")
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        print(f"run={run}\nsha={sha}", file=output)
+
+
+def assemble(artifacts: Path, version: str, output: Path, scratch: Path, source: dict[str, Any]) -> None:
     if source.get("kind") != "hosted" or source.get("run_attempt") != "1":
         raise ValueError("the split preview requires first-attempt hosted evidence")
     sha = source["source_sha"]
@@ -85,14 +126,26 @@ def assemble(artifacts: Path, version: str, output: Path, scratch: Path) -> None
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", required=True)
-    parser.add_argument("--artifacts", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--version")
+    parser.add_argument("--artifacts", type=Path)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--admit-source")
+    parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
     scratch = ROOT / ".temp"
+    if args.evidence and not args.evidence.resolve().is_relative_to(scratch):
+        parser.error("evidence must stay within the project .temp")
+    if args.admit_source:
+        if not args.evidence or any((args.version, args.artifacts, args.output)):
+            parser.error("--admit-source requires only --evidence")
+        admit_source(args.admit_source, args.evidence)
+        return
+    if not all((args.version, args.artifacts, args.output)):
+        parser.error("--version, --artifacts and --output are required for assembly")
     if not args.output.resolve().is_relative_to(scratch):
         parser.error("output must stay within the project .temp")
-    assemble(args.artifacts, args.version, args.output, scratch)
+    assemble(args.artifacts, args.version, args.output, scratch,
+             load(args.evidence) if args.evidence else provenance())
 
 
 if __name__ == "__main__":

@@ -49,7 +49,7 @@ on:
       staging:
         description: Existing staging Workers only
         type: choice
-        options: [none, inspect, replace, resume, witness, peripherals, split]
+        options: [none, inspect, replace, resume, witness, peripherals, split, assemble-split]
         default: none
       confirm:
         description: Confirmation for replacing or recovering the checked staging bundle
@@ -60,6 +60,10 @@ on:
         type: choice
         options: [mail, role-monitor, identity-test-inbox]
         default: mail
+      source_run:
+        description: Original successful split run to assemble without rebuilding
+        type: string
+        required: false
   workflow_call:
     inputs:
       staging:
@@ -70,6 +74,9 @@ on:
       scope:
         type: string
         default: mail
+      source_run:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -86,7 +93,7 @@ concurrency:
 jobs:
   native:
     name: Native AOT ${{ matrix.rid }}
-    if: inputs.staging != 'inspect' && inputs.staging != 'resume' && inputs.staging != 'witness' && inputs.staging != 'peripherals'
+    if: inputs.staging != 'inspect' && inputs.staging != 'resume' && inputs.staging != 'witness' && inputs.staging != 'peripherals' && inputs.staging != 'assemble-split'
     strategy:
       fail-fast: false
       matrix:
@@ -183,7 +190,7 @@ jobs:
 
   cloudflare:
     name: TypeScript Worker roles and binding contracts
-    if: inputs.staging != 'resume' && inputs.staging != 'witness' && inputs.staging != 'peripherals'
+    if: inputs.staging != 'resume' && inputs.staging != 'witness' && inputs.staging != 'peripherals' && inputs.staging != 'assemble-split'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -625,9 +632,18 @@ jobs:
   split-preview:
     name: Assemble the admitted split preview without publishing
     needs: [native, cloudflare, combined, staging-native]
-    if: inputs.staging == 'split'
+    if: >-
+      always() && !cancelled() &&
+      ((inputs.staging == 'split' && needs.native.result == 'success' && needs.cloudflare.result == 'success' &&
+        needs.combined.result == 'success' && needs.staging-native.result == 'success') ||
+       (inputs.staging == 'assemble-split' && inputs.confirm == 'ASSEMBLE_AMAIL_SPLIT_PREVIEW' &&
+        github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+        github.ref == 'refs/heads/codex/runtime-rewrite'))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -635,19 +651,40 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Admit the previous exact split run
+        if: inputs.staging == 'assemble-split'
+        id: source
+        env:
+          SOURCE_RUN: ${{ inputs.source_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -m infra.rewrite.split_preview --admit-source "$SOURCE_RUN" --evidence .temp/ci/rewrite/split-source.json
       - uses: actions/download-artifact@v4
+        if: inputs.staging == 'split'
         with:
           pattern: '*-${{ github.sha }}'
           path: .temp/ci/rewrite/split-preview-inputs
+      - uses: actions/download-artifact@v4
+        if: inputs.staging == 'assemble-split'
+        with:
+          pattern: '*-${{ steps.source.outputs.sha }}'
+          run-id: ${{ steps.source.outputs.run }}
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/split-preview-inputs
       - name: Match original archives to the Linux and Windows executable receipts
+        env:
+          ASSEMBLY_MODE: ${{ inputs.staging }}
         run: |
           read -r version native <<< "$(python infra/release/select_runtime.py version --preview-native-aot)"
           test "$native" = true
+          evidence=()
+          if [ "$ASSEMBLY_MODE" = assemble-split ]; then
+            evidence=(--evidence .temp/ci/rewrite/split-source.json)
+          fi
           python -m infra.rewrite.split_preview --version "$version" --artifacts .temp/ci/rewrite/split-preview-inputs \
-            --output .temp/ci/rewrite/split-preview
+            --output .temp/ci/rewrite/split-preview "${evidence[@]}"
       - uses: actions/upload-artifact@v4
         with:
-          name: preview-native-aot-split-${{ github.sha }}
+          name: preview-native-aot-split-${{ steps.source.outputs.sha || github.sha }}
           path: .temp/ci/rewrite/split-preview
           if-no-files-found: error
           retention-days: 14
