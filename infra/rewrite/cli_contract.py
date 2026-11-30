@@ -167,6 +167,30 @@ def compare_handoff(old: Cli, new: Cli) -> None:
     print("PASS cross-runtime daemon, profile, send state and ZIP handoff")
 
 
+def compare_preformatted_tabs(old: Cli, new: Cli) -> None:
+    draft = old.home / "html-only"
+    draft.mkdir()
+    (draft / "manifest.toml").write_text(
+        'version=1\nfrom="a@example.test"\nto=["b@example.test"]\nsubject="HTML fallback"\n',
+        encoding="utf-8",
+    )
+    html = ("<pre>hello\tworld\r\n\t界\tx\nCafe\u0301\tz\n🙂\tend\nlast\t \n"
+            + "a" * 75 + "\tX\n" + "b" * 74 + " \tY</pre>")
+    (draft / "body.html").write_bytes(html.encode("utf-8"))
+    expected = ("hello   world\n        界      x\nCafe\u0301    z\n🙂      end\nlast    \n"
+                + "a" * 75 + "     \nX\n" + "b" * 74 + "     \nY\n").encode("utf-8")
+    for index, cli in enumerate((old, new)):
+        archive = old.home / f"html-packed-{index}.zip"
+        try:
+            assert cli.json("pack", str(draft), "--out", str(archive))["packed"]
+            with ZipFile(archive) as packed:
+                assert packed.read("body.txt") == expected
+                assert packed.read("body.html") == html.encode("utf-8")
+        finally:
+            cli.stop()
+    print("PASS HTML-only draft preformatted tabs, display widths, line breaks and wrap")
+
+
 def check_unix_path_boundary(cli: Cli) -> None:
     if sys.platform not in ("linux", "darwin"):
         return
@@ -243,6 +267,7 @@ def main() -> None:
         old, new = Cli(old_exe, home), Cli(new_exe, home)
         compare_offline(old, new, args.candidate_version)
         compare_handoff(old, new)
+        compare_preformatted_tabs(old, new)
     if sys.platform in ("linux", "darwin"):
         for executable in (old_exe, new_exe):
             with tempfile.TemporaryDirectory(prefix="unix-argv-", dir=scratch) as directory:

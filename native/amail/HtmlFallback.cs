@@ -516,8 +516,8 @@ internal static class HtmlFallback
             inline.Clear();
             if (preformatted)
             {
-                value = value.TrimEnd();
-                foreach (string piece in SplitWidth(value, width)) Add(piece);
+                if (value.Contains('\t')) WritePreformattedTabs(value);
+                else foreach (string piece in SplitWidth(value.TrimEnd(), width)) Add(piece);
                 return true;
             }
 
@@ -555,6 +555,84 @@ internal static class HtmlFallback
             }
             if (line.Length > 0) Add(line.ToString());
             return true;
+        }
+
+        private void WritePreformattedTabs(string value)
+        {
+            var line = new StringBuilder();
+            var word = new StringBuilder();
+            int used = 0, pending = 0, wordWidth = 0;
+
+            void WriteLine()
+            {
+                if (line.Length != 0) Add(line.ToString());
+                line.Clear();
+                used = 0;
+            }
+
+            void WriteWord()
+            {
+                if (word.Length == 0) return;
+                int available = Math.Max(0, width - used);
+                if (pending + wordWidth > available)
+                {
+                    if (pending >= available) pending -= available;
+                    else
+                    {
+                        line.Append(' ', pending);
+                        pending = 0;
+                    }
+                    WriteLine();
+                }
+                while (pending >= width)
+                {
+                    line.Append(' ', width);
+                    WriteLine();
+                    pending -= width;
+                }
+                line.Append(' ', pending);
+                used += pending;
+                pending = 0;
+                foreach (Rune part in word.ToString().EnumerateRunes())
+                {
+                    int size = Measure(part);
+                    if (used != 0 && used + size > width) WriteLine();
+                    line.Append(part.ToString());
+                    used += size;
+                }
+                word.Clear();
+                wordWidth = 0;
+            }
+
+            foreach (Rune rune in value.EnumerateRunes())
+            {
+                int size = Measure(rune);
+                if (!Rune.IsWhiteSpace(rune))
+                {
+                    word.Append(rune.ToString());
+                    wordWidth += size;
+                    continue;
+                }
+                WriteWord();
+                if (rune.Value != '\t')
+                {
+                    if (used + pending + size > width)
+                    {
+                        WriteLine();
+                        pending = 0;
+                    }
+                    pending += size;
+                    continue;
+                }
+                if (used + pending >= width) { WriteLine(); pending = 0; }
+                // Tab padding is committed; ordinary whitespace stays pending until the next word.
+                int column = used + pending;
+                int padding = Math.Min(8 - column % 8, width - column);
+                line.Append(' ', padding);
+                used += padding;
+            }
+            WriteWord();
+            WriteLine();
         }
 
         private static IEnumerable<string> SplitWidth(string text, int limit)
