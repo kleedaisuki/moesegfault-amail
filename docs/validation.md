@@ -416,8 +416,21 @@ first-use `profile list` race exited 1 without captured stderr, although both
 Linux replay (60 clean homes, six simultaneous clients on one CPU per
 home) did not reproduce it. The fixture now reports bounded synthetic
 stderr rather than masking the reason; no runtime retry or relaxation was
-added. The previous offline production plan is not evidence for the
-new staged bytes.
+added. The new staged bytes required new live evidence.
+
+On those new staging bytes,
+[0.4.1 C# inbound acceptance](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46495448263)
+matched both SMTP receipts and verified the three legacy regex cases using
+the actual archived signal and reply. The receipt `15415056149` binds both
+the MIME and regex fixtures; cleanup and before/after serving readbacks passed.
+The [public Rust v0.4.0 replay](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46495616938)
+also passed these same cases, both SMTP receipts and cleanup on the unchanged
+staging versions. Its independent receipt is `15414512910`.
+The [real outbound replay](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46497095945)
+verified one provider acceptance, idempotent replay, feedback and
+self-delivery, then cleanup (`15413598779`). The refreshed offline production
+plan pins all three receipts, the verified staging versions and exact module
+bytes. It is not a production serving receipt.
 
 ## v0.4.0 device login — published
 
