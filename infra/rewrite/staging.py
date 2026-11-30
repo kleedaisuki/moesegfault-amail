@@ -34,6 +34,15 @@ REPOSITORY = "kleedaisuki/moesegfault-amail"
 ACCOUNT = "07109e406d4e1ab7a0997dd399db6fd5"
 ZONE = "6edff81c6ed02f412e70868076411a5e"
 CONFIRM = "RUN_AMAIL_TYPESCRIPT_STAGING"
+RECOVERY_CONFIRM = "RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316"
+RECOVERY_PRODUCER = {
+    "kind": "hosted",
+    "run_id": "46444908316",
+    "run_attempt": "1",
+    "source_sha": "fe0c37dacab9d4b6a9dfa84ef446b67f4d6c14cc",
+}
+RECOVERY_MANIFEST_SHA256 = "f9205025f7dea2f1086a68256cf8f975b96a3d7fbeeff5d78d742d5fca34d7b8"
+RECOVERY_JOURNAL_SHA256 = "cea832a64bad19d4f493c8b0281b047d99f6e148419fc33115243a43b56ec0c5"
 DOMAIN = "mail-staging.moesegfault.dev"
 SCOPES = {
     "mail": ("trace-sink", "events", "api", "ingress", "maintenance"),
@@ -137,7 +146,10 @@ class Cloudflare:
     def deploy(self, role: str, version: str, run_id: str) -> "Pin":
         body = {"strategy": "percentage", "versions": [{"version_id": version, "percentage": 100}],
                 "annotations": {"workers/message": f"amail TypeScript staging run {run_id}"}}
-        return pin({"deployments": [self.script(role, "deployments", body)]})
+        # The POST acknowledgment can omit strategy/versions. Its ID identifies
+        # the request; the serving GET must attest that ID and the requested pin.
+        result = self.script(role, "deployments", body)
+        return Pin(uuid(result.get("id")), version)
 
     def serving(self, role: str) -> "Pin":
         return pin(self.script(role, "deployments?per_page=1&page=1"))
@@ -388,9 +400,9 @@ def health(role_names: tuple[str, ...]) -> None:
 
 
 class Journal:
-    def __init__(self, scope: str, source: dict[str, str], *, apply: bool) -> None:
+    def __init__(self, scope: str, source: dict[str, str], *, apply: bool, resume: bool = False) -> None:
         self.source = source
-        mode = "apply" if apply else "inspect"
+        mode = "resume" if resume else "apply" if apply else "inspect"
         self.path = OUTPUT.parent / f"staging-{scope}-{mode}-{source['run_id']}.jsonl"
         with self.path.open("x", encoding="utf-8") as output:
             output.write(self.line("started", scope=scope))
@@ -408,7 +420,46 @@ class Journal:
         print(line, end="", flush=True)
 
 
-def staged_api(args: argparse.Namespace) -> tuple[Cloudflare, dict[str, str]]:
+@dataclass(frozen=True)
+class Recovery:
+    previous: dict[str, Pin]
+    candidates: dict[str, str]
+    cron: dict[str, list[str]]
+
+
+def recovery_receipt(path: Path) -> Recovery:
+    names = SCOPES["mail"]
+    raw = safe_read(path)
+    if hashlib.sha256(raw).hexdigest() != RECOVERY_JOURNAL_SHA256:
+        raise StageError("staging_recovery_journal_changed")
+    rows = [json.loads(row) for row in raw.splitlines()]
+    identity = RECOVERY_PRODUCER | {"manifest_sha256": RECOVERY_MANIFEST_SHA256,
+                                   "realm": "staging", "schema": "amail-ts-staging/v1"}
+    expected_events = ["started", "scope", "predecessor",
+                       *(event for _ in names for event in ("upload_requested", "upload_returned")),
+                       "deployment_requested"]
+    if ([row.get("event") for row in rows] != expected_events
+            or any(row.get(key) != value for row in rows for key, value in identity.items())
+            or rows[0].get("scope") != "mail" or rows[1].get("selected") != list(names)
+            or rows[1].get("writes") is not True
+            or set(rows[2]["roles"]) != set(names) or set(rows[2]["cron"]) != set(names)):
+        raise StageError("staging_recovery_journal_unverified")
+    previous = {name: Pin(uuid(rows[2]["roles"][name]["deployment_id"]),
+                          uuid(rows[2]["roles"][name]["version_id"])) for name in names}
+    candidates: dict[str, str] = {}
+    for index, name in enumerate(names):
+        request, result = rows[3 + 2 * index: 5 + 2 * index]
+        if request.get("role") != name or result.get("role") != name:
+            raise StageError("staging_recovery_journal_unverified")
+        candidates[name] = uuid(result.get("version_id"))
+    if rows[-1].get("role") != names[0] or rows[-1].get("version_id") != candidates[names[0]]:
+        raise StageError("staging_recovery_journal_unverified")
+    return Recovery(previous, candidates, rows[2]["cron"])
+
+
+def staged_api(
+    args: argparse.Namespace, *, recovery: bool = False
+) -> tuple[Cloudflare, dict[str, str]]:
     token = os.getenv("CLOUDFLARE_API_TOKEN", "")
     expected = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": REPOSITORY,
                 "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1",
@@ -417,10 +468,75 @@ def staged_api(args: argparse.Namespace) -> tuple[Cloudflare, dict[str, str]]:
         raise StageError("staging_workflow_context_unverified")
     if args.apply and os.getenv("AMAIL_REWRITE_STAGING_CONFIRM") != CONFIRM:
         raise StageError("staging_apply_confirmation_required")
+    if args.resume_mail and os.getenv("AMAIL_REWRITE_STAGING_CONFIRM") != RECOVERY_CONFIRM:
+        raise StageError("staging_recovery_confirmation_required")
     source = provenance()
-    verify(OUTPUT)
+    verify(OUTPUT, producer=RECOVERY_PRODUCER if recovery else None)
     source["manifest_sha256"] = hashlib.sha256(safe_read(OUTPUT / "manifest.json")).hexdigest()
+    if recovery:
+        if source["manifest_sha256"] != RECOVERY_MANIFEST_SHA256 or source["run_id"] == RECOVERY_PRODUCER["run_id"]:
+            raise StageError("staging_recovery_artifact_unverified")
+        source["recovery_source_run"] = RECOVERY_PRODUCER["run_id"]
+        source["recovery_source_sha"] = RECOVERY_PRODUCER["source_sha"]
     return Cloudflare(token), source
+
+
+def verify_candidate(
+    api: Cloudflare, role: Role, version: str, body: dict[str, Any], prior: dict[str, dict[str, Any]],
+    runtime: dict[str, Any], catalog: list[dict[str, Any]],
+) -> None:
+    check_uploaded_module(api.uploaded_module(role.name, version), version, body)
+    observed, observed_runtime = check_version(role, api.version(role.name, version), version, catalog)
+    if observed != prior or runtime_metadata(api, role, version, observed_runtime) != runtime:
+        raise StageError("uploaded_version_binding_or_runtime_changed")
+
+
+def checked_manifest(source: dict[str, str]) -> dict[str, str]:
+    manifest = safe_read(OUTPUT / "manifest.json")
+    if hashlib.sha256(manifest).hexdigest() != source["manifest_sha256"]:
+        raise StageError("staging_manifest_changed")
+    return json.loads(manifest)["files"]
+
+
+def checked_module(role: Role, sums: dict[str, str]) -> bytes:
+    module = safe_read(OUTPUT / role.bundle)
+    if hashlib.sha256(module).hexdigest() != sums[role.bundle]:
+        raise StageError("staging_module_changed")
+    return module
+
+
+def activate(
+    api: Cloudflare, journal: Journal, names: tuple[str, ...], current: dict[str, Pin],
+    candidates: dict[str, str], remaining: tuple[str, ...], run_id: str,
+) -> None:
+    for name in remaining:
+        if any(api.serving(key) != current[key] for key in names):
+            raise StageError("staging_predecessor_changed")
+        journal.emit("deployment_requested", role=name, version_id=candidates[name])
+        result = api.deploy(name, candidates[name], run_id)
+        if result.version_id != candidates[name]:
+            raise StageError("provider_deployment_unverified")
+        journal.emit("deployment_returned", role=name, **asdict(result))
+        if api.serving(name) != result:
+            raise StageError("staging_deployment_readback_unverified")
+        if name == "api":
+            health(names)
+        current[name] = result
+
+
+def verify_graph(
+    api: Cloudflare, journal: Journal, scope: str, roles: list[Role], current: dict[str, Pin],
+    domains: tuple[tuple[str, str], ...], topology: dict[str, dict[str, Any]],
+    queues: dict[str, Any], catalog: list[dict[str, Any]],
+) -> None:
+    if check_surfaces(api, scope, roles) != domains:
+        raise StageError("staging_domain_readback_changed")
+    if (any(api.serving(name) != expected for name, expected in current.items())
+            or any(script_topology(api, role) != topology[role.name] for role in roles)
+            or queue_topology(api, roles, catalog) != queues):
+        raise StageError("staging_topology_readback_changed")
+    health(SCOPES[scope])
+    journal.emit("deployment_verified", roles={name: asdict(value) for name, value in current.items()})
 
 
 def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool) -> None:
@@ -453,52 +569,61 @@ def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool)
         return
 
     # Upload and prove every version before replacing the first active role.
-    manifest = safe_read(OUTPUT / "manifest.json")
-    if hashlib.sha256(manifest).hexdigest() != source["manifest_sha256"]:
-        raise StageError("staging_manifest_changed")
-    sums = json.loads(manifest)["files"]
+    sums = checked_manifest(source)
     candidates: dict[str, str] = {}
     for role in roles:
         name = role.name
         bindings, _ = contracts[name]
         runtime = runtimes[name]
-        module = safe_read(OUTPUT / role.bundle)
-        if hashlib.sha256(module).hexdigest() != sums[role.bundle]:
-            raise StageError("staging_module_changed")
-        body = upload_body(role, previous[name], bindings, runtime, module, source)
+        body = upload_body(role, previous[name], bindings, runtime, checked_module(role, sums), source)
         journal.emit("upload_requested", role=name)
         version = api.upload(name, body)
         journal.emit("upload_returned", role=name, version_id=version)
-        check_uploaded_module(api.uploaded_module(name, version), version, body)
-        uploaded, uploaded_runtime = check_version(role, api.version(name, version), version, catalog)
-        if uploaded != bindings or runtime_metadata(api, role, version, uploaded_runtime) != runtime:
-            raise StageError("uploaded_version_binding_or_runtime_changed")
+        verify_candidate(api, role, version, body, bindings, runtime, catalog)
         candidates[name] = version
 
     current = previous.copy()
+    activate(api, journal, names, current, candidates, names, source["run_id"])
+    verify_graph(api, journal, scope, roles, current, domains, topology, queues, catalog)
+
+
+def resume_mail(api: Cloudflare, source: dict[str, str], recovery: Recovery) -> None:
+    names = SCOPES["mail"]
+    roles = [role_config(name) for name in names]
+    journal = Journal("mail", source, apply=True, resume=True)
+    current: dict[str, Pin] = {}
+    for name in names:
+        current[name] = api.serving(name)
+        journal.emit("serving_observed", role=name, **asdict(current[name]))
+    trace = names[0]
+    if (current[trace].version_id != recovery.candidates[trace]
+            or current[trace].deployment_id == recovery.previous[trace].deployment_id):
+        raise StageError("staging_recovery_trace_activation_unproven")
+    if any(current[name] != recovery.previous[name] for name in names[1:]):
+        raise StageError("staging_recovery_predecessor_changed")
+
+    catalog = inventory_rows(api.envelope("queues"))
+    domains = check_surfaces(api, "mail", roles)
+    health(names)
+    queues = queue_topology(api, roles, catalog)
+    topology = {role.name: script_topology(api, role) for role in roles}
+    if any([row["cron"] for row in topology[name]["schedules"]["schedules"]] != recovery.cron[name]
+           for name in names):
+        raise StageError("staging_recovery_cron_changed")
+
+    sums = checked_manifest(source)
     for role in roles:
         name = role.name
-        if any(api.serving(key) != current[key] for key in names):
-            raise StageError("staging_predecessor_changed")
-        journal.emit("deployment_requested", role=name, version_id=candidates[name])
-        result = api.deploy(name, candidates[name], source["run_id"])
-        if result.version_id != candidates[name]:
-            raise StageError("provider_deployment_unverified")
-        journal.emit("deployment_returned", role=name, **asdict(result))
-        if api.serving(name) != result:
-            raise StageError("staging_deployment_readback_unverified")
-        if name == "api":
-            health(names)
-        current[name] = result
+        previous = recovery.previous[name]
+        bindings, legacy = check_version(role, api.version(name, previous.version_id), previous.version_id, catalog)
+        runtime = runtime_metadata(api, role, previous.version_id, legacy)
+        body = upload_body(role, previous, bindings, runtime, checked_module(role, sums), RECOVERY_PRODUCER)
+        verify_candidate(api, role, recovery.candidates[name], body, bindings, runtime, catalog)
 
-    if check_surfaces(api, scope, roles) != domains:
-        raise StageError("staging_domain_readback_changed")
-    if (any(api.serving(name) != current[name] for name in names)
-            or any(script_topology(api, role) != topology[role.name] for role in roles)
-            or queue_topology(api, roles, catalog) != queues):
-        raise StageError("staging_topology_readback_changed")
-    health(names)
-    journal.emit("deployment_verified", roles={name: asdict(value) for name, value in current.items()})
+    journal.emit("recovery_verified", retained_trace=asdict(current[trace]), remaining=list(names[1:]),
+                 candidates=recovery.candidates)
+    activate(api, journal, names, current, recovery.candidates, names[1:], source["run_id"])
+    verify_graph(api, journal, "mail", roles, current, domains, topology, queues, catalog)
 
 
 def check_receipt(api: Cloudflare, source: dict[str, str], scope: str, path: Path) -> None:
@@ -526,15 +651,25 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--inspect", action="store_true")
     mode.add_argument("--apply", action="store_true")
+    mode.add_argument("--resume-mail", type=Path, metavar="ORIGINAL_JOURNAL")
     mode.add_argument("--check-receipt", type=Path)
+    parser.add_argument("--recovery-source", type=Path, metavar="ORIGINAL_JOURNAL")
     parser.add_argument("--scope", choices=tuple(SCOPES), default="mail")
     args = parser.parse_args()
+    if (args.resume_mail or args.recovery_source) and args.scope != "mail":
+        parser.error("the named recovery only covers the mail scope")
+    if args.recovery_source and not args.check_receipt:
+        parser.error("--recovery-source requires --check-receipt")
     try:
-        api, source = staged_api(args)
-        if args.check_receipt is None:
-            replace(api, source, args.scope, apply=args.apply)
-        else:
+        original = args.resume_mail or args.recovery_source
+        recovery = recovery_receipt(original) if original else None
+        api, source = staged_api(args, recovery=recovery is not None)
+        if args.check_receipt is not None:
             check_receipt(api, source, args.scope, args.check_receipt)
+        elif recovery is not None:
+            resume_mail(api, source, recovery)
+        else:
+            replace(api, source, args.scope, apply=args.apply)
     except StageError as error:
         print(f"staging_rewrite=UNVERIFIED reason={error}", file=sys.stderr)
         return 1

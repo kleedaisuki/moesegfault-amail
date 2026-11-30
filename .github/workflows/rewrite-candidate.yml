@@ -31,10 +31,10 @@ on:
       staging:
         description: Existing staging Workers only
         type: choice
-        options: [none, inspect, replace]
+        options: [none, inspect, replace, resume]
         default: none
       confirm:
-        description: RUN_AMAIL_TYPESCRIPT_STAGING to switch the checked staging bundle
+        description: Confirmation for replacing or recovering the checked staging bundle
         type: string
         required: false
       scope:
@@ -57,13 +57,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: rewrite-candidate-${{ github.ref }}-${{ github.event_name }}
+  group: rewrite-candidate-${{ github.ref }}-${{ github.event_name }}-${{ inputs.staging || 'none' }}
   cancel-in-progress: false
 
 jobs:
   native:
     name: Native AOT ${{ matrix.rid }}
-    if: inputs.staging != 'inspect'
+    if: inputs.staging != 'inspect' && inputs.staging != 'resume'
     strategy:
       fail-fast: false
       matrix:
@@ -168,6 +168,7 @@ jobs:
 
   cloudflare:
     name: TypeScript Worker roles and binding contracts
+    if: inputs.staging != 'resume'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -274,16 +275,22 @@ jobs:
     name: Inspect or replace the existing staging Worker versions
     needs: cloudflare
     if: >-
-      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
       (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main') &&
-      (inputs.staging == 'inspect' ||
-       (inputs.staging == 'replace' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING'))
+      ((needs.cloudflare.result == 'success' &&
+        (inputs.staging == 'inspect' ||
+         (inputs.staging == 'replace' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING'))) ||
+       (inputs.staging == 'resume' && inputs.scope == 'mail' &&
+        inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316'))
     runs-on: ubuntu-24.04
     environment: staging
     concurrency:
       group: amail-staging-graph-writer
       cancel-in-progress: false
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     env:
       AMAIL_REWRITE_STAGING_MODE: ${{ inputs.staging }}
       AMAIL_REWRITE_STAGING_SCOPE: ${{ inputs.scope }}
@@ -297,9 +304,26 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
+        if: inputs.staging != 'resume'
         with:
           artifact-ids: ${{ needs.cloudflare.outputs.artifact-id }}
           path: .temp/ci/rewrite/workers/
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.staging == 'resume'
+        with:
+          artifact-ids: '15389639851'
+          run-id: '46444908316'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/workers/
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.staging == 'resume'
+        with:
+          artifact-ids: '15389564840'
+          run-id: '46444908316'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/original/
           merge-multiple: true
       - name: Apply the checked revision without changing the existing staging topology
         env:
@@ -308,11 +332,11 @@ jobs:
           CF_EMAIL_ROUTING_TOKEN: ${{ secrets.CF_EMAIL_ROUTING_TOKEN }}
         run: |
           case "$AMAIL_REWRITE_STAGING_MODE" in
-            inspect) mode=--inspect ;;
-            replace) mode=--apply ;;
+            inspect) python infra/rewrite/staging.py --inspect --scope "$AMAIL_REWRITE_STAGING_SCOPE" ;;
+            replace) python infra/rewrite/staging.py --apply --scope "$AMAIL_REWRITE_STAGING_SCOPE" ;;
+            resume) python infra/rewrite/staging.py --resume-mail .temp/ci/rewrite/original/staging-mail-apply-46444908316.jsonl ;;
             *) exit 2 ;;
           esac
-          python infra/rewrite/staging.py "$mode" --scope "$AMAIL_REWRITE_STAGING_SCOPE"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -324,14 +348,21 @@ jobs:
   staging-native:
     name: Exercise the shipped Windows executable on the new staging runtime
     needs: [native, cloudflare, staging]
-    if: inputs.staging == 'replace' && inputs.scope == 'mail'
+    if: >-
+      always() && !cancelled() && needs.staging.result == 'success' && inputs.scope == 'mail' &&
+      ((inputs.staging == 'replace' && needs.native.result == 'success' && needs.cloudflare.result == 'success') ||
+       inputs.staging == 'resume')
     runs-on: windows-latest
     environment: staging
     concurrency:
       group: amail-staging-graph-writer
       cancel-in-progress: false
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     env:
+      AMAIL_REWRITE_STAGING_MODE: ${{ inputs.staging }}
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.temp/ci/rewrite/chromium
     steps:
       - uses: actions/checkout@v4
@@ -344,13 +375,39 @@ jobs:
         with:
           node-version: '24'
       - uses: actions/download-artifact@v4
+        if: inputs.staging != 'resume'
         with:
           name: amail-native-aot-candidate-win-x64-${{ github.sha }}
           path: .temp/ci/rewrite/installation
       - uses: actions/download-artifact@v4
+        if: inputs.staging != 'resume'
         with:
           artifact-ids: ${{ needs.cloudflare.outputs.artifact-id }}
           path: .temp/ci/rewrite/workers/
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.staging == 'resume'
+        with:
+          artifact-ids: '15391422709'
+          run-id: '46444908316'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/installation
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.staging == 'resume'
+        with:
+          artifact-ids: '15389639851'
+          run-id: '46444908316'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/workers/
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.staging == 'resume'
+        with:
+          artifact-ids: '15389564840'
+          run-id: '46444908316'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/original/
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
@@ -364,10 +421,17 @@ jobs:
           npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --package-lock=false playwright@1.51.1
           node "$tools/node_modules/playwright/cli.js" install chromium
       - name: Require checked Mail versions before the real-user journey
+        shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-apply-${{ github.run_id }}.jsonl"
+        run: |
+          case "$AMAIL_REWRITE_STAGING_MODE" in
+            replace) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-apply-$GITHUB_RUN_ID.jsonl" ;;
+            resume) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-resume-$GITHUB_RUN_ID.jsonl" \
+              --recovery-source .temp/ci/rewrite/original/staging-mail-apply-46444908316.jsonl ;;
+            *) exit 2 ;;
+          esac
       - name: Exercise real staging Identity and subscription navigation without authorization to spend
         shell: bash
         env:
@@ -378,10 +442,17 @@ jobs:
             --browser-module .temp/ci/rewrite/browser/node_modules/playwright/index.mjs \
             --output .temp/ci/rewrite/staging-journey
       - name: Require that the same versions served the whole journey
+        shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-apply-${{ github.run_id }}.jsonl"
+        run: |
+          case "$AMAIL_REWRITE_STAGING_MODE" in
+            replace) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-apply-$GITHUB_RUN_ID.jsonl" ;;
+            resume) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-resume-$GITHUB_RUN_ID.jsonl" \
+              --recovery-source .temp/ci/rewrite/original/staging-mail-apply-46444908316.jsonl ;;
+            *) exit 2 ;;
+          esac
       - uses: actions/upload-artifact@v4
         with:
           name: amail-native-aot-staging-acceptance-${{ github.sha }}

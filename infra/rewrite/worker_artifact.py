@@ -111,8 +111,9 @@ def create(folder: Path, dist: Path) -> None:
         raise
 
 
-def verify(folder: Path) -> None:
-    value = {"schema": "amail-ts-worker-artifact/v1", "producer": provenance(), "files": inventory(folder)}
+def verify(folder: Path, *, producer: dict[str, str] | None = None) -> None:
+    """Verify the same-run artifact, or a separately admitted immutable producer."""
+    value = {"schema": "amail-ts-worker-artifact/v1", "producer": producer or provenance(), "files": inventory(folder)}
     if json.loads(safe_read(folder / "manifest.json")) != value:
         raise ValueError("Worker artifact manifest differs from the tested bytes or producer")
     for role in ROLES:

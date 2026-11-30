@@ -115,11 +115,15 @@ jobs:
     name: Native AOT and TypeScript staging candidates
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.target == 'rewrite-staging' &&
-      (inputs.confirm == 'INSPECT_AMAIL_TYPESCRIPT_STAGING' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING') &&
+      (inputs.confirm == 'INSPECT_AMAIL_TYPESCRIPT_STAGING' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' ||
+       inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316') &&
       (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main')
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/rewrite-candidate.yml
     with:
-      staging: ${{ inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' && 'replace' || 'inspect' }}
+      staging: ${{ inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316' && 'resume' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' && 'replace' || 'inspect' }}
       confirm: ${{ inputs.confirm }}
       scope: ${{ inputs.rewrite_scope }}
     secrets: inherit

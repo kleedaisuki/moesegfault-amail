@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from contextlib import redirect_stdout
+from dataclasses import asdict
 import hashlib
 import io
 import json
@@ -169,6 +170,132 @@ class StagingTests(unittest.TestCase):
         self.assertNotIn("role-monitor", staging.SCOPES["mail"])
         self.assertNotIn(ROLE, staging.SCOPES["mail"])
         self.assertEqual(staging.SCOPES["mail"][-1], "maintenance")
+
+    def test_deployment_post_accepts_the_acknowledged_id_without_get_fields(self) -> None:
+        with patch.object(staging.Cloudflare, "script", return_value={"id": NEXT.deployment_id}) as request:
+            self.assertEqual(staging.Cloudflare("synthetic").deploy(ROLE, NEXT.version_id, "123"), NEXT)
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual(request.call_args.args[:2], (ROLE, "deployments"))
+        self.assertEqual(request.call_args.args[2]["versions"], [{"version_id": NEXT.version_id, "percentage": 100}])
+
+
+def identifier(index: int) -> str:
+    return f"00000000-0000-0000-0000-{index:012d}"
+
+
+class RecoveryProvider:
+    token = "synthetic"
+
+    def __init__(self, recovery: staging.Recovery) -> None:
+        self.recovery = recovery
+        self.current = recovery.previous.copy()
+        self.trace = staging.Pin(identifier(99), recovery.candidates["trace-sink"])
+        self.current["trace-sink"] = self.trace
+        self.posts: list[str] = []
+        self.upload_reads: list[str] = []
+        self.bad_candidate = ""
+
+    def serving(self, role: str) -> staging.Pin:
+        return self.current[role]
+
+    def envelope(self, path: str) -> dict[str, Any]:
+        assert path == "queues"
+        return {"success": True, "result": []}
+
+    def version(self, role: str, version: str) -> dict[str, Any]:
+        assert version in (self.recovery.previous[role].version_id, self.recovery.candidates[role])
+        return {"id": version}
+
+    def version_metadata(self, role: str, version: str) -> dict[str, Any]:
+        return self.version(role, version)
+
+    def uploaded_module(self, role: str, version: str) -> dict[str, Any]:
+        self.upload_reads.append(role)
+        assert version == self.recovery.candidates[role]
+        name = f"{role}.mjs"
+        return {"id": version, "main_module": name, "modules": [{"name": name,
+                "content_base64": base64.b64encode(b"wrong" if role == self.bad_candidate else MODULE).decode(),
+                "content_type": "application/javascript+module"}]}
+
+    def upload(self, role: str, body: dict[str, Any]) -> str:
+        raise AssertionError(f"recovery must not resubmit {role}")
+
+    def deploy(self, role: str, version: str, run: str) -> staging.Pin:
+        self.posts.append(role)
+        assert role != "trace-sink" and version == self.recovery.candidates[role] and run == "124"
+        self.current[role] = staging.Pin(identifier(99 + len(self.posts)), version)
+        return self.current[role]
+
+
+class RecoveryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(dir=ROOT / ".temp")
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name) / "workers"
+        self.folder.mkdir()
+        self.names = staging.SCOPES["mail"]
+        self.recovery = staging.Recovery(
+            {name: staging.Pin(identifier(10 + index), identifier(20 + index))
+             for index, name in enumerate(self.names)},
+            {name: identifier(30 + index) for index, name in enumerate(self.names)},
+            {name: ["*/5 * * * *"] if name == "maintenance" else [] for name in self.names},
+        )
+        for name in self.names:
+            (self.folder / f"{name}.json").write_bytes(render(DEPLOYMENT / f"{name}.toml", name))
+            (self.folder / f"{name}.mjs").write_bytes(MODULE)
+        manifest = json.dumps({"files": {f"{name}.mjs": hashlib.sha256(MODULE).hexdigest()
+                                         for name in self.names}}).encode()
+        (self.folder / "manifest.json").write_bytes(manifest)
+        self.source = {"source_sha": "b" * 40, "kind": "hosted", "run_id": "124", "run_attempt": "1",
+                       "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+                       "recovery_source_run": staging.RECOVERY_PRODUCER["run_id"],
+                       "recovery_source_sha": staging.RECOVERY_PRODUCER["source_sha"]}
+        self.provider = RecoveryProvider(self.recovery)
+
+    def topology(self, api: RecoveryProvider, role: staging.Role) -> dict[str, Any]:
+        assert api is self.provider
+        return {"schedules": {"schedules": [{"cron": cron} for cron in self.recovery.cron[role.name]]}}
+
+    def resume(self) -> None:
+        with patch.object(staging, "OUTPUT", self.folder), \
+             patch.object(staging, "check_surfaces", return_value=()), \
+             patch.object(staging, "check_version", return_value=({}, {})), \
+             patch.object(staging, "script_topology", side_effect=self.topology), \
+             patch.object(staging, "queue_topology", return_value={}), \
+             patch.object(staging, "health"), redirect_stdout(io.StringIO()):
+            staging.resume_mail(self.provider, self.source, self.recovery)
+
+    def test_resume_reads_all_candidate_bytes_and_switches_only_the_remaining_roles(self) -> None:
+        self.resume()
+        self.assertEqual(self.provider.upload_reads, list(self.names))
+        self.assertEqual(self.provider.posts, list(self.names[1:]))
+        self.assertEqual(self.provider.current["trace-sink"], self.provider.trace)
+        path = self.folder.parent / "staging-mail-resume-124.jsonl"
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([row["role"] for row in rows if row["event"] == "serving_observed"], list(self.names))
+        self.assertEqual(rows[-1]["event"], "deployment_verified")
+        self.assertEqual(rows[-1]["roles"], {name: asdict(pin) for name, pin in self.provider.current.items()})
+        self.assertEqual(rows[-1]["recovery_source_run"], staging.RECOVERY_PRODUCER["run_id"])
+
+    def test_resume_never_replays_the_unproven_trace_deployment(self) -> None:
+        self.provider.current["trace-sink"] = self.recovery.previous["trace-sink"]
+        with self.assertRaisesRegex(staging.StageError, "staging_recovery_trace_activation_unproven"):
+            self.resume()
+        self.assertFalse(self.provider.posts or self.provider.upload_reads)
+        self.assertIn('"event": "serving_observed"',
+                      (self.folder.parent / "staging-mail-resume-124.jsonl").read_text(encoding="utf-8"))
+
+    def test_resume_stops_before_post_when_live_predecessor_or_uploaded_bytes_changed(self) -> None:
+        self.provider.current["api"] = self.provider.trace
+        with self.assertRaisesRegex(staging.StageError, "staging_recovery_predecessor_changed"):
+            self.resume()
+        self.assertFalse(self.provider.posts)
+        (self.folder.parent / "staging-mail-resume-124.jsonl").unlink()
+        self.provider.current["api"] = self.recovery.previous["api"]
+        self.provider.bad_candidate = "maintenance"
+        with self.assertRaisesRegex(staging.StageError, "uploaded_module_not_tested_bytes"):
+            self.resume()
+        self.assertFalse(self.provider.posts)
 
 
 if __name__ == "__main__":
