@@ -205,6 +205,7 @@ jobs:
           AMAIL_DEVICE_BROWSER_MODULE: ${{ github.workspace }}/.temp/ci/rewrite/browser/node_modules/playwright/index.mjs
         run: |
           python -m unittest infra.rewrite.test_staging
+          python infra/rewrite/staging.py --help >/dev/null
           python infra/rewrite/worker_artifact.py create
           pnpm -C infra/tests/worker-boundary install --frozen-lockfile
           export AMAIL_WORKER_CANDIDATE="$PWD/.temp/ci/rewrite/workers"
@@ -258,6 +259,10 @@ jobs:
           (cd "$candidate" && sha256sum --check ./*.sha256 && tar -xzf ./*.tar.gz amail)
           python infra/rewrite/combined.py --binary "$candidate/amail" \
             --worker .temp/ci/rewrite/workers/api.mjs --migrations .temp/ci/rewrite/workers/mail-migrations
+      - name: Show bounded synthetic fixture diagnostics
+        if: failure()
+        run: |
+          if [ -f .temp/ci/rewrite/combined-fixture.log ]; then tail -n 30 .temp/ci/rewrite/combined-fixture.log; fi
       - uses: actions/upload-artifact@v4
         with:
           name: amail-combined-runtime-journey-${{ github.sha }}

@@ -317,9 +317,9 @@ def secret_service(root: Path, daemon: str, log: TextIO) -> Iterator[dict[str, s
         directory = root / part
         directory.mkdir(mode=0o700)
         env[name] = str(directory)
-    socket_dir = quote(env["XDG_RUNTIME_DIR"], safe="/")
+    socket = quote(str(root / "run" / "bus"), safe="/")
     with running(["dbus-daemon", "--session", "--nofork", "--nopidfile", "--print-address=1",
-                  f"--address=unix:tmpdir={socket_dir}"], env, stderr=log) as bus:
+                  f"--address=unix:path={socket}"], env, stderr=log) as bus:
         env["DBUS_SESSION_BUS_ADDRESS"] = wait_line(bus, 10)
         unlock = [daemon, "--foreground", "--unlock", "--components=secrets",
                   f"--control-directory={env['XDG_RUNTIME_DIR']}"]
@@ -346,7 +346,8 @@ def main() -> None:
     native_hash, worker_hash = digest(binary), digest(worker)
     compat: str = tomllib.loads((ROOT / "workers/deployment/api.toml").read_text())["compatibility_date"]
     SCRATCH.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="combined-", dir=SCRATCH) as folder:
+    # D-Bus and Secret Service use Unix sockets with a short platform path limit.
+    with tempfile.TemporaryDirectory(prefix="rt-", dir=ROOT / ".temp") as folder:
         root = Path(folder)
         tls = root / "tls"
         generate(tls)

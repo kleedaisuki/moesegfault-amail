@@ -9,6 +9,7 @@ import hashlib
 from http.client import HTTPException
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 from typing import Any, BinaryIO
