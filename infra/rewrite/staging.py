@@ -24,7 +24,7 @@ else:
 sys.path.insert(0, str(ROOT / "infra" / "deploy"))
 sys.path.insert(0, str(ROOT / "legacy" / "crates" / "mail-worker"))
 from check_mail_maintenance import schedules_match
-from check_observability import effective_api_settings, safe_settings
+from check_observability import capture_disabled, effective_api_settings, safe_settings
 from check_staging_adapters import private_surfaces
 from check_trace_sink_isolation import worker_domains
 from ensure_trace_queues import exact_queue, inventory_rows, normalize_queue_bindings, normalize_worker_consumers, validate_detail
@@ -96,7 +96,9 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def read_json(url: str, *, token: str = "", body: dict[str, Any] | None = None) -> Any:
+def read_json(
+    url: str, *, token: str = "", body: dict[str, Any] | None = None, method: str | None = None
+) -> Any:
     headers = {"Accept": "application/json", "User-Agent": "amail-staging-rewrite"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -105,7 +107,8 @@ def read_json(url: str, *, token: str = "", body: dict[str, Any] | None = None) 
         headers["Content-Type"] = "application/json"
         data = json.dumps(body, separators=(",", ":"), allow_nan=False).encode()
     try:
-        with build_opener(NoRedirect()).open(Request(url, data=data, headers=headers), timeout=90 if data else 30) as response:
+        request = Request(url, data=data, headers=headers, method=method)
+        with build_opener(NoRedirect()).open(request, timeout=90 if data else 30) as response:
             raw = response.read(READ_LIMIT + 1)
         if len(raw) > READ_LIMIT:
             raise StageError("provider_response_limit")
@@ -121,15 +124,19 @@ def read_json(url: str, *, token: str = "", body: dict[str, Any] | None = None) 
 class Cloudflare:
     token: str = field(repr=False)
 
-    def envelope(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    def envelope(
+        self, path: str, body: dict[str, Any] | None = None, *, method: str | None = None
+    ) -> dict[str, Any]:
         envelope = read_json(f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/{path}",
-                             token=self.token, body=body)
+                             token=self.token, body=body, method=method)
         if isinstance(envelope, dict) and envelope.get("success") is True:
             return envelope
         raise StageError("provider_write_unverified" if body is not None else "provider_read_unverified")
 
-    def request(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        result = self.envelope(path, body).get("result")
+    def request(
+        self, path: str, body: dict[str, Any] | None = None, *, method: str | None = None
+    ) -> dict[str, Any]:
+        result = self.envelope(path, body, method=method).get("result")
         if not isinstance(result, dict):
             raise StageError("provider_write_unverified" if body is not None else "provider_read_unverified")
         return result
@@ -335,7 +342,7 @@ def capture_switches(settings: dict[str, Any]) -> dict[str, bool | None]:
                for key in ("logs", "traces", "issues")}}
 
 
-def script_topology(api: Cloudflare, role: Role) -> dict[str, Any]:
+def script_topology(api: Cloudflare, role: Role, *, check_capture: bool = True) -> dict[str, Any]:
     schedules = api.script(role.name, "schedules")
     desired = tuple(role.config.get("triggers", {}).get("crons", []))
     if not (schedules_match(schedules, desired) or role.name in ("maintenance", "role-monitor")
@@ -345,6 +352,8 @@ def script_topology(api: Cloudflare, role: Role) -> dict[str, Any]:
     if subdomain.get("enabled") is not False or subdomain.get("previews_enabled") is not False:
         raise StageError("staging_preview_unreviewed")
     settings = api.script(role.name, "script-settings")
+    if not check_capture:
+        return {"schedules": schedules, "subdomain": subdomain, "settings": settings}
     if role.name == "trace-sink":
         if not safe_settings(settings, sink=True):
             raise StageError("staging_trace_sink_settings_unreviewed")
@@ -356,7 +365,7 @@ def script_topology(api: Cloudflare, role: Role) -> dict[str, Any]:
                 or any(isinstance(section, dict) and section.get("enabled") is True
                        for section in observability.values())
                 or settings.get("logpush") is True or settings.get("tail_consumers")):
-            raise StageError("staging_inbox_settings_unreviewed")
+            raise StageError(f"staging_inbox_settings_unreviewed {json.dumps(capture_switches(settings), sort_keys=True)}")
     else:
         current = api.request(f"workers/workers/{SCRIPTS[role.name]}")
         if not effective_api_settings(current, SCRIPTS[role.name], settings):
@@ -446,6 +455,36 @@ class Journal:
             output.flush()
             os.fsync(output.fileno())
         print(line, end="", flush=True)
+
+
+def reconcile_peripheral_capture(api: Cloudflare, role: Role, previous: Pin, journal: Journal) -> None:
+    if role.name not in ("role-monitor", "identity-test-inbox"):
+        raise StageError("staging_capture_reconciliation_scope_unreviewed")
+    script = SCRIPTS[role.name]
+    worker_path = f"workers/workers/{script}"
+    settings_path = f"workers/scripts/{script}/script-settings"
+    before = api.request(worker_path), api.request(settings_path)
+    if effective_api_settings(before[0], script, before[1]):
+        return
+    source = role.config["observability"]
+    desired = {"logs": {"enabled": False, "invocation_logs": False}, "traces": {"enabled": False},
+               "issues": {"enabled": False}} | source
+    if (not capture_disabled(desired) or before[0].get("name") != script or not before[0].get("id")
+            or any(view.get("logpush") not in (None, False) or view.get("tail_consumers")
+                   or view.get("streaming_tail_consumers") for view in before)
+            or api.serving(role.name) != previous):
+        raise StageError("staging_peripheral_capture_predecessor_unreviewed")
+    # Script-level capture is not part of a Worker version and must be attested separately.
+    journal.emit("capture_reconcile_requested", role=role.name,
+                 current=capture_switches(before[0]), legacy=capture_switches(before[1]))
+    api.request(settings_path, {"observability": desired}, method="PATCH")
+    after = api.request(worker_path), api.request(settings_path)
+    ignored = {"observability", "modified_on", "updated_on"}
+    if (not effective_api_settings(after[0], script, after[1]) or api.serving(role.name) != previous
+            or any({k: v for k, v in old.items() if k not in ignored} !=
+                   {k: v for k, v in new.items() if k not in ignored} for old, new in zip(before, after, strict=True))):
+        raise StageError("staging_peripheral_capture_readback_unverified")
+    journal.emit("capture_reconciled", role=role.name, **asdict(previous))
 
 
 @dataclass(frozen=True)
@@ -582,7 +621,8 @@ def verify_graph(
     journal.emit("deployment_verified", roles={name: asdict(value) for name, value in current.items()})
 
 
-def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool) -> None:
+def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool,
+            reconcile_capture: bool = False) -> None:
     names = SCOPES[scope]
     roles = [role_config(name) for name in names]
     journal = Journal(scope, source, apply=apply)
@@ -592,7 +632,7 @@ def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool)
     health(names)
     queues = queue_topology(api, roles, catalog)
     previous = {role.name: api.serving(role.name) for role in roles}
-    topology = {role.name: script_topology(api, role) for role in roles}
+    topology = {role.name: script_topology(api, role, check_capture=not reconcile_capture) for role in roles}
     contracts = {
         role.name: check_version(role, api.version(role.name, previous[role.name].version_id),
                                  previous[role.name].version_id, catalog)
@@ -610,6 +650,11 @@ def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool)
     if not apply:
         journal.emit("inspection_complete")
         return
+
+    if reconcile_capture:
+        role, = roles
+        reconcile_peripheral_capture(api, role, previous[role.name], journal)
+        topology[role.name] = script_topology(api, role)
 
     # Upload and prove every version before replacing the first active role.
     sums = checked_manifest(source)
@@ -730,7 +775,7 @@ def main() -> int:
         elif recovery is not None:
             resume_mail(api, source, recovery)
         elif args.apply_peripherals:
-            replace(api, source, args.scope, apply=True)
+            replace(api, source, args.scope, apply=True, reconcile_capture=True)
         else:
             replace(api, source, args.scope, apply=args.apply)
     except StageError as error:
