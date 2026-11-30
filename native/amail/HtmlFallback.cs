@@ -49,11 +49,13 @@ internal static class HtmlFallback
             case "head" or "script" or "style" or "meta" or "link" or "input" or "wbr" or "hr":
                 return;
             case "p":
-                output.Block();
+                if (!element.ChildNodes.Any(child => ProjectsNode(child, depth + 1))) return;
+                output.StartBlock();
                 Children(element, output, links, depth + 1);
-                output.Block();
+                output.EndBlock();
                 return;
             case "div":
+                if (!element.ChildNodes.Any(child => ProjectsNode(child, depth + 1))) return;
                 output.Line();
                 Children(element, output, links, depth + 1);
                 output.Line();
@@ -65,6 +67,7 @@ internal static class HtmlFallback
                 WritePre(element, output, links, depth + 1);
                 return;
             case "blockquote":
+                if (!element.ChildNodes.Any(child => ProjectsNode(child, depth + 1))) return;
                 Prefixed(element, output, links, depth + 1, "> ", "> ", block: true);
                 return;
             case "h1" or "h2" or "h3" or "h4":
@@ -155,12 +158,18 @@ internal static class HtmlFallback
                         !string.IsNullOrWhiteSpace(element.GetAttribute("alt"))) return true;
                     continue;
                 }
-                if (element.LocalName == "ol")
+                if (element.LocalName is "ol" or "dl")
                 {
-                    if (element.Children.Any(child => child.LocalName == "li")) return true;
+                    if (element.Children.Any(child => element.LocalName == "ol"
+                        ? child.LocalName == "li" : child.LocalName is "dt" or "dd")) return true;
                     continue;
                 }
-                if (element.ChildNodes.Any(child => ListNode(child, 0))) return true;
+                if (element.LocalName == "table")
+                {
+                    if (element.QuerySelector("tr > td, tr > th") is not null) return true;
+                    continue;
+                }
+                if (element.ChildNodes.Any(child => ProjectsNode(child, 0))) return true;
             }
         }
         return false;
@@ -185,23 +194,22 @@ internal static class HtmlFallback
         if (contentsOnly) Children(node, sub, links, depth);
         else Visit(node, sub, links, depth);
         string[] result = sub.Finish();
-        if (result.Length == 0) return;
-        if (block) output.Block();
+        if (block) output.StartBlock();
         for (int i = 0; i < result.Length; i++)
             output.Add((i == 0 ? first : rest) + result[i]);
-        if (block) output.Block();
+        if (block) output.EndBlock();
     }
 
     private static void WriteList(IElement element, Lines output, List<string> links, int depth)
     {
         bool ordered = element.LocalName == "ol";
         // html2text keeps every rendered unordered child, but only direct ordered list items.
-        INode[] children = element.ChildNodes.Where(node => ListNode(node, depth)).ToArray();
+        INode[] children = element.ChildNodes.Where(node => ProjectsNode(node, depth)).ToArray();
         if (children.Length == 0) return;
         INode[] items = ordered
             ? children.Where(node => node is IElement { LocalName: "li" }).ToArray()
             : children;
-        output.Block();
+        output.StartBlock();
         if (!long.TryParse(element.GetAttribute("start"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long start))
             start = 1;
         int prefixWidth = ordered ? Math.Max(Number(start).Length, Number(unchecked(start + items.Length - 1)).Length) + 2 : 2;
@@ -212,10 +220,9 @@ internal static class HtmlFallback
             Prefixed(items[i], output, links, depth, prefix, new string(' ', prefixWidth), block: false,
                 contentsOnly: ordered);
         }
-        output.Block();
     }
 
-    private static bool ListNode(INode node, int depth)
+    private static bool ProjectsNode(INode node, int depth)
     {
         if (node is IText) return true;
         if (node is not IElement element) return false;
@@ -228,7 +235,7 @@ internal static class HtmlFallback
             "a" when element.HasAttribute("href") => VisibleLink(element),
             "li" or "em" or "i" or "ins" or "strong" or "s" or "del" or "code" or
                 "h1" or "h2" or "h3" or "h4" or "pre" or "sup" or "br" => true,
-            _ => element.ChildNodes.Any(child => ListNode(child, depth + 1))
+            _ => element.ChildNodes.Any(child => ProjectsNode(child, depth + 1))
         };
     }
 
@@ -236,7 +243,7 @@ internal static class HtmlFallback
 
     private static void WriteDescriptions(IElement element, Lines output, List<string> links, int depth)
     {
-        output.Block();
+        output.StartBlock();
         foreach (var item in element.Children)
         {
             switch (item.LocalName)
@@ -250,18 +257,15 @@ internal static class HtmlFallback
                     break;
             }
         }
-        output.Block();
     }
 
     private static void WritePre(IElement element, Lines output, List<string> links, int depth)
     {
         var sub = new Lines(output.Width, preformatted: true);
         Children(element, sub, links, depth);
-        output.Block();
-        string[] lines = sub.Finish();
-        if (lines.Length == 0) output.EmptyPre();
-        else foreach (string line in lines) output.Add(line);
-        output.Block();
+        output.StartBlock();
+        foreach (string line in sub.Finish()) output.Add(line);
+        output.EndBlock();
     }
 
     private sealed record Cell(int Span, IElement Element);
@@ -311,7 +315,7 @@ internal static class HtmlFallback
         int tableWidth = vertical ? output.Width : widths.Sum() + Math.Max(0, widths.Count(w => w != 0) - 1);
         if (tableWidth == 0) return;
 
-        output.Block();
+        output.StartBlock();
         if (vertical)
         {
             output.Add(new string('─', tableWidth));
@@ -479,12 +483,18 @@ internal static class HtmlFallback
         private readonly List<string> lines = [];
         private readonly StringBuilder inline = new();
         private bool block;
+        private bool hasNonEmptyLine;
         private bool space;
         internal int Width => width;
         internal int Strike { get; set; }
 
         internal void Text(string value)
         {
+            if (block)
+            {
+                if (!preformatted && string.IsNullOrWhiteSpace(value)) return;
+                StartBlock();
+            }
             foreach (Rune rune in value.EnumerateRunes())
             {
                 if (preformatted)
@@ -509,29 +519,27 @@ internal static class HtmlFallback
 
         internal void Line() => Flush();
 
-        internal void Block()
+        // html2text commits block starts even for whitespace-only bodies; ends
+        // defer their separator until the next non-whitespace inline content.
+        internal void StartBlock()
         {
             Flush();
-            block = lines.Count != 0;
+            if (hasNonEmptyLine) lines.Add("");
+            block = false;
         }
+
+        internal void EndBlock() => block = true;
 
         internal void Break()
         {
             if (Flush()) return;
-            if (block) { block = false; return; }
             Add("");
-        }
-
-        internal void EmptyPre()
-        {
-            if (lines.Count > 0) lines.Add("");
+            block = false;
         }
 
         internal void Add(string line)
         {
-            if (block && lines.Count != 0)
-                lines.Add("");
-            block = false;
+            hasNonEmptyLine |= line.Length != 0;
             lines.Add(line);
         }
 
@@ -550,7 +558,8 @@ internal static class HtmlFallback
             if (preformatted)
             {
                 if (value.Contains('\t')) WritePreformattedTabs(value);
-                else foreach (string piece in SplitWidth(value.TrimEnd(), width)) Add(piece);
+                else if (value.TrimEnd() is { Length: > 0 } content)
+                    foreach (string piece in SplitWidth(content, width)) Add(piece);
                 return true;
             }
 

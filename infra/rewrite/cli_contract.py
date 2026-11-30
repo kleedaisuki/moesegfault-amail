@@ -285,6 +285,20 @@ def compare_html_links(old: Cli, new: Cli) -> None:
         ("empty-block", 'A<a href="https://example.test"><div></div></a>B', "AB\n"),
         ("space-block", 'A<a href="https://example.test"><div> </div></a>B', "A[\n][1]B" + reference),
         ("span-break", 'A<a href="https://example.test"><span><br></span></a>B', "A[\n][1]B" + reference),
+        ("paragraph-space", 'A<a href="https://example.test"><p> </p></a>B',
+         "A[\n\n\n][1]B" + reference),
+        ("nested-paragraph", 'A<a href="https://example.test"><div><p> </p></div></a>B',
+         "A[\n\n\n][1]B" + reference),
+        ("pre-space", 'A<a href="https://example.test"><pre> </pre></a>B',
+         "A[\n\n\n][1]B" + reference),
+        ("blockquote-space", 'A<a href="https://example.test"><blockquote> </blockquote></a>B',
+         "A[\n\n\n][1]B" + reference),
+        ("header-space", 'A<a href="https://example.test"><h1> </h1></a>B',
+         "A[\n\n\n][1]B" + reference),
+        ("list-text", 'A<a href="https://example.test"><ul>X</ul></a>B',
+         "A[\n\n* X\n][1]B" + reference),
+        ("description-filter", 'A<a href="https://example.test"><dl>X</dl></a>B', "AB\n"),
+        ("table-filter", 'A<a href="https://example.test"><table> </table></a>B', "AB\n"),
     )
     draft = old.home / "html-links"
     draft.mkdir()
@@ -305,6 +319,50 @@ def compare_html_links(old: Cli, new: Cli) -> None:
         finally:
             cli.stop()
     print("PASS HTML-only draft preserves shallow empty-anchor projection and href-less whitespace")
+
+
+def compare_html_blocks(old: Cli, new: Cli) -> None:
+    cases = (
+        ("paragraph-empty", "A<p></p>B", "AB\n"),
+        ("paragraph-space", "A<p> </p>B", "A\n\n\nB\n"),
+        ("div-empty", "A<div></div>B", "AB\n"),
+        ("div-space", "A<div> </div>B", "A\nB\n"),
+        ("pre-empty", "A<pre></pre>B", "A\n\n\nB\n"),
+        ("pre-space", "A<pre> </pre>B", "A\n\n\nB\n"),
+        ("blockquote-empty", "A<blockquote></blockquote>B", "AB\n"),
+        ("blockquote-space", "A<blockquote> </blockquote>B", "A\n\n\nB\n"),
+        ("header-empty", "A<h1></h1>B", "A\n\n\nB\n"),
+        ("header-space", "A<h1> </h1>B", "A\n\n\nB\n"),
+        ("list-inline", "A<ul>X</ul>B", "A\n\n* X\nB\n"),
+        ("paragraphs", "<p>A</p><p>B</p>", "A\n\nB\n"),
+        ("paragraph-trailing", "<p>A</p> \n ", "A\n"),
+        ("paragraph-break", "<p>A</p><br>B", "A\n\nB\n"),
+        ("paragraph-empty-next", "<p>A</p><p></p>B", "A\n\nB\n"),
+        ("paragraph-space-next", "<p>A</p><p> </p>B", "A\n\n\nB\n"),
+        ("paragraph-div", "<p>A</p><div>B</div>C", "A\n\nB\nC\n"),
+        ("div-paragraph", "<div>A</div><p>B</p>C", "A\n\nB\n\nC\n"),
+        ("paragraph-list", "<p>A</p><ul><li>B</li></ul>C", "A\n\n* B\nC\n"),
+        ("list-paragraph", "<ul><li>A</li></ul><p>B</p>C", "* A\n\nB\n\nC\n"),
+    )
+    draft = old.home / "html-blocks"
+    draft.mkdir()
+    (draft / "manifest.toml").write_text(
+        'version=1\nfrom="a@example.test"\nto=["b@example.test"]\nsubject="Block fallback"\n',
+        encoding="utf-8",
+    )
+    for index, cli in enumerate((old, new)):
+        try:
+            for name, html, expected in cases:
+                original = html.encode("utf-8")
+                (draft / "body.html").write_bytes(original)
+                archive = old.home / f"html-block-{index}-{name}.zip"
+                assert cli.json("pack", str(draft), "--out", str(archive))["packed"]
+                with ZipFile(archive) as packed:
+                    assert packed.read("body.txt") == expected.encode("utf-8"), name
+                    assert packed.read("body.html") == original
+        finally:
+            cli.stop()
+    print("PASS HTML-only draft preserves immediate block starts, deferred ends and inline list tails")
 
 
 def check_unix_path_boundary(cli: Cli) -> None:
@@ -396,6 +454,7 @@ def main() -> None:
         compare_preformatted_tabs(old, new)
         compare_html_lists(old, new)
         compare_html_links(old, new)
+        compare_html_blocks(old, new)
     if sys.platform in ("linux", "darwin"):
         for executable in (old_exe, new_exe):
             with tempfile.TemporaryDirectory(prefix="unix-argv-", dir=scratch) as directory:
