@@ -576,6 +576,26 @@ is unknown. The [independent device replay](https://github.com/kleedaisuki/moese
 passed with the same exact Windows executable and Worker readback before
 and after. The checked Linux x64 split release pair also passed all eleven
 isolated HTTPS checks with the exact deployed API module.
+The [C# inbound](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46516711534),
+[public Rust inbound](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46517585174)
+and [outbound](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46519356152)
+witnesses passed against those same staged versions. Outbound verified one
+provider acceptance, idempotent retry, feedback, self-delivery and cleanup.
+The refreshed offline plan binds all three receipts and every checked Worker
+member; it is not a production serving receipt.
+
+The [next dual-layout release rehearsal](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46513786676)
+passed four target jobs but could not acquire the macOS arm64 runner on
+either attempt; neither arm64 attempt executed any steps. A
+[focused macOS 15 Apple Silicon run](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46519463553)
+passed the missing standalone and split checks with unchanged application and
+archive inputs. Locally assembling the ten checked archives from those runs
+plus Agent Skill passed the eleven-name/hash check and exact split member check.
+Both Apple Silicon executables still declare a macOS 12.0 load floor. The
+normal native matrix now uses the verified macOS 15 Apple Silicon image. This
+is five-platform build and compatibility evidence, not a successful combined
+rehearsal or live acceptance for the Windows archives in the local assembly:
+their binary hashes differ from the independently staged Windows executable.
 
 ## v0.4.0 device login — published
 

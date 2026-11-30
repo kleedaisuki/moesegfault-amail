@@ -162,6 +162,11 @@ gh workflow run release.yml --ref codex/runtime-rewrite -f rehearse_native_relea
 The rehearsal never creates a tag, publishes a GitHub Release, activates a
 Worker or launches the site. Production signing and serving checks remain
 separate from its evidence.
+When only Apple Silicon proof is missing, adding
+`-f rehearse_macos_arm64_only=true` runs both layouts on the same `macos-15`
+runner without rebuilding the other targets. The focused run emits only the
+two arm64 archives; it does not assemble a release or execute a staging device
+login.
 Recovery can reuse only the original tagged run's assembled and accepted
 assets, with a fresh production check.
 
@@ -178,14 +183,14 @@ Identity inbox. It contains no production deployment IDs and cannot act as
 the release receipt.
 
 To reproduce it, restore the same-run checked and staged Worker bundle (run
-`46507087699`, artifact `15421755938`), the Mail rollout journal (artifact
-`15421287633`), the independent monitor bundle and journal (artifacts
+`46515439009`, artifact `15424222670`), the Mail rollout journal (artifact
+`15425481081`), the independent monitor bundle and journal (artifacts
 `15393415259`, `15394587452`), and the inbound/outbound witness JSONs
-(artifacts `15421967328`, `15423486951`) to the repository's `.temp` directory.
+(artifacts `15425598982`, `15427480537`) to the repository's `.temp` directory.
 The inbound receipt attests the archived Rust header and regex cases; the
 two live Mail runs reference the same checked v0.4.1 Windows executable.
-Restore the distinct public Rust v0.4.0 inbound receipt (run `46510187605`,
-artifact `15422517646`) as well. It proves old-client compatibility, not
+Restore the distinct public Rust v0.4.0 inbound receipt (run `46517585174`,
+artifact `15425834383`) as well. It proves old-client compatibility, not
 Native AOT acceptance; the executable digests must not match.
 The independent monitor proof is retained only if its module, configuration
 and migrations are byte-identical to the new artifact.

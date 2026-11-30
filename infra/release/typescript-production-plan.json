@@ -1,11 +1,11 @@
 {
   "candidate": {
-    "artifact_id": "15421755938",
+    "artifact_id": "15424222670",
     "kind": "hosted",
-    "manifest_sha256": "6ea8b68cd1206351a1e7be7d0f7b137b4da42cc11ed45d8948b98d9a9a9c565a",
+    "manifest_sha256": "f76c604b84fce04cde241c0272685162d5bfc2b0a28a76d2caf04058d38f7a0a",
     "run_attempt": "1",
-    "run_id": "46507087699",
-    "source_sha": "6a5c165e07c0c0c6bbadc2be33fbac7e0c7c1385"
+    "run_id": "46515439009",
+    "source_sha": "a5f114b5e09bedca210d9c6a26e63992c8e9192b"
   },
   "independent_production": [
     "role-monitor"
@@ -45,27 +45,27 @@
   "schema": "amail-typescript-production-plan/v1",
   "staging": {
     "bundle": {
-      "artifact_id": "15421755938",
+      "artifact_id": "15424222670",
       "kind": "hosted",
-      "manifest_sha256": "6ea8b68cd1206351a1e7be7d0f7b137b4da42cc11ed45d8948b98d9a9a9c565a",
+      "manifest_sha256": "f76c604b84fce04cde241c0272685162d5bfc2b0a28a76d2caf04058d38f7a0a",
       "run_attempt": "1",
-      "run_id": "46507087699",
-      "source_sha": "6a5c165e07c0c0c6bbadc2be33fbac7e0c7c1385"
+      "run_id": "46515439009",
+      "source_sha": "a5f114b5e09bedca210d9c6a26e63992c8e9192b"
     },
     "inbound": {
-      "artifact_id": "15421967328",
-      "run_id": "46509167818",
-      "sha256": "af1de1f868911385313cde8d644e3bfbb868de99b33649321f2426600bf51052"
+      "artifact_id": "15425598982",
+      "run_id": "46516711534",
+      "sha256": "bff9e16a42e67ad480ecd22134d04dd5730dc3a1314cd823923945e564bd22a9"
     },
     "mail_deployment": {
-      "artifact_id": "15421287633",
-      "run_id": "46507087699",
-      "sha256": "29ea02622bedec279ad67fa7e079b765a722b006401f32cf175d7b60201e66cb"
+      "artifact_id": "15425481081",
+      "run_id": "46515439009",
+      "sha256": "4c0fb575d027ef9aa3e34642dec28e0635646047898e53720f1f4f99b63d8c62"
     },
     "outbound": {
-      "artifact_id": "15423486951",
-      "run_id": "46510390563",
-      "sha256": "2d2c037a12fe11fd471bdbfd3aee518eb104028e8e25a8bda9d17e897735a9af"
+      "artifact_id": "15427480537",
+      "run_id": "46519356152",
+      "sha256": "a5ad43cfcdde72ea0fa9b43a5323462d543f07916889d44d6de96222471adabb"
     },
     "role_monitor_bundle": {
       "artifact_id": "15393415259",
@@ -82,16 +82,16 @@
     },
     "rust_reference": {
       "inbound": {
-        "artifact_id": "15422517646",
-        "run_id": "46510187605",
-        "sha256": "f27bd349fe783e77fad3381e040467580956a505ba6f75a6a416031f4dc7469c"
+        "artifact_id": "15425834383",
+        "run_id": "46517585174",
+        "sha256": "4321f26f2b1422b3cf31e0af693609b01318723447966caf1bd1d437b9e86cea"
       },
       "windows_sha256": "0f0f69da31fd7e6f5dcea3d4cab681793108a7eec59da3a3ece8dcc7b019b956"
     },
     "verified_serving": {
       "api": {
-        "deployment_id": "59102145-e31f-4272-8636-8377251e4ab1",
-        "version_id": "dcaccbbc-55b2-4d03-ae73-13aa5f160652"
+        "deployment_id": "cb56c7c7-2a4f-47f2-827a-639eab7a92ca",
+        "version_id": "438fafcc-ebbe-46e7-8192-f1125d73f607"
       },
       "events": {
         "deployment_id": "eade388d-ca1f-446a-824d-4474bef96622",
@@ -114,7 +114,7 @@
         "version_id": "9cc88964-38a9-45a6-a08a-fb7f7b78fa3f"
       }
     },
-    "windows_sha256": "2a404346e62c34383e77dca494a6b9f7a4ecd527d756d37691db3122e17ffb02"
+    "windows_sha256": "fdb194da1843fab493c92efd493112449f2a836f66afbe34dada5a2155943536"
   },
   "staging_only": [
     "identity-test-inbox"
@@ -128,7 +128,7 @@
         "fetch"
       ],
       "module": "api.mjs",
-      "module_sha256": "1a8c433b8eead635e0ec9a53fbbb38af3cb664c132e115637563a1c35be3a12e",
+      "module_sha256": "4a0264795586e3246609d87100c249091a3c04299352b6212fd86de5f1f6a31b",
       "script": "amail-mail"
     },
     "events": {
