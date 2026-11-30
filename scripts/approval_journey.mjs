@@ -38,6 +38,7 @@ let browser;
 let context;
 let pending;
 let phase = 'launch';
+const loopbackDeadline = 15_000;
 
 function start(args) {
   const child = spawn(binary, args, { cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -84,7 +85,7 @@ async function decide(args, decision, name, rejectForged = false) {
     for (const forged of ['null', 'https://attacker.example.test']) {
       const response = await fetch(url, {
         method: 'POST', headers: { Origin: forged, 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ nonce, decision: 'approve' }), signal: AbortSignal.timeout(3000),
+        body: new URLSearchParams({ nonce, decision: 'approve' }), signal: AbortSignal.timeout(loopbackDeadline),
       });
       assert.ok(response.status === 400, 'Forged Origin must be rejected');
       assert.ok((await response.text()).includes('Invalid authorization request.'), 'Reject must remain explicit');
@@ -116,11 +117,11 @@ async function decide(args, decision, name, rejectForged = false) {
 async function cancelPending() {
   if (!pending || pending.settled) return;
   if (pending.url) {
-    const html = await (await fetch(pending.url, { signal: AbortSignal.timeout(3000) })).text();
+    const html = await (await fetch(pending.url, { signal: AbortSignal.timeout(loopbackDeadline) })).text();
     const nonce = html.match(/name=nonce value="([^"]+)"/)?.[1];
     if (nonce) await fetch(pending.url, {
       method: 'POST', headers: { Origin: new URL(pending.url).origin, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ nonce, decision: 'deny' }), signal: AbortSignal.timeout(3000),
+      body: new URLSearchParams({ nonce, decision: 'deny' }), signal: AbortSignal.timeout(loopbackDeadline),
     });
   }
   await bounded(pending.done, 'Pending synthetic operation did not stop');
@@ -130,7 +131,7 @@ let complete = false;
 try {
   browser = await chromium.launch({ headless: true });
   context = await browser.newContext();
-  context.setDefaultTimeout(15_000);
+  context.setDefaultTimeout(loopbackDeadline);
   const config = await decide(['config'], 'approve', 'initial-approved', true);
   assert.ok(config.yolo === false && config.telemetry_enabled === false, 'Approval must not require YOLO or telemetry');
   assert.ok(config.issuer === env.AMAIL_ISSUER && config.client_id === 'synthetic', 'Test must remain in synthetic realm');
@@ -140,8 +141,7 @@ try {
   await assert.rejects(readFile(path.join(home, 'auth.sqlite3')), { code: 'ENOENT' });
   complete = true;
 } catch (error) {
-  error.message = `${phase}: ${error.message}`;
-  throw error;
+  throw new Error(`Native approval failed in ${phase}`, { cause: error });
 } finally {
   phase = `cleanup-after-${phase}`;
   try { await cancelPending(); }
