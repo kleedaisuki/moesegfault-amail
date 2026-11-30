@@ -174,3 +174,23 @@ three executables over 40 measured samples per workload gave these medians:
 The raw samples are in `.temp/cli-rewrite/paired-final.json` where retained.
 These local results establish behavior and expose the remaining startup cost;
 they do not establish native platform coverage or deployed provider behavior.
+
+### Hosted binary compatibility boundary
+
+The four Unix artifacts from [candidate run 46441166660](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46441166660)
+passed their native runner journeys. The archive digests were checked before
+comparing executable headers with the published v0.4.0 binaries:
+
+| Target | Released Rust | C# Native AOT candidate | Evidence |
+| --- | --- | --- | --- |
+| Linux x64 and arm64 | GLIBC_2.39 | GLIBC_2.34 | Highest versioned glibc symbol from `readelf --version-info` |
+| macOS x64 | 10.12 | 12.0 | Mach-O minimum OS load command |
+| macOS arm64 | 11.0 | 12.0 | Mach-O minimum OS load command |
+
+These are binary characteristics, not an OS support matrix or evidence that the
+old release ran every operation at its advertised load-command floor. Native AOT
+still relies on OS facilities such as TLS and globalization libraries where
+applicable. Keep the original assets available; do not advertise the C#
+candidate as a drop-in upgrade for pre-12 macOS or lower the Mach-O marker
+without running the resulting runtime on the claimed older systems. See the
+[.NET supported OS matrix](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md).
