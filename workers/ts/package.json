@@ -14,7 +14,7 @@
     "css-tree": "3.2.1",
     "domhandler": "5.0.3",
     "fflate": "0.8.2",
-    "html-to-text": "9.0.5",
+    "get-east-asian-width": "1.4.0",
     "parse5": "7.3.0",
     "parse5-htmlparser2-tree-adapter": "7.1.0",
     "postal-mime": "2.4.3",
@@ -24,7 +24,6 @@
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261129.1",
     "@types/css-tree": "2.3.11",
-    "@types/html-to-text": "9.0.4",
     "esbuild": "0.28.2",
     "typescript": "6.0.3",
     "wrangler": "4.155.0"

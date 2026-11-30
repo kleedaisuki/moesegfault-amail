@@ -74,6 +74,47 @@ test("MIME normalizes quoted-printable transport lines and honors the legacy cha
   assert.equal(result.bodyText, "café\r\nlinetwo\r\n");
 });
 
+test("HTML-only MIME preserves the released Worker plain-text layout", async () => {
+  const shortTable = "<table><tr><td>A</td><td>B</td></tr><tr><td>one</td><td>two</td></tr></table>";
+  const spans = "<table><tr><th colspan='2'>Header</th></tr><tr><td rowspan='2'>L</td>" +
+    "<td>one</td></tr><tr><td>two</td></tr></table>";
+  const overhang = "<table><tr><td rowspan=3>A<br>B<br>C<br>D</td><td colspan=2>one</td></tr>" +
+    "<tr><td>two</td><td>three</td></tr><tr><td>four</td><td>five</td></tr><tr><td colspan=3>bottom</td></tr></table>";
+  const leftWord = "a".repeat(66) + "b".repeat(8), rightWord = "c".repeat(20);
+  const longLink = "https://example.org/" + "x".repeat(100);
+  const footnote = "[1]: " + longLink;
+  const fixtures = [
+    ["list", "<h1>Report</h1><p>Done &amp; posted.</p><ul><li>A</li><li>B</li></ul>",
+      "# Report\n\nDone & posted.\n* A\n* B\n"],
+    ["quote", "<p>Before</p><blockquote><p>Quote <code>x</code></p><p>Another</p></blockquote><p>After</p>",
+      "Before\n\n> Quote `x`\n> \n> Another\n\nAfter\n"],
+    ["pre", "<pre>A  B\n\n\tC</pre><pre></pre><div>Next<br><br>Last</div>",
+      "A  B\n\n        C\n\n\nNext\n\nLast\n"],
+    ["table", shortTable, "───┬───\nA  │B  \n───┼───\none│two\n───┴───\n"],
+    ["spans", spans, "───────\nHeader \n───┬───\nL  │one\n   ├───\n   │two\n───┴───\n"],
+    ["overhang", overhang, [
+      "───────┬──────────", "A      │one       ", "B      ├────┬─────", "C      │two │three",
+      "D      ├────┼─────", "       │four│five ", "───────┴────┴─────", "bottom            ",
+      "──────────────────", "",
+    ].join("\n")],
+    ["nested", "<table><tr><td>" + shortTable + "</td><td>side</td></tr></table>", [
+      "───┬─────┬────", "A  │B    │side", "───┼─────│    ", "one│two  │    ", "───┴─────┴────", "",
+    ].join("\n")],
+    ["word break", "<p>" + leftWord + "<wbr>" + rightWord + "</p>", leftWord + "\n" + rightWord + "\n"],
+    ["footnote", `<p><a href='${longLink}'>Link</a> done.</p>`,
+      "[Link][1] done.\n\n" + footnote.slice(0, 80) + "\n" + footnote.slice(80) + "\n"],
+    ["wide", "<p>" + "界🙂 abc ".repeat(22) + "</p>",
+      [9, 9, 4].map(n => Array(n).fill("界🙂 abc").join(" ") + "\n").join("")],
+  ];
+  for (const [name, html, expected] of fixtures) {
+    const mime = strToU8("Content-Type: text/html; charset=utf-8\r\n\r\n" + html);
+    const result = await inboundArchive(mime, name, "2026-10-03T00:00:00Z");
+    assert.equal(result.bodyText, expected, name);
+    assert.equal(result.hasHtml, true, name);
+    assert.equal(result.hasText, false, name);
+  }
+});
+
 test("draft ZIP supports deflate and validates typed manifest, ownership-independent shape and real expansion limit", async () => {
   const manifest = "version=1\nfrom='author@example.org'\nto=['reader@example.org']\nsubject='Demo'\n";
   const archive = (toml, body, extra = {}) => zipSync({"manifest.toml": strToU8(toml), "body.txt": strToU8(body), ...extra}, {level: 6});

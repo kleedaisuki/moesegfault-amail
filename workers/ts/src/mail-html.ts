@@ -3,7 +3,6 @@ import type {CssNode, Selector} from "css-tree";
 import generate from "css-tree/generator";
 import parseCss from "css-tree/parser";
 import type {ChildNode, Element} from "domhandler";
-import {convert, type FormatCallback} from "html-to-text";
 import {parse as parseHtml, serialize} from "parse5";
 import {adapter, type Htmlparser2TreeAdapterMap} from "parse5-htmlparser2-tree-adapter";
 
@@ -181,47 +180,4 @@ export function sanitizeHtml(source: string): string {
   return serialize(document, {treeAdapter: adapter});
 }
 
-export function htmlToText(html: string): string {
-  const links: string[] = [];
-  const heading: FormatCallback = (node, walk, builder) => {
-    const prefix = "#".repeat(Number(node.name?.at(-1))) + " ";
-    builder.openBlock({leadingLineBreaks: 2, reservedLineLength: prefix.length});
-    walk(node.children ?? [], builder);
-    builder.closeBlock({trailingLineBreaks: 2, blockTransform: text =>
-      text ? prefix + text.replace(/\n/g, "\n" + " ".repeat(prefix.length)) : ""});
-  };
-  const anchor: FormatCallback = (node, walk, builder) => {
-    const href = node.attribs?.href;
-    if (!href || !node.children?.length) { walk(node.children ?? [], builder); return; }
-    links.push(href);
-    const number = links.length;
-    builder.addInline("[");
-    walk(node.children, builder);
-    builder.addInline(`][${number}]`);
-  };
-  const image: FormatCallback = (node, _walk, builder) => {
-    if (node.attribs?.src && node.attribs.alt) builder.addInline(`[${node.attribs.alt}]`);
-  };
-  const strike: FormatCallback = (node, walk, builder) => {
-    builder.pushWordTransform(text => Array.from(text, c => /\s/u.test(c) ? c : c + "\u0336").join(""));
-    walk(node.children ?? [], builder);
-    builder.popWordTransform();
-  };
-  try {
-    const text = convert(html, {
-      wordwrap: 80, limits: {maxInputLength: 25 * 1024 * 1024},
-      formatters: {mailHeading: heading, mailAnchor: anchor, mailImage: image, mailStrike: strike},
-      selectors: [
-        ...[1, 2, 3, 4, 5, 6].map(n => ({selector: `h${n}`, format: "mailHeading"})),
-        {selector: "a", format: "mailAnchor"}, {selector: "img", format: "mailImage"},
-        {selector: "s", format: "mailStrike"}, {selector: "strike", format: "mailStrike"},
-        {selector: "ul", options: {itemPrefix: "* "}},
-      ],
-    });
-    if (!text) return "";
-    const footnotes = links.length ? "\n\n" + links.map((link, i) => `[${i + 1}]: ${link}`).join("\n") : "";
-    return text + footnotes + "\n";
-  } catch {
-    return "";
-  }
-}
+export {htmlToText} from "./mail-text";
