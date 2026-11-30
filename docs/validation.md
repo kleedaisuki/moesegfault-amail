@@ -151,6 +151,17 @@ of two intents, including binary attachment bytes and the deliberately
 ambiguous provider response. This uses a local Email binding adapter and real
 workerd D1/R2, not provider acceptance or live delivery.
 
+The expanded test was promoted into the ordinary candidate workflow.
+[Run 46465742989](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46465742989)
+exposed a browser-fixture problem: mutating a read-only DOMException message
+obscured the original failure on Windows. The corrected fixture keeps the
+original cause and one bounded loopback timeout without relaxing its approval
+or origin assertions. [Run 46467174998](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46467174998)
+passed all five Native AOT jobs, the Worker contracts, the Windows browser
+journeys, and the isolated HTTPS recovery job. Its combined receipt
+`15402510851` is byte-identical to a separate run using its exact Linux
+executable and the staged API module.
+
 [Staging run 46466864783](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46466864783)
 then used the exact accepted Windows executable
 (`b2342029fd02d56b99ef2cd2fb3bd7649f4764fe25186901aef47f9a43cd39af`) for
