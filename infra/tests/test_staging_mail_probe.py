@@ -64,7 +64,7 @@ class ProbeContractTests(unittest.TestCase):
     def test_legacy_mime_fixture_changes_wire_headers_not_envelope_or_body(self) -> None:
         address = "owned@" + probe.TEMPORARY_DOMAIN
         message, oracle = probe.make_mail(address, "a" * 16, False)
-        original = message.as_bytes()
+        original = message.as_bytes(policy=probe.SMTP)
         probe.legacy_mime_fixture(oracle, address)
         with patch.object(probe.smtplib, "SMTP_SSL") as transport:
             smtp = transport.return_value.__enter__.return_value
@@ -74,9 +74,20 @@ class ProbeContractTests(unittest.TestCase):
             probe.smtp_send_receipts("private", address, [(message, oracle)])
         smtp.rcpt.assert_called_once_with(address)
         (payload,) = smtp.data.call_args.args
-        self.assertIn(b"Subject: =?utf-8?Q?notes?=AMAIL-E2E-aaaaaaaaaaaaaaaa-Distractor\n", payload)
-        self.assertIn(f'To: Stage team: "family, operations"@example.invalid, <{address}>;\n'.encode(), payload)
-        self.assertEqual(payload.partition(b"\n\n")[2], original.partition(b"\n\n")[2])
+        self.assertEqual(oracle["subject"], "Réunion AMAIL-E2E-aaaaaaaaaaaaaaaa-Distractor")
+        self.assertIn(b"Subject: =?UTF-7?Q?R+AOk-union_AMAIL-E2E-aaaaaaaaaaaaaaaa-Distractor?=\r\n", payload)
+        self.assertIn(f'To: Stage team: "family, operations"@example.invalid, <{address}>;\r\n'.encode(), payload)
+        self.assertNotIn(b"\n", payload.replace(b"\r\n", b""))
+        self.assertEqual(payload.partition(b"\r\n\r\n")[2], original.partition(b"\r\n\r\n")[2])
+
+    def test_delivery_identifies_a_rewritten_subject_by_smtp_receipt(self) -> None:
+        address = "owned@" + probe.TEMPORARY_DOMAIN
+        item = {"id": "fixture_id", "mailbox": address, "direction": "inbound", "subject": "rewritten"}
+        receipt = "<fixture@example.org>"
+        detail = item | {"metadata": {"message_id": receipt, "rfc_message_id": receipt}}
+        with patch.object(probe, "amail", side_effect=[[item], [detail]]):
+            with self.assertRaisesRegex(probe.ProbeFailure, "delivery_subject_mismatch"):
+                probe.await_smtp_receipts(Path("amail"), {}, address, {"expected": {"provider_message_id": receipt}})
 
     def test_missing_send_intent_requires_stop(self):
         """The probe accepts native empty events but rejects resend-like recovery."""

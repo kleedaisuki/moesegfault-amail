@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from email.policy import SMTP
 from email.utils import format_datetime
 import hashlib
 import json
@@ -750,20 +751,23 @@ def make_mail(address: str, nonce: str, rich: bool, realm: AcceptanceRealm = STA
 
 def legacy_mime_fixture(oracle: dict, address: str) -> None:
     """Exercise archived Rust header values on the reply fixture, without changing its envelope."""
-    oracle["subject"] = "=?utf-8?Q?notes?=" + oracle["subject"]
+    original = oracle["subject"]
+    oracle["subject"] = "Réunion " + original
+    oracle["legacy_mime_subject"] = f"=?UTF-7?Q?R+AOk-union_{original}?="
     oracle["legacy_mime_to"] = f'Stage team: "family, operations"@example.invalid, <{address}>;'
 
 
 def smtp_fixture_bytes(message: EmailMessage, oracle: dict) -> bytes:
-    payload = message.as_bytes()
+    payload = message.as_bytes(policy=SMTP)
     if "legacy_mime_to" not in oracle:
         return payload
-    fields, separator, body = payload.partition(b"\n\n")
+    fields, separator, body = payload.partition(b"\r\n\r\n")
     check(bool(separator), "smtp_legacy_header_boundary")
-    for name, value in (("Subject", oracle["subject"]), ("To", oracle["legacy_mime_to"])):
+    for name, value in (("Subject", oracle["legacy_mime_subject"]), ("To", oracle["legacy_mime_to"])):
         replacement = f"{name}: {value}".encode("ascii")
         check(b"\r" not in replacement and b"\n" not in replacement, "smtp_legacy_header_shape")
-        fields, changed = re.subn(rb"(?m)^" + name.encode("ascii") + rb": [^\n]*$", lambda _: replacement, fields)
+        pattern = rb"(?m)^" + name.encode("ascii") + rb": [^\r\n]*(?=\r?$)"
+        fields, changed = re.subn(pattern, lambda _: replacement, fields)
         check(changed == 1, "smtp_legacy_header_missing")
     return fields + separator + body
 
@@ -861,6 +865,42 @@ def await_messages(binary: Path, env: dict[str, str], subjects: set[str]) -> dic
             return {item["subject"]: item for item in found}
         time.sleep(5)
     raise ProbeFailure("cli_delivery_timeout")
+
+
+def await_smtp_receipts(binary: Path, env: dict[str, str], address: str,
+                        oracles: dict[str, dict]) -> dict[str, dict]:
+    """Correlate delivery by the provider's Message-ID before testing MIME values."""
+
+    expected = {oracle["provider_message_id"]: subject for subject, oracle in oracles.items()}
+    check(None not in expected and len(expected) == len(oracles), "smtp_fixture_receipts_unverified")
+    found: dict[str, dict] = {}
+    checked: set[str] = set()
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        listed = rows(amail(binary, env, "sync", "--limit", "100", failure="sync_failed"))
+        for item in listed:
+            msg_id = item.get("id")
+            if item.get("mailbox") != address or item.get("direction") != "inbound" or msg_id in checked:
+                continue
+            check(isinstance(msg_id, str) and MAIL_ID.fullmatch(msg_id) is not None, "message_id_shape")
+            detail = amail(binary, env, "get", msg_id, failure="delivery_get_failed")
+            check(len(detail) == 1 and isinstance(detail[0].get("metadata"), dict), "delivery_get_unverified")
+            checked.add(msg_id)
+            metadata = detail[0]["metadata"]
+            receipt = metadata.get("message_id")
+            if not isinstance(receipt, str) or receipt not in expected:
+                continue
+            check(metadata.get("rfc_message_id") == receipt, "rfc_message_id_mismatch")
+            subject = expected[receipt]
+            check(subject not in found, "duplicate_delivery")
+            found[subject] = item
+        if len(found) == len(expected):
+            break
+        time.sleep(5)
+    print(f"staging_receipt_matches:{len(found)}/{len(expected)}; scoped_messages:{len(checked)}")
+    check(len(found) == len(expected), "cli_delivery_receipt_timeout")
+    check(all(row.get("subject") == subject for subject, row in found.items()), "delivery_subject_mismatch")
+    return found
 
 
 def safe_zip(binary: Path, env: dict[str, str], target: str, archive: Path, dest: Path) -> None:
@@ -1146,6 +1186,31 @@ def cleanup_d1_counts(account: str, token: str, address: str,
         raise ProbeFailure("cleanup_d1_unverified") from None
 
 
+def temporary_cleanup_state(account: str, token: str, address: str) -> tuple[int, int, int]:
+    """Count content remaining on the exact temporary alias, never read it out."""
+
+    sql = ("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE deleted_at IS NULL) AS active, "
+           "COUNT(*) FILTER (WHERE subject='' AND metadata_json='{}' AND body_text='' "
+           "AND recipients_json='[]' AND embedding_json IS NULL) AS scrubbed "
+           "FROM messages WHERE address=?1")
+    req = urllib.request.Request(
+        f"{API}/accounts/{account}/d1/database/{STAGING.mail_database_id}/query",
+        data=json.dumps({"sql": sql, "params": [address]}).encode(),
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        method="POST",
+    )
+    with control_open(req, timeout=25) as response:
+        raw = response.read(16_385)
+        check(response.status == 200 and len(raw) <= 16_384, "temporary_cleanup_d1_readback_failed")
+    envelope = json.loads(raw)
+    batch, = envelope["result"]
+    row, = batch["results"]
+    check(envelope["success"] is True and batch["success"] is True
+          and set(row) == {"total", "active", "scrubbed"}
+          and all(type(value) is int and value >= 0 for value in row.values()), "temporary_cleanup_d1_unverified")
+    return row["total"], row["active"], row["scrubbed"]
+
+
 def cleanup_run(
     binary: Path, env: dict[str, str], zone: str, token: str, address: str, nonce: str,
     oracles: dict[str, dict] | None = None, smtp_attempted: bool = False,
@@ -1189,6 +1254,13 @@ def cleanup_run(
         time.sleep(3)
     check(route_absent and address_absent and row_reconciled,
           "address_or_route_cleanup_failed")
+    if address.endswith("@" + TEMPORARY_DOMAIN):
+        # The D1 release trigger fences subsequent inserts and erases MIME
+        # projections in the same transaction; Cron may have removed the rows.
+        total, active, scrubbed = temporary_cleanup_state(account, api_token, address)
+        check(active == 0 and total == scrubbed, "temporary_cleanup_d1_content_remaining")
+        print("temporary_route_retired_and_d1_scrubbed")
+        return
     message_error = False
     try:
         cleanup_messages(binary, env, address, oracles, smtp_attempted, realm=realm)
@@ -1367,7 +1439,7 @@ def main(*, temporary: bool = False, legacy_mime: bool = False) -> int:
         smtp_send_receipts(smtp_token, address, [(rich, rich_oracle), (distractor, distractor_oracle)],
                            relate_second=True)
         print("smtp_submitted")
-        messages = await_messages(binary, env, {rich_oracle["subject"], distractor_oracle["subject"]})
+        messages = await_smtp_receipts(binary, env, address, mail_oracles)
         delivery_confirmed = True
         rich_row = messages[rich_oracle["subject"]]
         target = rich_row.get("id")
