@@ -27,7 +27,8 @@ PACKAGED_INPUTS = ("global.json", "native/amail", "workers/ts", "workers/deploym
 WITNESSES = ("infra/rewrite", "infra/tests/worker-boundary", "scripts/approval_journey.mjs",
              "scripts/device_journey.mjs", "scripts/staging_device_journey.mjs", "scripts/v030_profile_journey.py")
 PLATFORMS = {row["rid"]: row["target"] for row in native_matrix()["include"]}
-STAGING_JOB = "Native AOT and TypeScript staging candidates / Exercise the shipped Windows executable on the new staging runtime"
+STAGING_PREFIX = "Native AOT and TypeScript staging candidates / "
+STAGING_JOB = STAGING_PREFIX + "Exercise the shipped Windows executable on the new staging runtime"
 
 
 def require(condition: bool, message: str) -> None:
@@ -93,9 +94,16 @@ def artifact(run: dict[str, Any], artifact_id: int, name: str) -> None:
 
 def admit(value: dict[str, Any]) -> None:
     producer, staging = value["producer"], value["staging"]
-    check_run(producer, "rewrite-candidate", "push", {f"Native AOT {rid}" for rid in PLATFORMS} |
-              {"TypeScript Worker roles and binding contracts", "Isolated HTTPS journey using both checked runtime artifacts"})
-    check_run(staging, "ci", "workflow_dispatch", {STAGING_JOB})
+    checked_jobs = {f"Native AOT {rid}" for rid in PLATFORMS} | {
+        "TypeScript Worker roles and binding contracts", "Isolated HTTPS journey using both checked runtime artifacts",
+    }
+    if producer["run_id"] == staging["run_id"]:
+        require(producer["source_sha"] == staging["source_sha"], "same-run staging has different source")
+        check_run(producer, "ci", "workflow_dispatch",
+                  {STAGING_PREFIX + name for name in checked_jobs} | {STAGING_JOB})
+    else:
+        check_run(producer, "rewrite-candidate", "push", checked_jobs)
+        check_run(staging, "ci", "workflow_dispatch", {STAGING_JOB})
     for rid, item in value["archives"].items():
         artifact(producer, item["artifact_id"], f"amail-native-aot-candidate-{rid}-{producer['source_sha']}")
     artifact(staging, staging["artifact_id"], f"amail-native-aot-staging-acceptance-{staging['source_sha']}")

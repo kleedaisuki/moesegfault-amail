@@ -2,35 +2,35 @@
   "schema": "amail-native-aot-preview-admission/v1",
   "version": "0.4.0",
   "producer": {
-    "run_id": 46471147864,
-    "source_sha": "0a1976d103cc41d681f6f061fa3b8b5ed5b5c3f4"
+    "run_id": 46474069588,
+    "source_sha": "fddbaeba15dbd4a5365098c053b1ff9d98a9ee83"
   },
   "staging": {
-    "run_id": 46472023912,
-    "source_sha": "2e5587698eed8a5f60b65fbc95508f263e774f10",
-    "artifact_id": 15403956924,
-    "receipt_sha256": "a3e92e3d4cca9f3de1f787f158b9d2e5dedd18a9a19e67dadc4b0ce6a742e87f"
+    "run_id": 46474069588,
+    "source_sha": "fddbaeba15dbd4a5365098c053b1ff9d98a9ee83",
+    "artifact_id": 15404523925,
+    "receipt_sha256": "e5362bb87f47ca36d1c6f44213d6c19ffb1e7125833e4630d99be551fd11e529"
   },
   "archives": {
     "linux-x64": {
-      "artifact_id": 15402528674,
-      "sha256": "1b4cc355b1ed440735388352f3cf810dca09564ad18da9e339e9eff9b0b553c0"
+      "artifact_id": 15405495259,
+      "sha256": "7d063d87010056c9f0d84837030ea974e1dbbcb94cbaf91bc6bc5ec6d976ce4b"
     },
     "linux-arm64": {
-      "artifact_id": 15404180757,
-      "sha256": "4382af4c4a5c30197218d1231a8d0a35e075f0a4acb84e27e7d66ec6c2921928"
+      "artifact_id": 15405115736,
+      "sha256": "ea9cec661410237ba4ff0dc98fca443551d2a73d2173080b83319a62627ffe47"
     },
     "win-x64": {
-      "artifact_id": 15403032202,
-      "sha256": "ea200c21a1e3727fe13b68983f6ff1297277b0caa47c5a0fa852e75656dbc9da"
+      "artifact_id": 15403329512,
+      "sha256": "ea8f5268f91a7aaf4b84ad852443f2fba4bd98e053b50f5b53739aef4d3b5ace"
     },
     "osx-x64": {
-      "artifact_id": 15402977313,
-      "sha256": "346be0d0475e739836f9cb1796c8b438721f8c3b5bd1d68122c38b4dfef5f6ad"
+      "artifact_id": 15403369510,
+      "sha256": "4d6e5de103da41e9a0a43cda32298e9f8bba8b8d4eb10b776e8c23169bc6454f"
     },
     "osx-arm64": {
-      "artifact_id": 15403172000,
-      "sha256": "641c989c2711910f264e9c0656074d0567c24bbbebb4e0748f67c2282686ecdc"
+      "artifact_id": 15404792546,
+      "sha256": "98012141d11af4e1fc4efb7d16aebfd8661a0e480cb1cdf81c500fdb4d7ad8aa"
     }
   }
 }
