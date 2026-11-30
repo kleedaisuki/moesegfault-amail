@@ -62,6 +62,19 @@ class CheckSendGateTest(unittest.TestCase):
                 self.assertFalse(MODULE.release_ready(payload(**{key: 2})))
                 self.assertFalse(MODULE.release_ready(payload(**{key: True})))
 
+    def test_native_release_requires_the_expected_api_protocol(self) -> None:
+        env = {"CLOUDFLARE_ACCOUNT_ID": "a" * 32, "CLOUDFLARE_API_TOKEN": "secret",
+               "AMAIL_RELEASE_VERSION": "v0.3.1", "AMAIL_RELEASE_API_VERSION": "2"}
+        health = {"status": "ok", "version": "0.3.1"}
+        with patch.dict("os.environ", env, clear=True), patch.object(
+                MODULE, "_json_request", return_value=health) as fetch:
+            with self.assertRaisesRegex(MODULE.GateError, "API protocol"):
+                MODULE.run()
+            self.assertEqual(fetch.call_count, 1)
+        with patch.dict("os.environ", env, clear=True), patch.object(
+                MODULE, "_json_request", side_effect=[health | {"api_version": "2"}, payload()]):
+            MODULE.run()
+
     def test_malformed_or_failed_query_is_denied(self) -> None:
         """远端错误和非单行结果失败关闭。 / Deny malformed or failed D1 responses."""
 

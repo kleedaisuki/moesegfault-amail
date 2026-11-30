@@ -52,8 +52,9 @@ class Cli:
         assert self.json("daemon", "status") == {"running": False}
 
 
-def compare_offline(old: Cli, new: Cli) -> None:
-    assert old.run("--version").stdout == new.run("--version").stdout == "amail 0.4.0\n"
+def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
+    assert old.run("--version").stdout == "amail 0.4.0\n"
+    assert new.run("--version").stdout == f"amail {candidate_version}\n"
     for topic in ((), *((topic,) for topic in TOPICS)):
         assert old.json("discover", *topic) == new.json("discover", *topic), topic
     envelopes: list[list[dict[str, Any]]] = []
@@ -154,6 +155,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--candidate-version", default="0.4.0")
     args = parser.parse_args()
     scratch = ROOT / ".temp" / "ci" / "rewrite"
     scratch.mkdir(parents=True, exist_ok=True)
@@ -163,7 +165,7 @@ def main() -> None:
         home = Path(directory)
         (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
         old, new = Cli(old_exe, home), Cli(new_exe, home)
-        compare_offline(old, new)
+        compare_offline(old, new, args.candidate_version)
         compare_handoff(old, new)
 
 

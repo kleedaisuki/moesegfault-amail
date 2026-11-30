@@ -123,8 +123,35 @@ not success. Duplicate/missing UUID or oversized output supplies no target.
 Serving/binding/privacy readback remains mandatory; version_captured cannot start
 a dependent deploy. Lost logs/watch handles never authorize provider-write replay.
 
-Release gates cover all five native platforms and use rust-toolchain.toml. The
-default path builds/tests all five; reviewed candidate promotion can reuse the
+The published Rust release `v0.4.0` and its assets remain immutable. The next
+stable release and later tags select the C# CLI and daemon when the site,
+Native AOT project, executable version and release notes agree. The five public
+platform names and archive layout stay unchanged. A main-branch release
+dispatch with `preview_native_aot` may exercise the same build and packaging
+without a version bump: the Actions artifact is labeled
+`preview-native-aot-<tag>`, with no public Release, production check or site write.
+The tagged build checks the exact shipped executable against the published Rust
+baseline, and its same-run Windows archive must pass real staging device login.
+Recovery can reuse only the original tagged run's assembled and accepted
+assets, with a fresh production check.
+
+Native AOT publication requires a separately admitted production TypeScript
+receipt (`infra/release/typescript-production.json`, deliberately absent until
+such admission). The reviewed `amail-typescript-production/v1` record has
+`realm: production`, the exact TypeScript producer `source_sha`, and a
+`workers` map keyed by the five roles in the production Mail graph. Each
+entry binds the configured `script`, `deployment_id`, `version_id`, and tested
+`module_sha256`; the independent role monitor and staging-only Identity test
+inbox are outside this gate. The release checks the unchanged
+TypeScript source/configuration closure and reads back the single serving
+version and byte digest of each role before the existing production health,
+API protocol and D1 outbound readiness checks. The release workflow has no
+authority to upload, deploy or admit the Workers, and staging evidence cannot
+stand in for production.
+
+Historical Rust release gates cover all five native platforms and use
+rust-toolchain.toml. The default path builds/tests all five; reviewed candidate
+promotion can reuse the
 three already-tested native executables and compile/version-smoke only the two
 missing targets, without repeating the green regression
 suite. `infra/release/promote_candidate.py` requires the checked-in

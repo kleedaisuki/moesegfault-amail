@@ -97,6 +97,9 @@ def run() -> None:
             raise GateError("release version is invalid")
         if health.get("version") != version:
             raise GateError("production runtime does not match the release version")
+    api_version = os.environ.get("AMAIL_RELEASE_API_VERSION", "")
+    if api_version and health.get("api_version") != api_version:
+        raise GateError("production mail API protocol does not match the release")
 
     url = f"{API}/accounts/{account}/d1/database/{PRODUCTION_D1_ID}/query"
     body = json.dumps({"sql": READINESS_SQL}, separators=(",", ":")).encode("utf-8")

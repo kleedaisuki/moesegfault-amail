@@ -10,6 +10,10 @@ on:
         description: Optional failed tagged release run whose successful bundle should be published
         required: false
         type: string
+      preview_native_aot:
+        description: Build and verify an unpublished Native AOT bundle, including at v0.4.0
+        type: boolean
+        default: false
 
 env:
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -31,12 +35,15 @@ jobs:
       recover: ${{ steps.version.outputs.recover }}
       publish: ${{ steps.version.outputs.publish }}
       source_sha: ${{ steps.version.outputs.source_sha }}
+      native_aot: ${{ steps.version.outputs.native_aot }}
+      preview_native_aot: ${{ steps.version.outputs.preview_native_aot }}
       reuse_candidate: ${{ steps.candidate.outputs.reuse_candidate }}
-      build_matrix: ${{ steps.candidate.outputs.build_matrix }}
+      build_matrix: ${{ steps.native.outputs.build_matrix || steps.candidate.outputs.build_matrix }}
       focused_native: ${{ steps.patch.outputs.focused_native }}
-      runtime_tag: ${{ steps.patch.outputs.runtime_tag }}
+      runtime_tag: ${{ steps.native.outputs.runtime_tag || steps.patch.outputs.runtime_tag }}
+      api_version: ${{ steps.native.outputs.api_version }}
       focused_test_filter: ${{ steps.patch.outputs.focused_test_filter }}
-      acceptance_kind: ${{ steps.patch.outputs.acceptance_kind }}
+      acceptance_kind: ${{ steps.native.outputs.acceptance_kind || steps.patch.outputs.acceptance_kind }}
     permissions:
       contents: read
       actions: read
@@ -44,16 +51,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Require trusted source and matching site/CLI version
         id: version
         shell: bash
         env:
           RECOVER_RUN_ID: ${{ inputs.recover_run_id }}
+          PREVIEW_NATIVE_AOT: ${{ inputs.preview_native_aot == true }}
         run: |
-          version=$(sed -n '/^\[package\]/,/^\[/{s/^version *= *"\([^"]*\)"/\1/p;}' legacy/crates/amail/Cargo.toml | head -n 1)
-          test -n "$version"
-          site_version=$(python -c 'import json; print(json.load(open("site/package.json"))["version"])')
-          test "$site_version" = "$version"
+          preview=()
+          if [ "$PREVIEW_NATIVE_AOT" = true ]; then
+            test "$GITHUB_EVENT_NAME:$GITHUB_REF" = 'workflow_dispatch:refs/heads/main'
+            test -z "$RECOVER_RUN_ID"
+            preview=(--preview-native-aot)
+          fi
+          selected=$(python infra/release/select_runtime.py version "${preview[@]}")
+          read -r version native_aot <<< "$selected"
           # A missing note must fail before the expensive five-platform build.
           test -s "docs/releases/v$version.md"
           recover=false
@@ -78,17 +93,30 @@ jobs:
               ;;
             *) echo '::error::Untrusted release source'; exit 1 ;;
           esac
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
-          printf 'recover=%s\npublish=%s\nsource_sha=%s\n' "$recover" "$publish" "$source_sha" >> "$GITHUB_OUTPUT"
+          {
+            printf 'tag=v%s\nrecover=%s\npublish=%s\nsource_sha=%s\n' "$version" "$recover" "$publish" "$source_sha"
+            printf 'native_aot=%s\npreview_native_aot=%s\n' "$native_aot" "$PREVIEW_NATIVE_AOT"
+          } >> "$GITHUB_OUTPUT"
       - name: Admit the reviewed native-only patch and compatible deployed runtime
         id: patch
+        if: steps.version.outputs.native_aot != 'true'
         run: python infra/release/native_patch.py
       - name: Select accepted native reuse and only previously unbuilt platforms
         id: candidate
-        if: steps.version.outputs.recover != 'true'
+        if: steps.version.outputs.native_aot != 'true' && steps.version.outputs.recover != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python infra/release/promote_candidate.py admit '${{ steps.version.outputs.tag }}'
+      - name: Select the Native AOT release matrix and Worker API contract
+        id: native
+        if: steps.version.outputs.native_aot == 'true'
+        shell: bash
+        run: |
+          matrix=$(python infra/release/select_runtime.py matrix)
+          worker=$(python infra/release/select_runtime.py worker)
+          read -r runtime_tag api_version <<< "$worker"
+          printf 'build_matrix=%s\nruntime_tag=%s\napi_version=%s\nacceptance_kind=native-aot\n' \
+            "$matrix" "$runtime_tag" "$api_version" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.target }}
@@ -101,6 +129,7 @@ jobs:
     timeout-minutes: 60
     env:
       RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+      RELEASE_BINARY_DIR: ${{ needs.preflight.outputs.native_aot == 'true' && '.temp/ci/rewrite/single' || 'target/release' }}
     permissions:
       contents: read
       id-token: write
@@ -108,9 +137,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Use checked-in exact Rust compiler
+        if: needs.preflight.outputs.native_aot != 'true'
         working-directory: legacy
         run: rustup show active-toolchain
       - name: Reuse only platform/compiler-matched dependency work
+        if: needs.preflight.outputs.native_aot != 'true'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: legacy -> ../target
@@ -120,7 +151,9 @@ jobs:
           cache-workspace-crates: false
           cache-on-failure: true
       - name: Test CLI on release platform
-        if: needs.preflight.outputs.reuse_candidate != 'true' && needs.preflight.outputs.focused_native != 'true'
+        if: >-
+          needs.preflight.outputs.native_aot != 'true' &&
+          needs.preflight.outputs.reuse_candidate != 'true' && needs.preflight.outputs.focused_native != 'true'
         working-directory: legacy
         run: cargo test -p amail --locked --all-targets
       - name: Test only the reviewed native patch contract
@@ -133,31 +166,51 @@ jobs:
           test -n "$AMAIL_NATIVE_TEST_FILTER"
           cargo test -p amail --locked --release --bin amail "$AMAIL_NATIVE_TEST_FILTER"
       - uses: actions/setup-python@v5
+        if: needs.preflight.outputs.native_aot != 'true'
         with:
           python-version: '3.12'
       - name: Exercise the native daemon/profile journey on the release platform
-        if: needs.preflight.outputs.reuse_candidate != 'true' && needs.preflight.outputs.focused_native != 'true'
+        if: >-
+          needs.preflight.outputs.native_aot != 'true' &&
+          needs.preflight.outputs.reuse_candidate != 'true' && needs.preflight.outputs.focused_native != 'true'
         shell: bash
         run: python scripts/v030_profile_journey.py --binary "target/debug/amail${{ runner.os == 'Windows' && '.exe' || '' }}"
       - name: Build release binary
+        if: needs.preflight.outputs.native_aot != 'true'
         working-directory: legacy
         run: cargo build -p amail --locked --release
+      - name: Publish the Native AOT CLI and daemon
+        if: needs.preflight.outputs.native_aot == 'true'
+        uses: ./.github/actions/publish-native-aot
+        with:
+          rid: ${{ matrix.rid }}
+      - name: Verify the shipped executable against the published Rust release
+        if: needs.preflight.outputs.native_aot == 'true'
+        shell: bash
+        env:
+          RID: ${{ matrix.rid }}
+          EXE: amail${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: |
+          reference=$(python infra/rewrite/reference.py "$RID")
+          python infra/rewrite/cli_contract.py --reference "$reference" --candidate "$RELEASE_BINARY_DIR/$EXE" \
+            --candidate-version "${RELEASE_TAG#v}"
+          python scripts/v030_profile_journey.py --binary "$RELEASE_BINARY_DIR/$EXE"
       - name: Check the newly built platform binary version
         shell: bash
-        run: test "$(target/release/amail${{ runner.os == 'Windows' && '.exe' || '' }} --version)" = "amail ${RELEASE_TAG#v}"
+        run: test "$("$RELEASE_BINARY_DIR/amail${{ runner.os == 'Windows' && '.exe' || '' }}" --version)" = "amail ${RELEASE_TAG#v}"
       - name: Archive Unix binary
         if: runner.os != 'Windows'
         shell: bash
         run: |
           mkdir -p release-payload
-          cp target/release/amail README.md LICENSE release-payload/
+          cp "$RELEASE_BINARY_DIR/amail" README.md LICENSE release-payload/
           tar -C release-payload -czf "amail-${RELEASE_TAG}-${{ matrix.target }}.tar.gz" amail README.md LICENSE
       - name: Archive Windows binary
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release-payload | Out-Null
-          Copy-Item target/release/amail.exe,README.md,LICENSE release-payload/
+          Copy-Item (Join-Path $env:RELEASE_BINARY_DIR 'amail.exe'),README.md,LICENSE release-payload/
           Compress-Archive -Path release-payload/* -DestinationPath "amail-$($env:RELEASE_TAG)-${{ matrix.target }}.zip" -Force
       - name: Attest release archive
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -283,12 +336,15 @@ jobs:
     needs: [preflight, build]
     if: >-
       always() && !cancelled() && needs.preflight.result == 'success' &&
-      needs.preflight.outputs.acceptance_kind == 'device-code' &&
+      (needs.preflight.outputs.acceptance_kind == 'device-code' || needs.preflight.outputs.acceptance_kind == 'native-aot') &&
       needs.preflight.outputs.publish == 'true' &&
       needs.preflight.outputs.recover != 'true' && needs.build.result == 'success'
     runs-on: windows-latest
     timeout-minutes: 15
     environment: staging
+    concurrency:
+      group: amail-staging-graph-writer
+      cancel-in-progress: false
     permissions:
       contents: read
       actions: read
@@ -441,7 +497,7 @@ jobs:
       - name: Upload verified bundle for dry-run inspection or publishing
         uses: actions/upload-artifact@v4
         with:
-          name: release-bundle-${{ needs.preflight.outputs.tag }}
+          name: ${{ needs.preflight.outputs.preview_native_aot == 'true' && 'preview-native-aot' || 'release-bundle' }}-${{ needs.preflight.outputs.tag }}
           path: dist/*
           if-no-files-found: error
           retention-days: 14
@@ -485,8 +541,13 @@ jobs:
 
   send-release-gate:
     name: Require production outbound release attestations
-    if: needs.preflight.outputs.publish == 'true'
-    needs: preflight
+    needs: [preflight, assemble, recover-bundle, device-staging]
+    if: >-
+      always() && !cancelled() && needs.preflight.result == 'success' &&
+      needs.preflight.outputs.publish == 'true' &&
+      (needs.recover-bundle.result == 'success' ||
+       (needs.assemble.result == 'success' &&
+        (needs.preflight.outputs.native_aot != 'true' || needs.device-staging.result == 'success')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
@@ -495,6 +556,7 @@ jobs:
       actions: read
     env:
       AMAIL_RELEASE_VERSION: ${{ needs.preflight.outputs.runtime_tag }}
+      AMAIL_RELEASE_API_VERSION: ${{ needs.preflight.outputs.api_version }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_EMAIL_ROUTING_TOKEN: ${{ secrets.CF_EMAIL_ROUTING_TOKEN }}
@@ -508,6 +570,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Require the admitted production TypeScript Worker bytes
+        if: needs.preflight.outputs.native_aot == 'true'
+        env:
+          RELEASE_SOURCE_SHA: ${{ needs.preflight.outputs.source_sha }}
+        run: python infra/release/check_ts_production.py
       - name: Check production health and read-only D1 send release state
         run: python infra/release/check_send_gate.py
       - name: Bind device release to the deployed backend receipt and migration
@@ -522,10 +589,11 @@ jobs:
       always() && !cancelled() && needs.preflight.outputs.publish == 'true' &&
       needs.preflight.result == 'success' && needs.send-release-gate.result == 'success' &&
       (needs.assemble.result == 'success' || needs.recover-bundle.result == 'success') &&
-      (needs.preflight.outputs.focused_native != 'true' ||
+      ((needs.preflight.outputs.native_aot != 'true' && needs.preflight.outputs.focused_native != 'true') ||
        (needs.preflight.outputs.acceptance_kind == 'permanent-acquire' && needs.permanent-acquire.result == 'success') ||
        (needs.preflight.outputs.acceptance_kind == 'approval' && needs.approval-browser.result == 'success') ||
-       (needs.preflight.outputs.acceptance_kind == 'device-code' && needs.device-staging.result == 'success') ||
+       ((needs.preflight.outputs.acceptance_kind == 'device-code' || needs.preflight.outputs.acceptance_kind == 'native-aot') &&
+        needs.device-staging.result == 'success') ||
        needs.recover-bundle.result == 'success')
     needs: [preflight, assemble, recover-bundle, send-release-gate, permanent-acquire, approval-browser, device-staging]
     runs-on: ubuntu-latest

@@ -1,0 +1,119 @@
+"""Exercise Native AOT release selection, recovery, and production admission."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+from typing import Any
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "infra/release"))
+
+import check_ts_production as production
+from recover_bundle import validate
+from select_runtime import DEVICE_JOB, native_matrix, select
+from verify_published_assets import TARGETS
+
+
+SOURCE = "a" * 40
+DEPLOYMENT = "00000000-0000-0000-0000-000000000001"
+VERSION = "00000000-0000-0000-0000-000000000002"
+JS = b"export default {}"
+
+
+class NativeReleaseTest(unittest.TestCase):
+    def setUp(self) -> None:
+        (ROOT / ".temp").mkdir(exist_ok=True)
+
+    def test_published_version_stays_rust_except_explicit_preview(self) -> None:
+        with tempfile.TemporaryDirectory(dir=ROOT / ".temp") as folder:
+            root = Path(folder)
+            fixture(root, "0.4.0")
+            cargo = root / "legacy/crates/amail/Cargo.toml"
+            cargo.parent.mkdir(parents=True)
+            cargo.write_text('[package]\nversion = "0.4.0"\n', encoding="utf-8")
+            self.assertEqual(select(root), ("0.4.0", False))
+            self.assertEqual(select(root, preview_native_aot=True), ("0.4.0", True))
+
+    def test_future_release_selects_all_five_exact_asset_targets(self) -> None:
+        with tempfile.TemporaryDirectory(dir=ROOT / ".temp") as folder:
+            root = Path(folder)
+            cli = fixture(root, "0.10.0")
+            self.assertEqual(select(root), ("0.10.0", True))
+            cli.write_text('    internal const string Version = "0.4.0";\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "versions must agree"):
+                select(root)
+        self.assertEqual({row["target"] for row in native_matrix()["include"]}, {name for name, _ in TARGETS})
+        self.assertEqual({row["rid"] for row in native_matrix()["include"]},
+                         {"linux-x64", "linux-arm64", "win-x64", "osx-arm64", "osx-x64"})
+
+    def test_native_recovery_requires_original_same_tag_staging_journey(self) -> None:
+        tag, repo = "v0.4.1", "owner/repo"
+        run = {"id": 7, "repository": {"full_name": repo}, "head_repository": {"full_name": repo},
+               "path": ".github/workflows/release.yml", "event": "push", "head_branch": tag,
+               "head_sha": SOURCE, "status": "completed", "conclusion": "failure"}
+        required = ["Verify release source", "Assemble and verify release bundle",
+                    *(f"Build {name}" for name, _ in TARGETS)]
+        jobs = [{"name": name, "status": "completed", "conclusion": "success"}
+                for name in required + [DEVICE_JOB]]
+        artifacts = [{"name": f"release-bundle-{tag}", "expired": False, "id": 9}]
+        self.assertEqual(validate(run, jobs, artifacts, repo, tag, SOURCE, 7), 9)
+        with self.assertRaisesRegex(ValueError, "bundle incomplete"):
+            validate(run, jobs[:-1], artifacts, repo, tag, SOURCE, 7)
+        with self.assertRaisesRegex(ValueError, "untrusted recovery run"):
+            validate(run | {"event": "workflow_dispatch"}, jobs, artifacts, repo, tag, SOURCE, 7)
+
+    def test_production_rejects_staging_receipt_split_traffic_or_changed_bytes(self) -> None:
+        scripts = production.script_names(ROOT)
+        self.assertEqual(set(scripts), {"api", "maintenance", "ingress", "events", "trace-sink"})
+        receipt = {"schema": "amail-typescript-production/v1", "realm": "production", "source_sha": SOURCE,
+                   "workers": {role: {"script": script, "deployment_id": DEPLOYMENT, "version_id": VERSION,
+                                      "module_sha256": hashlib.sha256(JS).hexdigest()}
+                               for role, script in scripts.items()}}
+        with tempfile.TemporaryDirectory(dir=ROOT / ".temp") as folder:
+            path = Path(folder) / "typescript-production.json"
+            with self.assertRaisesRegex(ValueError, "no separately admitted production TypeScript receipt"):
+                production.admit(path, scripts)
+            path.write_text(json.dumps(receipt | {"realm": "staging"}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "does not cover the runtime"):
+                production.admit(path, scripts)
+            path.write_text(json.dumps(receipt), encoding="utf-8")
+            source, workers = production.admit(path, scripts)
+            self.assertEqual(source, SOURCE)
+
+        def provider(path: str, percentage: int = 100, code: bytes = JS) -> dict[str, Any]:
+            if "/deployments?" in path:
+                return {"deployments": [{"id": DEPLOYMENT, "strategy": "percentage",
+                                         "versions": [{"version_id": VERSION, "percentage": percentage}]}]}
+            role = next(role for role, script in scripts.items() if f"/{script}/" in path)
+            name = f"{role}.mjs"
+            return {"id": VERSION, "main_module": name,
+                    "modules": [{"name": name, "content_type": "application/javascript+module",
+                                 "content_base64": base64.b64encode(code).decode("ascii")}]}
+
+        production.verify_live(scripts, workers, provider)
+        with self.assertRaisesRegex(ValueError, "serving_single_version_unverified"):
+            production.verify_live(scripts, workers, lambda path: provider(path, 50))
+        with self.assertRaisesRegex(ValueError, "module bytes differ"):
+            production.verify_live(scripts, workers, lambda path: provider(path, code=b"altered"))
+
+
+def fixture(root: Path, version: str) -> Path:
+    (root / "site").mkdir()
+    (root / "site/package.json").write_text(json.dumps({"version": version}), encoding="utf-8")
+    (root / "native/amail").mkdir(parents=True)
+    (root / "native/amail/amail.csproj").write_text(
+        f"<Project><PropertyGroup><Version>{version}</Version></PropertyGroup></Project>", encoding="utf-8")
+    cli = root / "native/amail/Program.cs"
+    cli.write_text(f'    internal const string Version = "{version}";\n', encoding="utf-8")
+    return cli
+
+
+if __name__ == "__main__":
+    unittest.main()
