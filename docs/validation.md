@@ -500,6 +500,25 @@ the within-pair median changed by +0.024 ms/message for short HTML,
 stylesheet-affected links. These are local end-to-end archive measurements,
 not Worker fleet latency estimates.
 
+The [block projection rollout](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46507087699)
+passed the hosted Worker gates and changed the same two modules, API and
+maintenance. The exact deployed bytes match the locally tested modules. The
+[deployment journal](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46507087699/artifacts/15421287633)
+verifies API `dcaccbbc-55b2-4d03-ae73-13aa5f160652` and maintenance
+`ea839b0b-cfac-4580-8aee-2765757aa290`, with the other three roles unchanged.
+
+The [non-publishing release rehearsal](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46507093304)
+built and exercised the standalone and split layouts on Linux x64 and arm64,
+macOS x64 and arm64, and Windows x64. The Windows builder ran the versioned
+install and rollback guide. The same-run Windows archives passed real device
+login independently; the standalone and paired receipt hashes match the
+executables inside their archives. The
+[assembled bundle](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46507093304/artifacts/15421467962)
+contains ten platform archives plus the Agent Skill and one verified checksum
+manifest. All five split archives have exactly the expected members. All four
+macOS split executables declare a 12.0 load floor; these hosted runs do not
+exercise macOS 12–14. The public Release and production were untouched.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)
