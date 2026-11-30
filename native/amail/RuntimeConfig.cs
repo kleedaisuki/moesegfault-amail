@@ -32,16 +32,13 @@ internal sealed record RuntimeConfig(
         Directory.CreateDirectory(Path.Combine(home, "bin"));
 
         string path = Path.Combine(home, "config.toml");
-        TomlTable file = [];
         TomlTable options = [];
         bool yolo = false;
         long concurrency = 4, timeout = 15;
         string api, issuer, clientId, redirectUri;
         try
         {
-            if (File.Exists(path))
-                file = TomlSerializer.Deserialize(Platform.ReadUtf8(path), ConfigTomlContext.Default.TomlTable)
-                    ?? throw new InvalidDataException("expected a TOML table");
+            TomlTable file = ReadToml(path);
             options = Value(file, "daemon", options);
             yolo = Value(file, "yolo", yolo);
             concurrency = UnsignedOption(options, "max_concurrency", concurrency);
@@ -63,6 +60,21 @@ internal sealed record RuntimeConfig(
         return new RuntimeConfig(
             HttpsOrigin("api_base", api), HttpsOrigin("issuer", issuer), clientId, redirectUri, home, yolo,
             new DaemonConfig((int)concurrency, (int)timeout));
+    }
+
+    private static TomlTable ReadToml(string path)
+    {
+        string text;
+        try
+        {
+            text = Platform.ReadUtf8(path);
+        }
+        catch (IOException error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return [];
+        }
+        return TomlSerializer.Deserialize(text, ConfigTomlContext.Default.TomlTable)
+            ?? throw new InvalidDataException("expected a TOML table");
     }
 
     internal void RequireOAuth()

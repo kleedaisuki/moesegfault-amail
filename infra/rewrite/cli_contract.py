@@ -83,6 +83,21 @@ def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
     print("PASS offline discovery and machine error envelope")
 
 
+def compare_config_read(old: Cli, new: Cli) -> None:
+    config = old.home / "config.toml"
+    for cli in (old, new):
+        assert cli.json("daemon", "status") == {"running": False}
+        before = set(cli.home.iterdir())
+        config.mkdir()
+        try:
+            error = cli.run("daemon", "status", code=1)
+            assert not error.stdout and error.stderr.startswith("amail: ")
+            assert set(cli.home.iterdir()) == before | {config}
+        finally:
+            config.rmdir()
+    print("PASS missing config uses defaults; directory at config path fails before daemon startup")
+
+
 def seed_send_state(cli: Cli) -> tuple[str, dict[str, str]]:
     cli.run("send-receipts")
     digest = hashlib.sha256(b"isolated pending-send archive").hexdigest()
@@ -261,6 +276,9 @@ def main() -> None:
     scratch.mkdir(parents=True, exist_ok=True)
     old_exe = args.reference.resolve(strict=True)
     new_exe = args.candidate.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="config-", dir=scratch) as directory:
+        home = Path(directory)
+        compare_config_read(Cli(old_exe, home), Cli(new_exe, home))
     with tempfile.TemporaryDirectory(prefix="state-", dir=scratch) as directory:
         home = Path(directory)
         (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
