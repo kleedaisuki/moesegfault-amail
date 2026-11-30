@@ -456,6 +456,15 @@ The newer standalone producer is not an admitted release preview. The
 used the exact checked Windows executable anyway and passed real SMTP,
 search, archive, cleanup and serving-version brackets (receipt `15417333374`).
 
+The [preferred split candidate 46500795842](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46500795842)
+passed five native builds, isolated HTTPS, the documented Windows install
+and rollback, and real Windows device login and inbound SMTP, search, archive
+and cleanup on the unchanged staging deployment. Both Windows receipts
+bind the same client and daemon hashes. All five archives in the
+[unpublished split preview](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46500795842/artifacts/15419587049)
+match the original checked archives byte for byte. All four Mach-O members
+declare macOS 12.0. No production service or public release was modified.
+
 A controlled six-request v1 admission burst against the published Rust and
 the checked C# daemon independently returned pre-execution busy ACKs on both
 (9/30 and 10/30 respectively); every admitted request succeeded. The

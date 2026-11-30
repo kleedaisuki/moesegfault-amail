@@ -1,15 +1,16 @@
 # Install or roll back a split Native AOT preview
 
 Prefer the split bundle for a new Native AOT installation: `amail` is the
-interactive client, while `amaild` owns local state and background work.
+command-line client, while `amaild` owns local state and background work.
 Install and upgrade both from one versioned archive. The standalone layout
 remains available for existing one-file installations and scripts.
 
 This procedure selects an already accepted preview. It does not publish a
-release or change the mail service. Download the archive, `SHA256SUMS`, and
-`PREVIEW-PROVENANCE.json` from the **same preview artifact**. Use the version
-recorded there, not the current source-tree version: the accepted `0.4.0`
-preview remains immutable even when development moves to `0.4.1`.
+release or change the mail service. The
+[checked `0.4.1` split preview](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46500795842/artifacts/15419587049)
+contains the five platform archives. Download the archive, `SHA256SUMS`, and
+`PREVIEW-PROVENANCE.json` from the **same preview artifact** and use the
+version recorded there, not the current source-tree version.
 
 The pair is installed in a new directory under `$HOME/.amail/releases`.
 Existing executables and `AMAIL_HOME` are unchanged. The examples select the
