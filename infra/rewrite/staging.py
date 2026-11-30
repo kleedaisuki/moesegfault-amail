@@ -322,6 +322,19 @@ def check_uploaded_module(value: dict[str, Any], version: str, body: dict[str, A
         raise StageError("uploaded_module_not_tested_bytes")
 
 
+def capture_switches(settings: dict[str, Any]) -> dict[str, bool | None]:
+    def flag(value: Any) -> bool | None:
+        return value if isinstance(value, bool) else None
+
+    obs = settings.get("observability")
+    obs = obs if isinstance(obs, dict) else {}
+    return {"enabled": flag(obs.get("enabled")), "logpush": flag(settings.get("logpush")),
+            "tail_configured": bool(settings.get("tail_consumers")),
+            "streaming_tail_configured": bool(settings.get("streaming_tail_consumers")),
+            **{key: flag(section.get("enabled")) if isinstance(section := obs.get(key), dict) else None
+               for key in ("logs", "traces", "issues")}}
+
+
 def script_topology(api: Cloudflare, role: Role) -> dict[str, Any]:
     schedules = api.script(role.name, "schedules")
     desired = tuple(role.config.get("triggers", {}).get("crons", []))
@@ -344,9 +357,11 @@ def script_topology(api: Cloudflare, role: Role) -> dict[str, Any]:
                        for section in observability.values())
                 or settings.get("logpush") is True or settings.get("tail_consumers")):
             raise StageError("staging_inbox_settings_unreviewed")
-    elif not effective_api_settings(api.request(f"workers/workers/{SCRIPTS[role.name]}"),
-                                    SCRIPTS[role.name], settings):
-        raise StageError("staging_capture_settings_unreviewed")
+    else:
+        current = api.request(f"workers/workers/{SCRIPTS[role.name]}")
+        if not effective_api_settings(current, SCRIPTS[role.name], settings):
+            facts = {"role": role.name, "current": capture_switches(current), "legacy": capture_switches(settings)}
+            raise StageError(f"staging_capture_settings_unreviewed {json.dumps(facts, sort_keys=True)}")
     return {"schedules": schedules, "subdomain": subdomain, "settings": settings}
 
 
@@ -700,6 +715,8 @@ def main() -> int:
     args = parser.parse_args()
     if (args.resume_mail or args.recovery_source or args.witness_mail) and args.scope != "mail":
         parser.error("the named recovery and witness only cover the mail scope")
+    if args.apply_peripherals and args.scope == "mail":
+        parser.error("the peripheral cutover requires an independent scope")
     if args.recovery_source and not args.check_receipt:
         parser.error("--recovery-source requires --check-receipt")
     try:
@@ -713,8 +730,7 @@ def main() -> int:
         elif recovery is not None:
             resume_mail(api, source, recovery)
         elif args.apply_peripherals:
-            for scope in ("role-monitor", "identity-test-inbox"):
-                replace(api, source, scope, apply=True)
+            replace(api, source, args.scope, apply=True)
         else:
             replace(api, source, args.scope, apply=args.apply)
     except StageError as error:

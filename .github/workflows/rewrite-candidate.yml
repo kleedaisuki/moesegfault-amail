@@ -57,7 +57,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rewrite-candidate-${{ github.ref }}-${{ github.event_name }}-${{ inputs.staging || 'none' }}
+  group: rewrite-candidate-${{ github.ref }}-${{ github.event_name }}-${{ inputs.staging || 'none' }}-${{ inputs.scope || 'mail' }}
   cancel-in-progress: false
 
 jobs:
@@ -281,7 +281,8 @@ jobs:
          (inputs.staging == 'replace' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING'))) ||
        (inputs.staging == 'resume' && inputs.scope == 'mail' &&
         inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316') ||
-       (inputs.staging == 'peripherals' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811'))
+       (inputs.staging == 'peripherals' && inputs.scope != 'mail' &&
+        inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811'))
     runs-on: ubuntu-24.04
     environment: staging
     concurrency:
@@ -343,7 +344,7 @@ jobs:
             inspect) python infra/rewrite/staging.py --inspect --scope "$AMAIL_REWRITE_STAGING_SCOPE" ;;
             replace) python infra/rewrite/staging.py --apply --scope "$AMAIL_REWRITE_STAGING_SCOPE" ;;
             resume) python infra/rewrite/staging.py --resume-mail .temp/ci/rewrite/original/staging-mail-apply-46444908316.jsonl ;;
-            peripherals) python infra/rewrite/staging.py --apply-peripherals ;;
+            peripherals) python infra/rewrite/staging.py --apply-peripherals --scope "$AMAIL_REWRITE_STAGING_SCOPE" ;;
             *) exit 2 ;;
           esac
       - uses: actions/upload-artifact@v4
