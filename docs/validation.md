@@ -448,6 +448,13 @@ changed `api.mjs` and `maintenance.mjs` out of 35 artifact members. The
 verified API `ebe4fc94-6407-48af-9a51-14ee34701319` and maintenance
 `fb588c44-a0a2-47e9-a046-ae9002f3a6ef`, with the other three Mail roles
 unchanged. The exact deployed modules match the local Workerd candidate.
+All five standalone Native AOT targets and the combined HTTPS test passed
+in that producer. Its separate standalone online job was canceled before it
+ran any steps when the split online job entered the default staging queue.
+The newer standalone producer is not an admitted release preview. The
+[independent C# inbound witness](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46500824514)
+used the exact checked Windows executable anyway and passed real SMTP,
+search, archive, cleanup and serving-version brackets (receipt `15417333374`).
 
 A controlled six-request v1 admission burst against the published Rust and
 the checked C# daemon independently returned pre-execution busy ACKs on both

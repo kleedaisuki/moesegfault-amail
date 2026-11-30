@@ -92,6 +92,12 @@ inbound journey using the hash-checked public Rust v0.4.0 executable and the
 same checked Worker and rollout artifacts. Its separate receipt attests that
 installed clients still work; it does not substitute for Native AOT acceptance.
 
+Dispatch staging jobs with at most one waiting on `amail-staging-graph-writer`.
+GitHub's default queue cancels the existing pending job when a newer one
+enters, even with `cancel-in-progress: false`. Read the active group through
+the [concurrency group API](https://docs.github.com/en/rest/actions/concurrency-groups#get-a-concurrency-group-for-a-repository)
+before dispatching; queued is not the same as a job that started provider work.
+
 The rewrite branch also accepts `target=rewrite-staging`, `rewrite_scope=mail`
 and `confirm=RUN_AMAIL_SPLIT_STAGING`. This builds the separate `amail` and
 `amaild` Native AOT pair for the five existing targets, without changing
