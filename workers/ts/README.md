@@ -36,7 +36,8 @@ credentials, enable Cron, or write to deployed stores.
   binary; that does not prove deployed-date behavior.
 - **JSON readers.** The legacy Workers struct decoder projected ordinary
   request objects onto declared fields. Preserve that behavior for existing
-  routes. Explicit byte readers such as attempt telemetry and Billing
+  routes, including native JSON parsing's last-wins duplicate fields and ignored
+  unknown fields. Explicit byte readers such as attempt telemetry and Billing
   session creation have their own closed schemas.
 - **OIDC audience.** The port interprets the documented audience contract
   literally: issuer-signed claims whose audience is neither a string nor a

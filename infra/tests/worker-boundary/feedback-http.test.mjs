@@ -83,6 +83,15 @@ test("feedback spaces preserve owner isolation, bounded discovery and stable con
     assert.equal((await get("/v1/sends/not-a-uuid")).body.code, "invalid_idempotency_key");
     const known = await get(`/v1/messages/${id}/outcomes`);
     assert.equal(known.body.outcomes[0].kind, "delivered", "deferred does not regress known delivery");
+    const mark = await mf.dispatchFetch(`https://mail.invalid/v1/messages/${id}`, {
+      method: "PATCH", headers: { ...apiVersionHeaders, authorization: `Bearer ${token("owner")}`,
+        "Content-Type": "application/json" },
+      body: '{"read":false,"\\u0072ead":true,"future_client_field":{"read":false}}',
+    });
+    assert.equal(mark.status, 200);
+    assert.equal((await mark.json()).read, true,
+      "ordinary request structs project parsed JSON: last declared field wins and unknown fields are ignored");
+    assert.equal((await db.prepare("SELECT is_read FROM messages WHERE id=?1").bind(id).first()).is_read, 1);
     assert.equal((await get(`/v1/messages/${id}/outcomes`, "foreign")).status, 404);
     const foreignKnown = await get(`/v1/messages/${foreignId}/outcomes`, "foreign");
     assert.equal(foreignKnown.status, 200);
