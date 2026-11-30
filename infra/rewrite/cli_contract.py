@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
 import errno
@@ -30,7 +31,7 @@ class Cli:
     home: Path
 
     def run(self, *args: str, code: int = 0, cwd: Path | None = None,
-            settings: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+            settings: Mapping[str, str | None] | None = None) -> subprocess.CompletedProcess[str]:
         env = os.environ | {
             "AMAIL_HOME": str(self.home), "AMAIL_TELEMETRY": "off", "NO_COLOR": "1",
             "AMAIL_TERMINAL_ID": "rewrite cafe\u0301 ✳\ufe0f ｶﾞ",
@@ -38,7 +39,11 @@ class Cli:
             "AMAIL_ISSUER": "https://identity.example.test",
             "AMAIL_CLIENT_ID": "synthetic", "AMAIL_REDIRECT_URI": "http://127.0.0.1/callback",
         }
-        env.update(settings or {})
+        for key, value in (settings or {}).items():
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = value
         result = subprocess.run([str(self.exe), *args], cwd=cwd or self.home, env=env,
                                 capture_output=True, text=True, encoding="utf-8",
                                 timeout=30, check=False)
@@ -451,6 +456,64 @@ def check_unix_path_boundary(cli: Cli) -> None:
     print("PASS byte-native archive inputs and outputs, without changing UTF-8 filenames")
 
 
+def compare_unix_home(old: Path, new: Path, scratch: Path) -> None:
+    probe = scratch / os.fsdecode(b"probe-\xff")
+    try:
+        probe.mkdir()
+    except OSError as error:
+        if sys.platform != "darwin" or error.errno not in (errno.EILSEQ, errno.EINVAL, errno.ENOENT):
+            raise
+        shadow = scratch / "explicit-\ufffd"
+        shadow.mkdir()
+        for executable in (old, new):
+            failed = Cli(executable, scratch).run(
+                "daemon", "status", code=1, settings={"AMAIL_HOME": os.fsdecode(b"explicit-\xff")})
+            assert not failed.stdout
+        assert not any(shadow.iterdir()), "a refused byte path touched a different home"
+        print("PASS a refused raw state path never aliases a native UTF-8 filename")
+        return
+    probe.rmdir()
+
+    for mode in ("explicit", "implicit"):
+        raw = scratch / os.fsdecode(mode.encode() + b"-\xff?#%")
+        shadow = scratch / f"{mode}-\ufffd?#%"
+        home, shadow_home = (raw, shadow) if mode == "explicit" else (raw / ".amail", shadow / ".amail")
+        shadow_home.mkdir(parents=True)
+        (shadow_home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+        settings = ({"AMAIL_HOME": raw.name} if mode == "explicit"
+                    else {"AMAIL_HOME": None, "HOME": str(raw), "XDG_DATA_HOME": None})
+        baseline, replacement = Cli(old, scratch), Cli(new, scratch)
+        try:
+            for cli, peer in ((baseline, replacement), (replacement, baseline)):
+                assert json.loads(cli.run("daemon", "status", settings=settings).stdout) == {"running": False}
+                failed = cli.run("config", code=1, settings=settings)
+                assert not failed.stdout and failed.stderr == "amail: path contains invalid UTF-8 characters\n"
+                running = json.loads(peer.run("daemon", "status", settings=settings).stdout)
+                assert running["running"] and running["protocol"] == 1
+                assert (home / "profiles.sqlite3").is_file()
+                assert json.loads(peer.run("daemon", "stop", settings=settings).stdout) == {"stopped": True}
+                assert not (home / "daemon.json").exists()
+            assert {item.name for item in shadow_home.iterdir()} == {"config.toml"}
+        finally:
+            for path in (home, shadow_home):
+                if (path / "daemon.json").exists():
+                    baseline.run("daemon", "stop", settings={"AMAIL_HOME": str(path)})
+    for label, executable in (("reference", old), ("replacement", new)):
+        base = scratch / label
+        raw_home = base / os.fsdecode(b"user-\xff")
+        legacy = (raw_home / "Library/Application Support/dev.moesegfault.amail" if sys.platform == "darwin"
+                  else raw_home / ".local/share/amail")
+        legacy.mkdir(parents=True)
+        with closing(sqlite3.connect(legacy / "auth.sqlite3")) as db, db:
+            db.execute("CREATE TABLE fixture(key TEXT)")
+        refused = Cli(executable, scratch).run("daemon", "status", code=1,
+            settings={"AMAIL_HOME": None, "HOME": str(raw_home), "XDG_DATA_HOME": None})
+        assert not refused.stdout and refused.stderr == "amail: legacy migration path must be Unicode\n"
+        assert (raw_home / ".amail/.legacy-migration-pending").is_file()
+        assert not (raw_home / ".amail/auth.sqlite3").exists()
+    print("PASS raw AMAIL_HOME and HOME retain Rust daemon startup, cross-runtime stop and path serialization")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, required=True)
@@ -484,6 +547,8 @@ def main() -> None:
         compare_html_links(old, new)
         compare_html_blocks(old, new)
     if sys.platform in ("linux", "darwin"):
+        with tempfile.TemporaryDirectory(prefix="unix-home-", dir=scratch) as directory:
+            compare_unix_home(old_exe, new_exe, Path(directory))
         for executable in (old_exe, new_exe):
             with tempfile.TemporaryDirectory(prefix="unix-argv-", dir=scratch) as directory:
                 home = Path(directory)

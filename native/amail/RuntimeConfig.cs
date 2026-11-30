@@ -21,11 +21,11 @@ internal sealed record RuntimeConfig(
 {
     internal static RuntimeConfig Load(bool machine = false)
     {
-        string? explicitHome = Environment.GetEnvironmentVariable("AMAIL_HOME");
+        string? explicitHome = Platform.GetPathEnvironment("AMAIL_HOME");
         string? homeDirectory = explicitHome is null ? UserHome() : null;
         string home = explicitHome ?? Path.Combine(homeDirectory!, ".amail");
         if (!Path.IsPathFullyQualified(home))
-            home = Path.Combine(Environment.CurrentDirectory, home);
+            home = Path.Combine(Platform.WorkingDirectory(), home);
         Platform.CreatePrivateDirectory(home);
         if (homeDirectory is not null)
 #if AMAIL_CLIENT
@@ -33,7 +33,7 @@ internal sealed record RuntimeConfig(
 #else
             MigrateLegacy(LegacyDirectory(homeDirectory), home);
 #endif
-        Directory.CreateDirectory(Path.Combine(home, "bin"));
+        UnixPath.CreateDirectory(Path.Combine(home, "bin"));
 
         string path = Path.Combine(home, "config.toml");
         TomlTable options = [];
@@ -134,7 +134,7 @@ internal sealed record RuntimeConfig(
     private static string UserHome()
     {
         if (!OperatingSystem.IsWindows()
-            && Environment.GetEnvironmentVariable("HOME") is { Length: > 0 } home)
+            && Platform.GetPathEnvironment("HOME") is { Length: > 0 } home)
             return home;
         string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return profile.Length != 0 ? profile : throw new IOException("cannot determine the user home directory");
@@ -150,7 +150,7 @@ internal sealed record RuntimeConfig(
         }
         if (OperatingSystem.IsMacOS())
             return Path.Combine(userHome, "Library", "Application Support", "dev.moesegfault.amail");
-        string? xdg = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        string? xdg = Platform.GetPathEnvironment("XDG_DATA_HOME");
         string data = xdg is not null && Path.IsPathFullyQualified(xdg) ? xdg : Path.Combine(userHome, ".local", "share");
         return Path.Combine(data, "amail");
     }
@@ -158,8 +158,8 @@ internal sealed record RuntimeConfig(
 #if AMAIL_CLIENT
     private static void PrepareMigration(string? legacy, string home, bool machine)
     {
-        if (legacy is null || legacy == home || !Directory.Exists(legacy)
-            || File.Exists(Path.Combine(home, ".legacy-migration-complete")))
+        if (legacy is null || legacy == home || !UnixPath.DirectoryExists(legacy)
+            || UnixPath.FileExists(Path.Combine(home, ".legacy-migration-complete")))
             return;
         int code = Platform.RunCompanion(machine ? ["_migrate", "--machine"] : ["_migrate"]);
         if (code != 0)
@@ -168,19 +168,19 @@ internal sealed record RuntimeConfig(
 #else
     private static void MigrateLegacy(string? legacy, string home)
     {
-        if (legacy is null || legacy == home || !Directory.Exists(legacy))
+        if (legacy is null || legacy == home || !UnixPath.DirectoryExists(legacy))
             return;
         string complete = Path.Combine(home, ".legacy-migration-complete");
-        if (File.Exists(complete))
+        if (UnixPath.FileExists(complete))
             return;
         using var migrationLock = Platform.Lock(Path.Combine(home, "migration.lock"));
-        if (File.Exists(complete))
+        if (UnixPath.FileExists(complete))
             return;
 
         string pending = Path.Combine(home, ".legacy-migration-pending");
         string[] databases = ["auth.sqlite3", "telemetry.sqlite3"];
-        bool resuming = File.Exists(pending);
-        if (!resuming && Array.Exists(databases, name => File.Exists(Path.Combine(home, name))))
+        bool resuming = UnixPath.FileExists(pending);
+        if (!resuming && Array.Exists(databases, name => UnixPath.FileExists(Path.Combine(home, name))))
             throw new IOException("legacy amail state and initialized ~/.amail both exist; retain both and set AMAIL_HOME explicitly before migrating");
 
         using var refreshLock = Platform.TryLock(Path.Combine(legacy, "refresh.lock"))
@@ -190,35 +190,37 @@ internal sealed record RuntimeConfig(
         foreach (string name in databases)
         {
             string source = Path.Combine(legacy, name);
-            if (File.Exists(source))
+            if (UnixPath.FileExists(source))
                 Snapshot(source, Path.Combine(home, $".migration-{name}"), Path.Combine(home, name));
         }
 
         string oldConfig = Path.Combine(legacy, "config.toml");
         string newConfig = Path.Combine(home, "config.toml");
-        if (File.Exists(oldConfig) && !File.Exists(newConfig))
+        if (UnixPath.FileExists(oldConfig) && !UnixPath.FileExists(newConfig))
         {
             using var target = Platform.CreatePrivateFile(newConfig);
-            using var input = File.OpenRead(oldConfig);
+            using var input = UnixPath.OpenRead(oldConfig);
             input.CopyTo(target);
             target.Flush(flushToDisk: true);
         }
         WriteMarker(complete);
-        File.Delete(pending);
+        UnixPath.DeleteFile(pending);
     }
 
     private static void Snapshot(string source, string staged, string destination)
     {
-        File.Delete(staged);
+        UnixPath.DeleteFile(staged);
         using (var database = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = source,
+            DataSource = SqlitePath.Filename(source),
             Mode = SqliteOpenMode.ReadOnly,
             Pooling = false,
             DefaultTimeout = 5,
         }.ToString()))
         {
             database.Open();
+            if (UnixPath.HasRaw(staged))
+                throw new IOException("legacy migration path must be Unicode");
             using var command = database.CreateCommand();
             command.CommandText = "VACUUM INTO $destination";
             command.Parameters.AddWithValue("$destination", staged);
@@ -228,7 +230,7 @@ internal sealed record RuntimeConfig(
         using (var snapshot = File.Open(staged, FileMode.Open, FileAccess.Write))
             snapshot.Flush(flushToDisk: true);
         // A pending marker admits this overwrite only for a prior interrupted migration.
-        File.Move(staged, destination, overwrite: true);
+        UnixPath.MoveFile(staged, destination, overwrite: true);
     }
 
     private static void WriteMarker(string path)

@@ -6,27 +6,20 @@ internal static class LocalJournalDatabase
 {
     public static SqliteConnection Open(string path, int seconds = 30)
     {
-        if (!OperatingSystem.IsWindows() && !File.Exists(path) && !Directory.Exists(path))
+        if (!OperatingSystem.IsWindows() && !UnixPath.Exists(path))
         {
-            using var file = new FileStream(path, new FileStreamOptions
-            {
-                Mode = FileMode.OpenOrCreate,
-                Access = FileAccess.Write,
-                Share = FileShare.ReadWrite,
-                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
-            });
+            using var file = UnixPath.OpenLockFile(path);
         }
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = path,
+            DataSource = SqlitePath.Filename(path),
             DefaultTimeout = seconds,
             Pooling = false,
         }.ToString());
         try
         {
             connection.Open();
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            Platform.ProtectFile(path);
             return connection;
         }
         catch

@@ -48,7 +48,7 @@ internal sealed class ProfileStore : IDisposable
         var path = Path.Combine(home, "profiles.sqlite3");
         db = new(new SqliteConnectionStringBuilder
         {
-            DataSource = path, Pooling = false, DefaultTimeout = 5
+            DataSource = SqlitePath.Filename(path), Pooling = false, DefaultTimeout = 5
         }.ToString());
         try
         {

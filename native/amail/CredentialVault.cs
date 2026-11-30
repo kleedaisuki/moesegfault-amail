@@ -140,7 +140,7 @@ internal sealed class CredentialVault(RuntimeConfig config)
         string path = Path.Combine(config.Home, file);
         var db = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = path, DefaultTimeout = 30, Pooling = false,
+            DataSource = SqlitePath.Filename(path), DefaultTimeout = 30, Pooling = false,
         }.ToString());
         try
         {

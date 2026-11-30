@@ -127,8 +127,11 @@ internal static class Daemon
         var endpoint = Ensure(config);
         if (endpoint.Version != App.Version || endpoint.Implementation != Implementation)
             throw new IOException("amail daemon version differs from this client; run `amail daemon stop` before upgrading");
+        // The v1 request encodes its paths as JSON PathBuf strings, unlike argv.
         var request = new DaemonRequest([Environment.ProcessPath ?? "amail", .. arguments],
             Platform.WorkingDirectoryForWire(), Platform.TerminalId(config), config, telemetryEnabled);
+        if (UnixPath.HasRaw(config.Home))
+            throw new IOException("path contains invalid UTF-8 characters");
         var operation = JsonSerializer.SerializeToElement(new DaemonExecute(request), DaemonJson.Default.DaemonExecute);
         using var stream = Connect(endpoint);
         Say(stream, endpoint, operation);
@@ -166,7 +169,7 @@ internal static class Daemon
     {
         try
         {
-            using var file = File.OpenRead(EndpointPath(config));
+            using var file = UnixPath.OpenRead(EndpointPath(config));
             if (file.Length > 4096)
                 return null;
             var endpoint = JsonSerializer.Deserialize(file, DaemonJson.Default.DaemonEndpoint);
@@ -288,7 +291,7 @@ internal static class Daemon
             listener.Stop();
             ticking.Cancel();
             if (ReadEndpoint(config)?.Token == endpoint.Token)
-                try { File.Delete(EndpointPath(config)); } catch (IOException) { }
+                try { UnixPath.DeleteFile(EndpointPath(config)); } catch (IOException) { }
             queue.Writer.TryComplete();
             await Task.WhenAll(workers.Append(maintenance));
         }
@@ -423,20 +426,17 @@ internal static class Daemon
         string scratch = Path.Combine(config.Home, $"daemon-{Guid.NewGuid()}.json");
         try
         {
-            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-            if (!OperatingSystem.IsWindows())
-                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            using (var output = new FileStream(scratch, options))
+            using (var output = Platform.CreatePrivateFile(scratch, FileShare.None))
             {
                 JsonSerializer.Serialize(output, endpoint, DaemonJson.Default.DaemonEndpoint);
                 output.Flush(true);
             }
-            File.Move(scratch, EndpointPath(config), true);
+            UnixPath.MoveFile(scratch, EndpointPath(config), overwrite: true);
         }
         finally
         {
-            if (File.Exists(scratch))
-                File.Delete(scratch);
+            if (UnixPath.FileExists(scratch))
+                UnixPath.DeleteFile(scratch);
         }
     }
 

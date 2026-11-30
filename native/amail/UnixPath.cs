@@ -67,6 +67,25 @@ internal static partial class UnixPath
         catch { handle.Dispose(); throw; }
     }
 
+    internal static unsafe SafeFileHandle OpenLockFile(string path)
+    {
+        // System.Native flags avoid Darwin's variadic open ABI and never truncate.
+        const int readWriteCreate = 0x32;
+        byte[] bytes = Encode(path);
+        nint fd;
+        fixed (byte* value = bytes) fd = OpenWithMode(value, readWriteCreate, 0x180);
+        return fd >= 0 ? new SafeFileHandle(fd, ownsHandle: true) : throw Error("opening", path);
+    }
+
+    internal static unsafe void SetMode(string path, UnixFileMode mode)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        if (!HasRaw(path)) { File.SetUnixFileMode(path, mode); return; }
+        byte[] bytes = Encode(path);
+        fixed (byte* value = bytes)
+            if (Chmod(value, (uint)mode) != 0) throw Error("setting permissions", path);
+    }
+
     internal static unsafe bool DirectoryExists(string path)
     {
         if (!HasRaw(path)) return Directory.Exists(path);
@@ -163,9 +182,16 @@ internal static partial class UnixPath
         return DirectoryExists(path) ? FileAttributes.Directory : FileAttributes.Normal;
     }
 
-    internal static void MoveFile(string source, string destination)
+    internal static unsafe void MoveFile(string source, string destination, bool overwrite = false)
     {
-        if (!HasRaw(source) && !HasRaw(destination)) { File.Move(source, destination, overwrite: false); return; }
+        if (!HasRaw(source) && !HasRaw(destination)) { File.Move(source, destination, overwrite); return; }
+        if (overwrite)
+        {
+            byte[] from = Encode(source), to = Encode(destination);
+            fixed (byte* a = from, b = to)
+                if (Rename(a, b) != 0) throw Error("replacing", destination);
+            return;
+        }
         LinkFile(source, destination);
         DeleteFile(source);
     }
@@ -221,8 +247,13 @@ internal static partial class UnixPath
         RandomAccess.FlushToDisk(handle);
     }
 
-    private static IOException Error(string operation, string path, int? error = null) =>
-        new($"{operation} {path}", new Win32Exception(error ?? Marshal.GetLastPInvokeError()));
+    private static IOException Error(string operation, string path, int? error = null)
+    {
+        int code = error ?? Marshal.GetLastPInvokeError();
+        var cause = new Win32Exception(code);
+        return code == 2 ? new FileNotFoundException($"{operation} {path}", path, cause)
+            : new IOException($"{operation} {path}", cause);
+    }
 
     // https://github.com/dotnet/runtime/blob/v10.0.15/src/native/libs/System.Native/pal_io.h
     [StructLayout(LayoutKind.Sequential)]
@@ -232,6 +263,7 @@ internal static partial class UnixPath
     [LibraryImport("System.Native", EntryPoint = "SystemNative_Open", SetLastError = true)] private static unsafe partial nint OpenWithMode(byte* path, int flags, int mode);
     [LibraryImport("libc", EntryPoint = "access", SetLastError = true)] private static unsafe partial int Access(byte* path, int mode);
     [LibraryImport("libc", EntryPoint = "mkdir", SetLastError = true)] private static unsafe partial int Mkdir(byte* path, int mode);
+    [LibraryImport("libc", EntryPoint = "chmod", SetLastError = true)] private static unsafe partial int Chmod(byte* path, uint mode);
     [LibraryImport("System.Native", EntryPoint = "SystemNative_OpenDir", SetLastError = true)] private static unsafe partial nint OpenDirectory(byte* path);
     [LibraryImport("System.Native", EntryPoint = "SystemNative_ReadDir")] private static partial int ReadDirectory(nint directory, out DirEntry entry);
     [LibraryImport("System.Native", EntryPoint = "SystemNative_CloseDir")] private static partial int CloseDirectory(nint directory);
@@ -239,6 +271,7 @@ internal static partial class UnixPath
     [LibraryImport("libc", EntryPoint = "link", SetLastError = true)] private static unsafe partial int Link(byte* source, byte* destination);
     [LibraryImport("libc", EntryPoint = "unlink", SetLastError = true)] private static unsafe partial int Unlink(byte* path);
     [LibraryImport("libc", EntryPoint = "rmdir", SetLastError = true)] private static unsafe partial int Rmdir(byte* path);
+    [LibraryImport("libc", EntryPoint = "rename", SetLastError = true)] private static unsafe partial int Rename(byte* source, byte* destination);
     [LibraryImport("libc", EntryPoint = "renameat2", SetLastError = true)] private static unsafe partial int RenameExclusiveLinux(int fromDirectory, byte* source, int toDirectory, byte* destination, uint flags);
     [LibraryImport("libc", EntryPoint = "renameatx_np", SetLastError = true)] private static unsafe partial int RenameExclusiveMac(int fromDirectory, byte* source, int toDirectory, byte* destination, uint flags);
 }

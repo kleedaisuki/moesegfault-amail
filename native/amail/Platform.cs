@@ -15,9 +15,25 @@ internal static partial class Platform
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static int CloseOnExec => OperatingSystem.IsMacOS() ? 0x01000000 : 0x00080000;
 
-    internal static string ReadUtf8(string path) => StrictUtf8.GetString(File.ReadAllBytes(path));
+    internal static string ReadUtf8(string path)
+    {
+        if (!UnixPath.HasRaw(path))
+            return StrictUtf8.GetString(File.ReadAllBytes(path));
+        using var file = UnixPath.OpenRead(path);
+        using var bytes = new MemoryStream();
+        file.CopyTo(bytes);
+        return StrictUtf8.GetString(bytes.GetBuffer().AsSpan(0, checked((int)bytes.Length)));
+    }
 
-    internal static unsafe string WorkingDirectoryForWire()
+    internal static string WorkingDirectoryForWire()
+    {
+        string directory = WorkingDirectory();
+        if (UnixPath.HasRaw(directory))
+            throw new IOException("path contains invalid UTF-8 characters");
+        return directory;
+    }
+
+    internal static unsafe string WorkingDirectory()
     {
         string directory = Environment.CurrentDirectory;
         if (OperatingSystem.IsWindows() || !directory.Contains('\uFFFD'))
@@ -27,12 +43,7 @@ internal static partial class Platform
             throw NativeIOException("reading the working directory", Marshal.GetLastPInvokeError());
         try
         {
-            return StrictUtf8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(native));
-        }
-        catch (DecoderFallbackException error)
-        {
-            // The existing v1 request encodes cwd as a JSON PathBuf, not an OsString.
-            throw new IOException("path contains invalid UTF-8 characters", error);
+            return UnixArguments.Decode(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(native));
         }
         finally { Free(native); }
     }
@@ -97,13 +108,21 @@ internal static partial class Platform
         }
     }
 
+    internal static unsafe string? GetPathEnvironment(string name)
+    {
+        if (OperatingSystem.IsWindows())
+            return Environment.GetEnvironmentVariable(name);
+        byte* value = GetEnvironmentVariableUnix(name);
+        return value == null ? null : UnixArguments.Decode(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(value));
+    }
+
     internal static void CreatePrivateDirectory(string path)
     {
         if (OperatingSystem.IsWindows())
             Directory.CreateDirectory(path);
         else
         {
-            Directory.CreateDirectory(path, PrivateDirectoryMode);
+            UnixPath.CreateDirectory(path, privateDirectory: true);
             ProtectDirectory(path);
         }
     }
@@ -111,18 +130,20 @@ internal static partial class Platform
     internal static void ProtectDirectory(string path)
     {
         if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(path, PrivateDirectoryMode);
+            UnixPath.SetMode(path, PrivateDirectoryMode);
     }
 
     internal static void ProtectFile(string path)
     {
         if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(path, PrivateFileMode);
+            UnixPath.SetMode(path, PrivateFileMode);
     }
 
-    internal static FileStream CreatePrivateFile(string path)
+    internal static FileStream CreatePrivateFile(string path, FileShare share = FileShare.Read)
     {
-        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (UnixPath.HasRaw(path))
+            return UnixPath.CreateFile(path);
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = share };
         if (!OperatingSystem.IsWindows())
             options.UnixCreateMode = PrivateFileMode;
         return new FileStream(path, options);
@@ -172,6 +193,8 @@ internal static partial class Platform
 
     private static SafeFileHandle OpenUnixLockFile(string path)
     {
+        if (UnixPath.HasRaw(path))
+            return UnixPath.OpenLockFile(path);
         // Open existing files without FileShare's implicit flock. Creation uses
         // CreateNew so no concurrent owner can ever be truncated.
         const int readWrite = 2, notFound = 2;
@@ -473,7 +496,7 @@ internal static partial class Platform
             ? GetEnvironmentMac()
             : (byte***)NativeLibrary.GetExport(NativeLibrary.GetMainProgramHandle(), "environ");
         byte[] executable = StrictUtf8.GetBytes(path + '\0');
-        byte[] homePath = StrictUtf8.GetBytes(home + '\0');
+        byte[] homePath = UnixPath.Encode(home);
 #if AMAIL_CLIENT
         byte[] script = StrictUtf8.GetBytes($"AMAIL_HOME=\"$2\" exec \"$1\" _client {App.Version} _daemon </dev/null >/dev/null 2>&1\0");
 #else

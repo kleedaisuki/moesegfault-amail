@@ -130,8 +130,9 @@ def migration(client: Path, base: Path) -> None:
         return
     import fcntl
     user = base / "user home with spaces"
+    xdg_root = user / os.fsdecode(b"xdg data-\xff?#%")
     legacy = (user / "Library/Application Support/dev.moesegfault.amail" if sys.platform == "darwin"
-              else user / "xdg data/amail")
+              else xdg_root / "amail")
     legacy.mkdir(parents=True)
     expected: dict[str, str] = {}
     for name in ("auth.sqlite3", "telemetry.sqlite3"):
@@ -144,7 +145,7 @@ def migration(client: Path, base: Path) -> None:
     (legacy / "config.toml").write_text(config, encoding="utf-8")
     env = environment(user / ".amail")
     env.pop("AMAIL_HOME")
-    env.update({"HOME": str(user), "XDG_DATA_HOME": str(user / "xdg data")})
+    env.update({"HOME": str(user), "XDG_DATA_HOME": str(xdg_root)})
     target = user / ".amail"
     with (legacy / "refresh.lock").open("wb") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
