@@ -1,6 +1,6 @@
 # amail
 
-**amail** is an agent-first mail CLI backed by a Rust Cloudflare Worker at
+**amail** is an agent-first mail CLI backed by Cloudflare Workers at
 `mail.moesegfault.dev`. A moeSegFault account can manage up to ten
 `@mail.moesegfault.dev` addresses. Authentication is delegated to
 moeSegFault Identity; agents handle mailbox operations through the CLI.
@@ -15,18 +15,19 @@ unstructured CLI output. Search supports structured filters and server-side
 semantic matching. The default CLI output is compact, pipe-friendly text;
 `--human` opts into presentation for a person.
 
-| Component | Location | Runtime |
+| Component | Development source | Runtime |
 | --- | --- | --- |
-| CLI and local daemon | `legacy/crates/amail` | Rust, Windows/macOS/Linux |
-| Mail API and business logic | `legacy/crates/mail-worker` | Rust/Wasm on Cloudflare Workers |
-| Email-event transport Worker | `legacy/workers/mail-ingress` | Rust/Wasm Worker forwarding bounded MIME into the Rust mail API |
-| Sending lifecycle Worker | `legacy/workers/mail-events` | Rust/Wasm Queue consumer for delivery, bounce and complaint feedback |
+| CLI and local daemon | [`native/amail`](native/amail/README.md) | One C# Native AOT executable for Windows/macOS/Linux |
+| Cloudflare service | [`workers/ts`](workers/ts/README.md) | TypeScript API, ingress, maintenance, lifecycle, trace, role monitor and staging Identity test inbox |
+| Worker topology and migration history | [`workers/deployment`](workers/deployment/README.md) | Cloudflare bindings, schedules and D1 migrations |
 | Public release site | `site` | Astro/TypeScript on Cloudflare Workers |
 
-The replacement candidates are the [C# CLI and daemon](native/amail/README.md)
-and [TypeScript Workers](workers/ts/README.md). Their
+The public v0.4.0 download and production service still use the Rust
+implementations in [`legacy`](legacy/README.md). The
 [candidate workflow](.github/workflows/rewrite-candidate.yml) checks the five
-native packages and all seven Worker roles independently of the public release.
+Native AOT packages and all seven TypeScript Worker roles independently of that
+release. The [validation ledger](docs/validation.md) records what is serving in
+staging and which binaries were actually exercised.
 
 ## Install
 
@@ -105,17 +106,13 @@ deployed acceptance remain separate from source capabilities.
 
 ## Repository development
 
-Development builds and cross-platform tests run in GitHub Actions to avoid
-requiring a local Rust/Wasm/Node toolchain or large caches on a contributor's
-machine. `.github/workflows/ci.yml` tests the CLI on Linux, Windows, and macOS,
-builds the Workers for Wasm, and checks the Astro site. Pushes are non-deploying
-checks; `workflow_dispatch target=checks` repeats that source-only validation.
-Isolated staging and reviewed production promotion are explicit manual targets;
-privacy, artifact and graph confirmations remain required. The API is fetch-only;
-a private scheduled maintenance Worker shares its business logic and storage. A main push alone does not
-deploy production. `.github/workflows/release.yml` builds
-five native CLI archives plus the agent skill from a version tag, and publishes
-checksums and provenance attestations.
+GitHub Actions builds the native CLI and daemon on each target OS and architecture
+and tests the same TypeScript Worker bytes prepared for deployment. The historical
+Rust/Wasm build remains available for compatibility checks and the current public
+release. Pushes are non-deploying checks; staging and production promotion are
+explicit manual operations. The API is fetch-only; a private scheduled maintenance
+Worker shares its business logic and storage. The release workflow publishes five
+native CLI archives and the agent skill, with checksums and provenance attestations.
 
 Deployment prerequisites, operational checks, and the release process are in
 [`docs/operations.md`](docs/operations.md). Do not put account credentials or
