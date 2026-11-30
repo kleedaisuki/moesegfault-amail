@@ -87,6 +87,10 @@ outbound witnesses use `WITNESS_AMAIL_TYPESCRIPT_MAIL`,
 respectively. An optional numeric suffix must match the currently checked run;
 it does not select a historical deployment. Binary, Worker and rollout
 artifact names all derive from the same reviewed run and source.
+On the rewrite branch, `WITNESS_AMAIL_TYPESCRIPT_RUST` runs the same scoped
+inbound journey using the hash-checked public Rust v0.4.0 executable and the
+same checked Worker and rollout artifacts. Its separate receipt attests that
+installed clients still work; it does not substitute for Native AOT acceptance.
 
 The [production Mail cutover workflow](../.github/workflows/rewrite-production.yml)
 is manual, first-attempt only, and uses the protected `production` environment

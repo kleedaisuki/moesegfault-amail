@@ -1,9 +1,10 @@
 # TypeScript Worker and C# native application feasibility
 
-The target is a TypeScript Cloudflare backend and a single native C# executable
-containing **both** the command client and the daemon. Treat them as two
-independent replacements, neither requiring the other. Keep the released Rust
-v0.4.0 client and current service as the compatibility baseline. See the active
+The target is a TypeScript Cloudflare backend and a C# Native AOT command
+client and daemon. The original preview packages both local roles in one
+executable; the alternative split is measured below. Treat the client/runtime
+rewrite and Worker rewrite as independent replacements. Keep the released
+Rust v0.4.0 client and current service as the compatibility baseline. See the active
 [role topology](operations.md), [artifact contract](deployment-artifact-foundation.md),
 and [credential contract](auth-storage.md).
 
@@ -85,6 +86,67 @@ ZIP, stdout JSONL and stderr machine schema parity; compare machine semantics,
 not incidental JSON ordering or framework-generated help.
 [McKeeman's differential testing](https://www.cs.tufts.edu/comp/150FP/archive/bill-mckeeman/DifferentailTesting.pdf)
 is the comparison model; live external writes are never replayed to compare them.
+
+### Separate Native AOT entry points
+
+One file already runs as two processes: `amail` starts itself with `_daemon`.
+Two binaries help only if they have different reachable code. In a split
+design, `amail` owns argument parsing, local config and the existing v1
+transport; `amaild` owns the credential vault, SQLite, refresh, profile state,
+mail execution, and recovery. Keep a single user installation and lazy
+startup, as with [GnuPG's on-demand agent](https://www.gnupg.org/documentation/manuals/gnupg/Invoking-GPG_002dAGENT.html).
+Resolve the helper from the installed release, not `PATH`, and keep
+`amail daemon status/stop`, detachment and same-home handoff unchanged.
+Splitting neither warrants a wire revision nor adds another network hop.
+
+The present config loader also migrates old SQLite stores. Reaching it from
+the frontend retains SQLite even if the daemon entry point is gone. A real
+split needs a lightweight migration check in the frontend and the same
+locked migration operation in the helper; the CLI must wait for completion
+before reading any migrated config. Likewise, the hidden telemetry flush
+must retain behavior without making credential access reachable from the CLI.
+
+The existing public shell instructions extract just `amail` by name. Do not
+silently replace that single-binary contract with a missing-helper failure.
+Co-install and verify the matching pair before making it active; an installer
+can use versioned directories and switch one entry point rather than replace
+two files independently. Retain the standalone download contract or adopt
+an explicitly labelled bundle with an updated installer. Native AOT
+[copies each app's required runtime subset](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/optimizing);
+measure CLI process time and total package size separately.
+
+On Debian x64, a scratch thin frontend started its adjacent `amaild` from an
+installation path containing spaces. `config` used the original authenticated
+v1 transport; the running process was the expected sibling, and `daemon stop`
+and the absent readback worked. The existing Linux differential CLI suite also
+passed for formats, local state, ZIPs and handoff. The prototype reuses the identical C# control
+binary as `amaild` and omits the frontend's legacy migration and hidden
+telemetry entry point. This isolates frontend startup; it does not establish
+complete split parity, optimized daemon size, or Windows/macOS packaging.
+
+Seventy-five rotating samples per command on the same host and toolchain
+measured these warm-cache wall medians (ms). The resident rows used the same
+C# daemon bytes for the monolith and split frontend:
+
+| Command | One C# executable | Thin C# frontend | Published Rust |
+| --- | ---: | ---: | ---: |
+| `--version` | 15.21 | 7.71 | 4.96 |
+| `discover` | 21.56 | 14.06 | 5.52 |
+| `daemon status`, resident | 27.10 | 21.08 | 5.94 |
+| `daemon status`, absent | 22.86 | 15.12 | 5.49 |
+| `config`, resident | 59.76 | 43.55 | 17.18 |
+
+Within-pair median savings were 5.79–8.85 ms; CPU savings were 5.6–7.6 ms.
+The thin frontend shrank from 15,230,512 to 4,308,944 bytes, and median minor
+faults for `--version` fell from 1,015 to 380. This is consistent with the
+importance of touched pages reported in
+[native-image startup research](https://www.dag.inf.usi.ch/wp-content/uploads/cgo25.pdf),
+not evidence that file size alone predicts startup. The unoptimized pair
+totals 19,539,456 bytes (+28.3%); the executable-only tarballs are about
+7.34 MB (monolith) and 9.36 MB (pair). Raw pairs are in
+`.temp/split-amail-probe/samples.json` while retained. An independent
+sync-versus-async `Main` control found no clear timing effect; retaining
+daemon-only code at the frontend root was the material difference here.
 
 ## Local evidence
 
