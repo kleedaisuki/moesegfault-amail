@@ -1,11 +1,13 @@
+import { releaseVersion, candidateServiceNotice } from './releaseDownloads.mjs';
+
 /** The only publication states accepted by the static site build. */
 export type ReleaseState = 'candidate' | 'published';
 
 /** Candidate version matches current release coordinates without asserting publication. */
-export const candidateVersion = 'v0.4.0';
+export const candidateVersion = releaseVersion;
 
 /** Candidate documentation never asserts publication or public sending authority. */
-export const candidateServiceNotice = '这是 v0.4.0 staging 候选版本说明，尚未发布，不表示邮件服务或发送已开放。';
+export { candidateServiceNotice };
 
 /**
  * Resolve publication state at build time. Missing state is deliberately a

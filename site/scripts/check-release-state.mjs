@@ -1,25 +1,29 @@
 /** Verify every rendered route has the selected release state and its own links. */
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { lastRustReleaseUrl, releaseDownloads, releaseVersion, releaseTagUrl as tagUrl } from '../src/releaseDownloads.mjs';
+import { candidateServiceNotice as serviceNotice, lastRustReleaseUrl, releaseDownloads, releaseVersion, releaseTagUrl as tagUrl } from '../src/releaseDownloads.mjs';
 
 const releasesUrl = 'https://github.com/kleedaisuki/moesegfault-amail/releases';
-const serviceNotice = '这是 v0.4.0 staging 候选版本说明，尚未发布，不表示邮件服务或发送已开放。';
 const macOSNotice = /<aside\b[^>]*\bid="macos-download-compatibility"[^>]*>([\s\S]*?)<\/aside>/;
 const pages = [
-  { path: 'index', label: 'home', candidate: 'v0.4.0 尚未发布', published: 'v0.4.0 已发布' },
-  { path: 'manual/index', label: 'manual', candidate: 'v0.4.0 尚未开放下载', published: 'v0.4.0 已发布' },
-  { path: 'changelog/index', label: 'changelog', candidate: 'v0.4.0 仍在验收', published: 'v0.4.0 已正式发布' },
+  { path: 'index', label: 'home', candidate: `${releaseVersion} 尚未发布`, published: `${releaseVersion} 已发布` },
+  { path: 'manual/index', label: 'manual', candidate: `${releaseVersion} 尚未开放下载`, published: `${releaseVersion} 已发布` },
+  { path: 'changelog/index', label: 'changelog', candidate: `${releaseVersion} 仍在验收`, published: `${releaseVersion} 已正式发布` },
 ];
 
 /** Verify public release identity and the complete expected download inventory. */
 export function checkPublishedRelease(release) {
   if (release.tag_name !== releaseVersion || release.draft !== false || release.prerelease !== false ||
       !release.published_at || release.html_url !== tagUrl) {
-    throw new Error('Expected the nondraft, nonprerelease published v0.4.0 Release');
+    throw new Error(`Expected the nondraft, nonprerelease published ${releaseVersion} Release`);
+  }
+  const expected = new Set(releaseDownloads.map((asset) => asset.name));
+  if (!Array.isArray(release.assets) || release.assets.length !== expected.size ||
+      release.assets.some((asset) => !expected.has(asset.name))) {
+    throw new Error('Published Release asset inventory differs from the exact seven public assets');
   }
   for (const asset of releaseDownloads) {
-    const matching = release.assets?.filter((item) => item.name === asset.name) ?? [];
+    const matching = release.assets.filter((item) => item.name === asset.name);
     if (matching.length !== 1 || matching[0].browser_download_url !== asset.href || matching[0].size <= 0) {
       throw new Error(`Published Release asset is missing or invalid: ${asset.name}`);
     }
@@ -69,12 +73,12 @@ export function checkReleaseState(state, htmlByPath, headers) {
     if ((state === 'candidate') !== html.includes(serviceNotice)) {
       throw new Error(`${page.label}: incorrect candidate service-availability boundary`);
     }
-    // v0.4.0 is currently both the regular release and the fallback; require both anchors.
+    // A historical fallback is not the current release's publication evidence.
     if (state === 'published' && !hasHref(html.replace(macOSNotice, ''), tagUrl)) {
-      throw new Error(`${page.label}: exact v0.4.0 Release link is missing`);
+      throw new Error(`${page.label}: exact ${releaseVersion} Release link is missing`);
     }
     if (state === 'candidate' && hasHref(html, tagUrl)) {
-      throw new Error(`${page.label}: unpublished v0.4.0 Release link is present`);
+      throw new Error(`${page.label}: unpublished ${releaseVersion} Release link is present`);
     }
     for (const asset of releaseDownloads) {
       if (state === 'candidate' && hasHref(html, asset.href)) {
@@ -103,8 +107,11 @@ export function checkReleaseState(state, htmlByPath, headers) {
     throw new Error('Candidate pages cannot expose the published macOS fallback');
   }
   const changelog = htmlByPath['changelog/index'];
+  if (!changelog.includes(`id="${releaseVersion}"`) || !hasHref(changelog, `#${releaseVersion}`)) {
+    throw new Error(`Current ${releaseVersion} changelog entry and TOC must exist in both states`);
+  }
   if (!changelog.includes('id="v0.4.0"') || !hasHref(changelog, '#v0.4.0')) {
-    throw new Error('Current v0.4.0 changelog entry and TOC must exist in both states');
+    throw new Error('Historical v0.4.0 changelog entry and TOC must remain');
   }
   if (!changelog.includes('id="v0.1.0"') || !hasHref(changelog, '#v0.1.0')) {
     throw new Error('Historical v0.1.0 changelog entry and TOC must remain');
@@ -124,7 +131,7 @@ export function checkReleaseState(state, htmlByPath, headers) {
   if (!changelog.includes('id="v0.3.3"') || !hasHref(changelog, '#v0.3.3')) {
     throw new Error('Historical v0.3.3 changelog entry and TOC must remain');
   }
-  if (state === 'published' && /staging 候选|v0\.4\.0 尚未|候选记录日期/.test(changelog)) {
+  if (state === 'published' && (/staging 候选|候选记录日期/.test(changelog) || changelog.includes(`${releaseVersion} 尚未`))) {
     throw new Error('Published changelog must not retain current candidate claims');
   }
 }

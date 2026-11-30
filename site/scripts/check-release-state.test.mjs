@@ -3,27 +3,28 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { checkReleaseState, checkPublishedRelease } from './check-release-state.mjs';
-import { lastRustReleaseUrl, releaseDownloads, releaseTagUrl as tagUrl } from '../src/releaseDownloads.mjs';
+import { candidateServiceNotice as serviceNotice, lastRustReleaseUrl, releaseDownloads, releaseVersion, releaseTagUrl as tagUrl } from '../src/releaseDownloads.mjs';
 
 const releasesUrl = 'https://github.com/kleedaisuki/moesegfault-amail/releases';
-const serviceNotice = '这是 v0.4.0 staging 候选版本说明，尚未发布，不表示邮件服务或发送已开放。';
 const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
 const macosLink = '<a href="/manual/#macos-download-compatibility">macOS 版本要求</a>';
 const macosNotice = `<aside id="macos-download-compatibility">sw_vers -productVersion、macOS 12 或更新版本。SHA256SUMS。
   <a href="${lastRustReleaseUrl}">最后的 Rust 版 v0.4.0</a></aside>`;
 const claims = {
-  index: ['v0.4.0 尚未发布', 'v0.4.0 已发布'],
-  'manual/index': ['v0.4.0 尚未开放下载', 'v0.4.0 已发布'],
-  'changelog/index': ['v0.4.0 仍在验收', 'v0.4.0 已正式发布'],
+  index: [`${releaseVersion} 尚未发布`, `${releaseVersion} 已发布`],
+  'manual/index': [`${releaseVersion} 尚未开放下载`, `${releaseVersion} 已发布`],
+  'changelog/index': [`${releaseVersion} 仍在验收`, `${releaseVersion} 已正式发布`],
 };
 
 test('live release requires actual publication and all seven exact public assets', () => {
-  const release = { tag_name: 'v0.4.0', draft: false, prerelease: false,
+  const release = { tag_name: releaseVersion, draft: false, prerelease: false,
     published_at: '2026-10-03T00:00:00Z', html_url: tagUrl,
     assets: releaseDownloads.map((asset) => ({ name: asset.name, browser_download_url: asset.href, size: 1 })) };
   assert.doesNotThrow(() => checkPublishedRelease(release));
   for (const change of [{ draft: true }, { prerelease: true }, { published_at: null },
-    { tag_name: 'v0.1.0' }, { assets: release.assets.slice(1) }]) {
+    { tag_name: 'v0.1.0' }, { assets: release.assets.slice(1) },
+    { assets: [...release.assets, { name: 'unexpected.zip', browser_download_url: 'https://example.org', size: 1 }] },
+    { assets: [release.assets[0], ...release.assets.slice(0, -1)] }]) {
     assert.throws(() => checkPublishedRelease({ ...release, ...change }));
   }
 });
@@ -35,7 +36,7 @@ function fixture(state) {
     `<a href="/manual/">Manual</a><a href="/changelog/">Changelog</a>
      ${path === 'manual/index' ? '<nav aria-label="用户手册目录"></nav>' : ''}
      ${path === 'changelog/index' ? '<nav aria-label="更新日志目录"></nav>' : ''}
-     ${path === 'changelog/index' ? '<h2 id="v0.4.0">v0.4.0</h2><a href="#v0.4.0">v0.4.0</a><h2 id="v0.3.3">v0.3.3</h2><a href="#v0.3.3">v0.3.3</a><h2 id="v0.3.2">v0.3.2</h2><a href="#v0.3.2">v0.3.2</a><h2 id="v0.3.1">v0.3.1</h2><a href="#v0.3.1">v0.3.1</a><h2 id="v0.3.0">v0.3.0</h2><a href="#v0.3.0">v0.3.0</a><h2 id="v0.2.0">v0.2.0</h2><a href="#v0.2.0">v0.2.0</a><h2 id="v0.1.0">v0.1.0</h2><a href="#v0.1.0">v0.1.0</a>' : ''}
+     ${path === 'changelog/index' ? `<h2 id="${releaseVersion}">${releaseVersion}</h2><a href="#${releaseVersion}">${releaseVersion}</a><h2 id="v0.4.0">v0.4.0</h2><a href="#v0.4.0">v0.4.0</a><h2 id="v0.3.3">v0.3.3</h2><a href="#v0.3.3">v0.3.3</a><h2 id="v0.3.2">v0.3.2</h2><a href="#v0.3.2">v0.3.2</a><h2 id="v0.3.1">v0.3.1</h2><a href="#v0.3.1">v0.3.1</a><h2 id="v0.3.0">v0.3.0</h2><a href="#v0.3.0">v0.3.0</a><h2 id="v0.2.0">v0.2.0</h2><a href="#v0.2.0">v0.2.0</a><h2 id="v0.1.0">v0.1.0</h2><a href="#v0.1.0">v0.1.0</a>` : ''}
      <p>${state === 'candidate' ? candidate : published}</p>
      ${state === 'candidate' ? `<p>${serviceNotice}</p>` : ''}
      ${state === 'published' && path === 'index' ? macosLink : ''}
@@ -61,10 +62,10 @@ for (const state of ['candidate', 'published']) {
       const pages = fixture(state);
       if (state === 'published') {
         pages[path] = pages[path].replace(`href="${tagUrl}">Release`, `href="${tagUrl}-wrong">Release`);
-        assert.throws(() => checkReleaseState(state, pages, headers), /exact v0.4.0 Release link/);
+        assert.throws(() => checkReleaseState(state, pages, headers), /exact .* Release link/);
       } else if (path === 'index') {
         pages[path] += `<a href="${tagUrl}">premature</a>`;
-        assert.throws(() => checkReleaseState(state, pages, headers), /unpublished v0.4.0 Release link/);
+        assert.throws(() => checkReleaseState(state, pages, headers), /unpublished .* Release link/);
       } else {
         pages[path] = pages[path].replace(`href="${releasesUrl}"`, `href="${releasesUrl}/wrong"`);
         assert.throws(() => checkReleaseState(state, pages, headers), /generic candidate Releases link/);
@@ -84,7 +85,7 @@ for (const state of ['candidate', 'published']) {
 
 test('current and historical changelog records and TOCs are required in both states', () => {
   for (const state of ['candidate', 'published']) {
-    for (const version of ['v0.4.0', 'v0.3.3', 'v0.3.2', 'v0.3.1', 'v0.3.0', 'v0.2.0', 'v0.1.0']) {
+    for (const version of [releaseVersion, 'v0.4.0', 'v0.3.3', 'v0.3.2', 'v0.3.1', 'v0.3.0', 'v0.2.0', 'v0.1.0']) {
       for (const marker of [`id="${version}"`, `href="#${version}"`]) {
         const pages = fixture(state);
         pages['changelog/index'] = pages['changelog/index'].replace(marker, 'removed');
@@ -157,4 +158,11 @@ test('candidate pages never expose not-yet-published asset links', () => {
       assert.throws(() => checkReleaseState('candidate', pages, headers), /unpublished asset download/);
     }
   }
+});
+
+test('current coordinates differ from the immutable Rust fallback', () => {
+  const metadata = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(releaseVersion, `v${metadata.version}`);
+  assert.equal(lastRustReleaseUrl, 'https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0');
+  assert.notEqual(tagUrl, lastRustReleaseUrl);
 });

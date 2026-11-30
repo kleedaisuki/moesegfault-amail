@@ -240,7 +240,7 @@ try {
           }
         }
         if (route === '/changelog/') {
-          for (const version of [releaseVersion, 'v0.3.3', 'v0.3.2', 'v0.3.1', 'v0.3.0', 'v0.2.0', 'v0.1.0']) {
+          for (const version of [releaseVersion, 'v0.4.0', 'v0.3.3', 'v0.3.2', 'v0.3.1', 'v0.3.0', 'v0.2.0', 'v0.1.0']) {
             assert.equal(await page.locator(`h2[id="${version}"]`).count(), 1,
               `changelog entry missing: ${version}`);
             assert.equal(await page.locator(`.toc a[href="#${version}"]`).count(), 1,

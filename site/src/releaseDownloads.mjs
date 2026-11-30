@@ -1,5 +1,9 @@
+import metadata from '../package.json' with { type: 'json' };
+
 /** Current release coordinates; published links require the gated published build. */
-export const releaseVersion = 'v0.4.0';
+export const releaseNumber = metadata.version;
+export const releaseVersion = `v${releaseNumber}`;
+export const candidateServiceNotice = `这是 ${releaseVersion} staging 候选版本说明，尚未发布，不表示邮件服务或发送已开放。`;
 export const releaseTagUrl = `https://github.com/kleedaisuki/moesegfault-amail/releases/tag/${releaseVersion}`;
 export const lastRustReleaseUrl = 'https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0';
 
