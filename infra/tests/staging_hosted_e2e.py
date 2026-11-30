@@ -227,6 +227,19 @@ def execute() -> None:
     """Exercise native staging login and the two-message mail journey."""
 
     username, password = validate_environment()
+    source = selected_binary()
+    rewrite_digest = os.environ.get("AMAIL_REWRITE_INBOUND_SHA256", "")
+    if rewrite_digest:
+        if (not re.fullmatch(r"[a-f0-9]{64}", rewrite_digest)
+                or not re.fullmatch(r"[0-9]+", os.environ.get("GITHUB_RUN_ID", ""))
+                or os.environ.get("GITHUB_REF") not in {"refs/heads/codex/runtime-rewrite", "refs/heads/main"}
+                or any(os.environ.get(name) for name in (
+                    "AMAIL_STAGING_CANARY_CONFIRM", "AMAIL_STAGING_BILLING_CONFIRM", "AMAIL_STAGING_SEMANTIC_CONFIRM",
+                ))):
+            raise HostedProbeError("rewrite_inbound_scope_invalid")
+        with source.open("rb") as stream:
+            if not hmac.compare_digest(hashlib.file_digest(stream, "sha256").hexdigest(), rewrite_digest):
+                raise HostedProbeError("rewrite_inbound_binary_digest_mismatch")
     nonce = recoverable_run_nonce(password)
     if TEMP != ROOT / ".temp":
         raise HostedProbeError("repo_temp_redirected")
@@ -241,7 +254,7 @@ def execute() -> None:
         from staging_identity_cdp import ProbeError, native_login, store_credential
         import staging_mail_e2e
 
-        shutil.copy2(selected_binary(), binary)
+        shutil.copy2(source, binary)
         try:
             store_credential(run_dir, username, password)
             native_login(run_dir, binary)
@@ -313,7 +326,7 @@ def execute() -> None:
         primary = error
     finally:
         try:
-            cleanup = cleanup_run(run_dir, binary, release_user=(
+            cleanup = cleanup_run(run_dir, binary, release_user=bool(rewrite_digest) or (
                 os.environ.get("GITHUB_REF") in {"refs/heads/codex/v0.3.0-multitenant",
                     "refs/heads/codex/v0.3.1-semantic-consent"}))
         except Exception:
@@ -321,6 +334,15 @@ def execute() -> None:
     failure = acceptance_failure(primary, cleanup)
     if failure is not None:
         raise failure
+    if rewrite_digest:
+        evidence = TEMP / "ci/rewrite/staging-journey/acceptance.json"
+        evidence.parent.mkdir(parents=True, exist_ok=True)
+        evidence.write_text(json.dumps({
+            "schema": "amail-rewrite-staging-inbound/v1",
+            "run_id": os.environ["GITHUB_RUN_ID"],
+            "binary_sha256": rewrite_digest,
+            "outcome": "native_pkce_smtp_zip_search_delete_and_cleanup_verified",
+        }, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def main() -> int:

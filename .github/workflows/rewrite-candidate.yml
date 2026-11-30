@@ -363,7 +363,8 @@ jobs:
       ((needs.staging.result == 'success' &&
         ((inputs.staging == 'replace' && needs.native.result == 'success' && needs.cloudflare.result == 'success') ||
          inputs.staging == 'resume')) ||
-       (inputs.staging == 'witness' && inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_MAIL_46447704811' &&
+       (inputs.staging == 'witness' &&
+        contains(fromJSON('["WITNESS_AMAIL_TYPESCRIPT_MAIL_46447704811","WITNESS_AMAIL_TYPESCRIPT_INBOUND_46447704811"]'), inputs.confirm) &&
         github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
         (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main')))
     runs-on: windows-latest
@@ -384,8 +385,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_INBOUND_46447704811' && '3.14' || '3.12' }}
       - uses: actions/setup-node@v4
+        if: inputs.confirm != 'WITNESS_AMAIL_TYPESCRIPT_INBOUND_46447704811'
         with:
           node-version: '24'
       - uses: actions/download-artifact@v4
@@ -453,7 +455,7 @@ jobs:
           github-token: ${{ github.token }}
           path: .temp/ci/rewrite/witness/
           merge-multiple: true
-      - name: Install the exact Windows package and browser fixture
+      - name: Install the exact Windows package
         shell: bash
         run: |
           version=0.4.0
@@ -462,11 +464,19 @@ jobs:
             read -r version native <<< "$selected"
             test "$native" = true
           fi
-          python infra/rewrite/native_artifact.py install win-x64 "$version" .temp/ci/rewrite/installation .temp/ci/rewrite/installed-windows
+          python infra/rewrite/native_artifact.py install win-x64 "$version" .temp/ci/rewrite/installation .temp/staging-cli
+      - name: Install the browser fixture
+        if: inputs.confirm != 'WITNESS_AMAIL_TYPESCRIPT_INBOUND_46447704811'
+        shell: bash
+        run: |
           tools=.temp/ci/rewrite/browser
           npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --package-lock=false playwright@1.51.1
           node "$tools/node_modules/playwright/cli.js" install chromium
+      - name: Install the real SMTP journey's CDP and DPAPI adapters
+        if: inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_INBOUND_46447704811'
+        run: python -m pip install pywin32==312 websocket-client==1.9.2
       - name: Require checked Mail versions before the real-user journey
+        id: mail-before
         shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -480,15 +490,30 @@ jobs:
             *) exit 2 ;;
           esac
       - name: Exercise real staging Identity and subscription navigation without authorization to spend
+        if: inputs.confirm != 'WITNESS_AMAIL_TYPESCRIPT_INBOUND_46447704811'
         shell: bash
         env:
           STAGING_E2E_USERNAME: ${{ secrets.STAGING_E2E_USERNAME }}
           STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
         run: |
-          node scripts/staging_device_journey.mjs --binary .temp/ci/rewrite/installed-windows/amail.exe \
+          node scripts/staging_device_journey.mjs --binary .temp/staging-cli/amail.exe \
             --browser-module .temp/ci/rewrite/browser/node_modules/playwright/index.mjs \
             --output .temp/ci/rewrite/staging-journey
+      - name: Receive two real staging SMTP messages and verify the native mailbox journey
+        if: inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_INBOUND_46447704811'
+        env:
+          AMAIL_STAGING_E2E_CONFIRM: RUN_STAGING_E2E
+          AMAIL_STAGING_TEST_BINARY: ${{ github.workspace }}/.temp/staging-cli/amail.exe
+          AMAIL_REWRITE_INBOUND_SHA256: b2342029fd02d56b99ef2cd2fb3bd7649f4764fe25186901aef47f9a43cd39af
+          STAGING_E2E_USERNAME: ${{ secrets.STAGING_E2E_USERNAME }}
+          STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_EMAIL_ROUTING_TOKEN: ${{ secrets.CF_EMAIL_ROUTING_TOKEN }}
+          CLOUDFLARE_ZONE_ID: 6edff81c6ed02f412e70868076411a5e
+        run: python infra/tests/staging_hosted_e2e.py
       - name: Require that the same versions served the whole journey
+        if: always() && !cancelled() && steps.mail-before.outcome == 'success'
         shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -503,7 +528,7 @@ jobs:
           esac
       - uses: actions/upload-artifact@v4
         with:
-          name: amail-native-aot-staging-acceptance-${{ github.sha }}
+          name: amail-native-aot-staging-${{ inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_INBOUND_46447704811' && 'inbound' || 'acceptance' }}-${{ github.sha }}
           path: .temp/ci/rewrite/staging-journey/acceptance.json
           if-no-files-found: error
           retention-days: 14
