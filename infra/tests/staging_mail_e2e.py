@@ -52,6 +52,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TEMP = (ROOT / ".temp").resolve()
 API = "https://api.cloudflare.com/client/v4"
 DOMAIN = "mail-staging.moesegfault.dev"
+TEMPORARY_DOMAIN = "tmpaddr-staging.moesegfault.dev"
 INGRESS = "amail-inbound-staging"
 ACCOUNT_DB = "74f35f95-42ce-482c-86e6-dffbdd35cbbe"
 ISSUER = "https://identity-staging.moesegfault.dev"
@@ -160,7 +161,8 @@ def cli_env(home: Path, realm: AcceptanceRealm = STAGING) -> dict[str, str]:
 
 SAFE_API_CODES = frozenset({
     "routing_unavailable", "capacity_exhausted", "address_unavailable",
-    "address_limit", "address_provision_unknown", "address_state_changed",
+    "address_limit", "tmpaddr_limit", "tmpaddr_unconfigured", "profile_session_required",
+    "address_provision_unknown", "address_state_changed",
     "address_deleting", "address_retired", "not_found", "service_unavailable", "send_held",
     "semantic_index_incomplete", "http_error", "unauthorized", "invalid_json",
     "semantic_index_corrupt", "semantic_unavailable", "semantic_quota", "semantic_disabled",
@@ -633,7 +635,10 @@ def capture_snapshot(zone: str, route_token: str, account: str, api_token: str, 
         return "unverified", "unverified"
 
 
-def assert_address_creation_preflight(owned: list[dict], rules: list[dict], address: str, realm: AcceptanceRealm = STAGING) -> None:
+def assert_address_creation_preflight(
+    owned: list[dict], rules: list[dict], address: str, realm: AcceptanceRealm = STAGING, *,
+    temporary: bool = False,
+) -> None:
     """Fail before mutation if the owned alias or provider domain is already full.
 
     The compact CLI intentionally emits address rows, not the API's D1-wide
@@ -651,7 +656,9 @@ def assert_address_creation_preflight(owned: list[dict], rules: list[dict], addr
         check(normalized not in seen, "address_preflight_shape")
         seen.add(normalized)
     check(address.lower() not in seen, "address_preflight_candidate_owned")
-    check(len(seen) < ACCOUNT_ADDRESS_LIMIT, "address_preflight_account_full")
+    domain = TEMPORARY_DOMAIN if temporary else realm.domain
+    count = sum(candidate.endswith("@" + domain) for candidate in seen) if temporary else len(seen)
+    check(count < ACCOUNT_ADDRESS_LIMIT, "address_preflight_account_full")
 
     domain_rules = 0
     for rule in rules:
@@ -665,7 +672,7 @@ def assert_address_creation_preflight(owned: list[dict], rules: list[dict], addr
             matcher.get("type") == "literal"
             and matcher.get("field") == "to"
             and isinstance(matcher.get("value"), str)
-            and matcher["value"].lower().endswith("@" + realm.domain)
+            and matcher["value"].lower().endswith("@" + domain)
             for matcher in matchers
         ):
             domain_rules += 1
@@ -1257,7 +1264,7 @@ def semantic_journey(binary: Path, env: dict[str, str], address: str,
         raise failure
 
 
-def main() -> int:
+def main(*, temporary: bool = False) -> int:
     """Run after native login, then retire only the run-owned alias. / 登录后执行并只清理本次别名。"""
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1285,11 +1292,11 @@ def main() -> int:
     # reconciliation, without publishing the address; local probes stay random.
     # 托管运行崩溃后须有受保护密码及运行编号才能重建别名；本地仍默认随机。
     nonce = run_nonce()
-    address = f"e2e-{nonce}@{DOMAIN}"
+    address = f"e2e-{nonce}@{TEMPORARY_DOMAIN if temporary else DOMAIN}"
     part = f"e2e-{nonce}"
     progressive_surfaces(binary, env)
     owned = amail(binary, env, "address", "list", failure="address_preflight_failed")
-    assert_address_creation_preflight(owned, cf_rules(zone, routing_token), address)
+    assert_address_creation_preflight(owned, cf_rules(zone, routing_token), address, temporary=temporary)
     creation_attempted = False
     primary_error: ProbeFailure | None = None
     cleanup_error: ProbeFailure | None = None
@@ -1299,7 +1306,8 @@ def main() -> int:
     delivery_confirmed = False
     try:
         creation_attempted = True
-        result = amail(binary, env, "address", "add", part, failure="address_register_failed")
+        result = amail(binary, env, "address", "add", part, *(("--tmp",) if temporary else ()),
+                       failure="address_register_failed")
         route_state, row_state = capture_snapshot(zone, routing_token, account, api_token, address)
         snapshot_taken = True
         check(route_state != "unverified" and row_state != "unverified", "address_snapshot_unverified")
@@ -1311,6 +1319,13 @@ def main() -> int:
             owned = amail(binary, env, "address", "list", failure="address_readback_failed")
             matching = [r for r in owned if r.get("address") == address]
             if len(matching) == 1 and matching[0].get("state") == "active":
+                if temporary:
+                    generation = matching[0].get("generation")
+                    expires = matching[0].get("expires_at")
+                    check(matching[0].get("kind") == "tmpaddr" and isinstance(generation, str)
+                          and re.fullmatch(r"[a-f0-9-]{36}", generation) is not None
+                          and type(expires) is int and 0 < expires - int(time.time() * 1000) <= 21_600_000,
+                          "temporary_address_generation_or_expiry_invalid")
                 break
             time.sleep(3)
         else:

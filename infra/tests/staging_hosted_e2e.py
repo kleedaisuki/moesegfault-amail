@@ -288,7 +288,7 @@ def execute() -> None:
                 "--home", str(home), "--amail", str(binary),
             ]
             try:
-                outcome = staging_mail_e2e.main()
+                outcome = staging_mail_e2e.main(temporary=bool(rewrite_digest))
             except staging_mail_e2e.ProbeFailure as error:
                 raise HostedProbeError(f"mail_{safe_stage_code(error)}") from None
             if outcome != 0:
@@ -341,6 +341,7 @@ def execute() -> None:
             "schema": "amail-rewrite-staging-inbound/v1",
             "run_id": os.environ["GITHUB_RUN_ID"],
             "binary_sha256": rewrite_digest,
+            "mailbox_kind": "tmpaddr",
             "outcome": "native_pkce_smtp_zip_search_delete_and_cleanup_verified",
         }, sort_keys=True) + "\n", encoding="utf-8")
 
