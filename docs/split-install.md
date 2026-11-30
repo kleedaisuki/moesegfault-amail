@@ -5,11 +5,23 @@ command-line client, while `amaild` owns local state and background work.
 Install and upgrade both from one versioned archive. The standalone layout
 remains available for existing one-file installations and scripts.
 
-For a public installation, take the platform's `-split-` archive and
-`SHA256SUMS` from the same tagged GitHub Release. If explicitly testing an
-unpublished preview instead, take both files and `PREVIEW-PROVENANCE.json`
-from the same preview artifact and use the version recorded there, not the
-source-tree version. This procedure only changes the local executable selection.
+Take the platform's `-split-` archive and `SHA256SUMS` from the **same
+release or workflow artifact**:
+
+- **Published release:** use the assets of one tagged GitHub Release.
+- **Unpublished release rehearsal:** use `release-bundle-<tag>` from a
+  successful run linked in the [validation ledger](validation.md).
+  Sign in to GitHub and download it from the run's **Artifacts** section, or
+  [download the named artifact with GitHub CLI](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
+  Unpack that outer download, but leave the platform archive intact for
+  checksum verification. The rehearsal records its evidence on the run;
+  it does not put `PREVIEW-PROVENANCE.json` in the bundle.
+- **Separate staging or reviewed-archive preview:** keep
+  `PREVIEW-PROVENANCE.json` if included in the bundle, or use the separate
+  `REVIEWED-PROVENANCE.json` from the same run if it was a reviewed replay.
+
+Use the version in the downloaded archive name, not the source-tree
+version. This procedure only changes the local executable selection.
 
 The pair is installed in a new directory under `$HOME/.amail/releases`.
 Existing executables and `AMAIL_HOME` are unchanged. The examples select the
@@ -27,7 +39,7 @@ older systems and use a side-by-side trial on macOS 12–14.
 ## Bash: Linux or macOS
 
 Open **Bash** in the download directory and replace `archive=` with the exact
-archive filename from the preview. Targets are
+archive filename. Targets are
 `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
 `x86_64-apple-darwin`, or `aarch64-apple-darwin`.
 

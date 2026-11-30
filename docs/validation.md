@@ -683,6 +683,17 @@ cleanup. The three executable hashes match the final checksummed preview.
 Public Release, production and public site jobs were skipped. This does not
 add runtime evidence for macOS 12–14.
 
+The split installation guide now distinguishes this same-run
+`release-bundle-v0.4.1` from the other preview formats: the rehearsal bundle
+contains the archives and checksum list, with device receipts on the Actions
+run rather than `PREVIEW-PROVENANCE.json` in the bundle. A fresh download of
+the eleven checked archives was used to run the unchanged Bash instructions
+on Linux x64 with an active published-Rust predecessor. The new daemon
+started beside the installed CLI, the same Profile survived the switch and
+rollback, and the old executable and `AMAIL_HOME` stayed unchanged. A missing
+or incorrect digest preserved the old daemon PID and PATH. The same run's
+Windows installer tests passed on the unchanged PowerShell snippets.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)
