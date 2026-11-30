@@ -202,6 +202,39 @@ experimental change was kept. Retain native Unicode behavior and the current
 linkage instead of trading portability for syscall counts. Raw timings, where
 retained, are in `.temp/rewrite-perf-current/paired-native-abi.json`.
 
+### Follow-up: process floor, one-pass framing, and code size
+
+On the Debian 13 x64 host, a .NET 10.0.404 Native AOT process that does
+nothing took a median 4.71 ms over 90 rotating launches; one that only
+configures the same UTF-8 console and prints the version line took 5.03 ms.
+The published Rust `--version` took 4.69 ms and a local C# rebuild took
+12.19 ms. The managed runtime floor alone does not explain the application
+gap. Against an absent daemon, the same C# build took 18.97 ms, or 17.61 ms
+with an [explicit ICU version override](https://learn.microsoft.com/en-us/dotnet/core/extensions/globalization-icu)
+to this host's installed ICU 76. That override reduced `openat` calls from
+124 to 54; it does not establish a portable optimization.
+
+Two separate paired tests used new client processes, captured stdout/stderr,
+isolated homes with TOML configuration, and warmed resident daemons where
+indicated. Values are median wall milliseconds; compare within each row.
+
+| Experiment | Samples per command and build | Resident `daemon status`, before → after | Absent `daemon status`, before → after | Resident `config`, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Encode the typed v1 operation and envelope in one JSON pass | 75 | 20.85 → 21.61 | 17.64 → 18.61 | 36.59 → 35.88 |
+| [.NET size optimization](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/optimizing) | 100 | 24.27 → 23.85 | 19.33 → 19.26 | 35.15 → 35.20 |
+
+The one-pass build passed the existing Rust/C# daemon handoff, profile, ZIP,
+and byte-path journey. It did not improve the measured common commands enough
+to change framing. The size build shrank the stripped executable from
+15,230,544 to 14,813,968 bytes (2.7%) without useful latency improvement.
+Whole-image size is not a startup working-set metric; research on
+[profile-guided startup layout](https://www.dag.inf.usi.ch/wp-content/uploads/cgo25.pdf)
+measures touched pages rather than the total size. The exact shipped Linux
+artifact was independently included in the framing comparison: its resident
+`daemon status` median was 21.10 ms versus 5.64 ms for published Rust.
+Neither experimental change is retained. Local scripts and raw samples are
+under `.temp/front-perf/` while retained.
+
 ### Hosted binary compatibility boundary
 
 The four Unix artifacts from [candidate run 46441166660](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46441166660)
@@ -223,16 +256,37 @@ without running the resulting runtime on the claimed older systems. See the
 [.NET supported OS matrix](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md).
 
 The pinned Native AOT 10.0.15 runtime's macOS object archives themselves carry
-the 12.0 deployment target. The SDK's
+the 12.0 deployment target on both architectures, including the bootstrapper,
+workstation GC, System.Native, and the Apple security and cryptography shims.
+The [runtime build](https://github.com/dotnet/runtime/blob/v10.0.15/eng/native/configurecompiler.cmake#L733-L741)
+sets the floor before building those objects. The SDK's
 [`AppleMinOSVersion`](https://github.com/dotnet/runtime/blob/v10.0.15/src/coreclr/nativeaot/BuildIntegration/Microsoft.NETCore.Native.Unix.targets#L100-L104)
 sets the application's compiler target, not the target used to build those
 archives. The Intel executable also strongly links `CryptoKit.framework`,
 introduced with Catalina (10.15); lowering the Mach-O marker cannot make it
 load on 10.12. See [Apple's CryptoKit introduction](https://developer.apple.com/videos/play/wwdc2019/709/).
-An arm64 port to Big Sur remains unverified; it needs a toolchain/runtime with
-that deployment target and a real same-home upgrade test on macOS 11, including
-TLS/OIDC, credentials, SQLite, and daemon IPC. Keep the old release available
-for those systems rather than labeling it as a C# artifact.
+
+The exact [current preview](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46462642738/artifacts/15398747331)
+gave a more promising result for Big Sur: all 533 arm64 and 537 x86-64 strong
+Mach-O imports reported by `llvm-nm --undefined-only -m` matched their
+architecture's [macOS 11.0 SDK text stubs](https://github.com/phracker/MacOSX-SDKs/tree/master/MacOSX11.0.sdk),
+including library and symbol re-exports. This checks the static linker surface,
+not availability of dynamically looked-up APIs, Objective-C methods, runtime
+behavior, or compatibility with each Big Sur point release. Earlier .NET 8
+Native AOT libraries used [11.0 for arm64 and 10.15 for Intel](https://github.com/dotnet/runtime/blob/v8.0.28/eng/native/configurecompiler.cmake#L682-L690);
+that toolchain is [out of support](https://learn.microsoft.com/en-us/dotnet/core/install/macos#supported-versions)
+and cannot restore 10.12.
+
+For a Big Sur port, the next discriminating experiment is to rebuild the
+pinned .NET 10 Native AOT runtime and native shims with an 11.0 target, then
+link the app using the [runtime developer workflow](https://github.com/dotnet/runtime/blob/v10.0.15/docs/workflow/building/coreclr/nativeaot.md)
+and exercise the same-home upgrade on a real macOS 11 host: TLS/OIDC,
+credentials, SQLite, daemon IPC, and rollback. GitHub's
+[current hosted runners](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job#standard-github-hosted-runners-for-public-repositories)
+start at macOS 15 on both architectures; the repository had no self-hosted
+runners as of November 30, 2026. Keep the old release available for pre-12
+systems rather than labeling either a relink-only binary or the Rust release
+as a compatible C# artifact.
 
 ### Unix path byte compatibility
 
