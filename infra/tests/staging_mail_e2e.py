@@ -748,6 +748,26 @@ def make_mail(address: str, nonce: str, rich: bool, realm: AcceptanceRealm = STA
     }
 
 
+def legacy_mime_fixture(oracle: dict, address: str) -> None:
+    """Exercise archived Rust header values on the reply fixture, without changing its envelope."""
+    oracle["subject"] = "=?utf-8?Q?notes?=" + oracle["subject"]
+    oracle["legacy_mime_to"] = f'Stage team: "family, operations"@example.invalid, <{address}>;'
+
+
+def smtp_fixture_bytes(message: EmailMessage, oracle: dict) -> bytes:
+    payload = message.as_bytes()
+    if "legacy_mime_to" not in oracle:
+        return payload
+    fields, separator, body = payload.partition(b"\n\n")
+    check(bool(separator), "smtp_legacy_header_boundary")
+    for name, value in (("Subject", oracle["subject"]), ("To", oracle["legacy_mime_to"])):
+        replacement = f"{name}: {value}".encode("ascii")
+        check(b"\r" not in replacement and b"\n" not in replacement, "smtp_legacy_header_shape")
+        fields, changed = re.subn(rb"(?m)^" + name.encode("ascii") + rb": [^\n]*$", lambda _: replacement, fields)
+        check(changed == 1, "smtp_legacy_header_missing")
+    return fields + separator + body
+
+
 RECEIPT = re.compile(
     rb"2\.0\.0 Ok (<[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,128}@[A-Za-z0-9.-]{1,120}>)"
 )
@@ -820,7 +840,7 @@ def smtp_send_receipts(token: str, address: str,
                 check(code == 250, "smtp_sender_refused")
                 code, _ = smtp.rcpt(address)
                 check(code in (250, 251), "smtp_recipient_refused")
-                code, reply = smtp.data(message.as_bytes())
+                code, reply = smtp.data(smtp_fixture_bytes(message, oracle))
                 check(code == 250 and isinstance(reply, bytes), "smtp_submission_failed")
                 oracle["provider_message_id"] = provider_receipt(reply)
     except ProbeFailure:
@@ -1264,7 +1284,7 @@ def semantic_journey(binary: Path, env: dict[str, str], address: str,
         raise failure
 
 
-def main(*, temporary: bool = False) -> int:
+def main(*, temporary: bool = False, legacy_mime: bool = False) -> int:
     """Run after native login, then retire only the run-owned alias. / 登录后执行并只清理本次别名。"""
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1273,6 +1293,7 @@ def main(*, temporary: bool = False) -> int:
     parser.add_argument("--amail", required=True)
     args = parser.parse_args()
     check(args.confirm_staging, "staging_confirmation_required")
+    check(not legacy_mime or temporary, "staging_legacy_mime_requires_temporary_alias")
     home, binary = inside_temp(args.home), inside_temp(args.amail)
     check(binary.is_file() and home.is_dir(), "cli_binary_or_home_missing")
     zone = os.environ.get("CLOUDFLARE_ZONE_ID", "")
@@ -1338,6 +1359,8 @@ def main(*, temporary: bool = False) -> int:
         assert_route(zone, routing_token, address, True)
         rich, rich_oracle = make_mail(address, nonce, True)
         distractor, distractor_oracle = make_mail(address, nonce, False)
+        if legacy_mime:
+            legacy_mime_fixture(distractor_oracle, address)
         mail_oracles = {rich_oracle["subject"]: rich_oracle,
                         distractor_oracle["subject"]: distractor_oracle}
         smtp_attempted = True
@@ -1370,6 +1393,8 @@ def main(*, temporary: bool = False) -> int:
             unpacked = Path(directory) / "unpacked"
             safe_zip(binary, env, distractor_id, archive, unpacked)
             verify_archive(unpacked, distractor_oracle, address, distractor_id, other_detail[0])
+        if legacy_mime:
+            print("legacy_mime_reply_headers_verified")
         print("smtp_to_zip_verified")
 
         for key, value in (("in_reply_to", rich_oracle["provider_message_id"]),

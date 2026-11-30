@@ -61,6 +61,23 @@ class ProbeContractTests(unittest.TestCase):
             self.assertEqual(smtp.data.call_count, 1)
         self.assertNotIn("In-Reply-To", fixtures[1][0])
 
+    def test_legacy_mime_fixture_changes_wire_headers_not_envelope_or_body(self) -> None:
+        address = "owned@" + probe.TEMPORARY_DOMAIN
+        message, oracle = probe.make_mail(address, "a" * 16, False)
+        original = message.as_bytes()
+        probe.legacy_mime_fixture(oracle, address)
+        with patch.object(probe.smtplib, "SMTP_SSL") as transport:
+            smtp = transport.return_value.__enter__.return_value
+            smtp.mail.return_value = (250, b"ok")
+            smtp.rcpt.return_value = (250, b"ok")
+            smtp.data.return_value = (250, b"2.0.0 Ok <fixture@example.org>")
+            probe.smtp_send_receipts("private", address, [(message, oracle)])
+        smtp.rcpt.assert_called_once_with(address)
+        (payload,) = smtp.data.call_args.args
+        self.assertIn(b"Subject: =?utf-8?Q?notes?=AMAIL-E2E-aaaaaaaaaaaaaaaa-Distractor\n", payload)
+        self.assertIn(f'To: Stage team: "family, operations"@example.invalid, <{address}>;\n'.encode(), payload)
+        self.assertEqual(payload.partition(b"\n\n")[2], original.partition(b"\n\n")[2])
+
     def test_missing_send_intent_requires_stop(self):
         """The probe accepts native empty events but rejects resend-like recovery."""
         topics = ["send", "events", "search", "machine"]

@@ -204,6 +204,18 @@ def identifier(index: int) -> str:
     return f"00000000-0000-0000-0000-{index:012d}"
 
 
+class WitnessCoordinateTests(unittest.TestCase):
+    def test_current_alias_and_exact_run_select_the_same_handoff(self) -> None:
+        base = "WITNESS_AMAIL_TYPESCRIPT_INBOUND"
+        run = staging.WITNESS_PRODUCER["run_id"]
+        current = staging.witness_coordinates(base)
+        self.assertEqual(current, staging.witness_coordinates(f"{base}_{run}"))
+        self.assertEqual((current["run"], current["source"]),
+                         (run, staging.WITNESS_PRODUCER["source_sha"]))
+        with self.assertRaisesRegex(staging.StageError, "current_artifact"):
+            staging.witness_coordinates(f"{base}_1")
+
+
 class RecoveryProvider:
     token = "synthetic"
 

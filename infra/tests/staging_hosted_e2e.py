@@ -231,8 +231,11 @@ def execute() -> None:
     source = selected_binary()
     inbound_digest = os.environ.get("AMAIL_REWRITE_INBOUND_SHA256", "")
     outbound_digest = os.environ.get("AMAIL_REWRITE_OUTBOUND_SHA256", "")
+    legacy_mime = os.environ.get("AMAIL_REWRITE_LEGACY_MIME_CASE") == "1"
     send_confirmation = os.environ.get("AMAIL_STAGING_CANARY_CONFIRM", "")
     rewrite_digest = inbound_digest or outbound_digest
+    if legacy_mime and not inbound_digest:
+        raise HostedProbeError("rewrite_legacy_mime_requires_inbound")
     if outbound_digest and (
         inbound_digest or send_confirmation != REWRITE_SEND_CONFIRMATION
         or os.environ.get("GITHUB_REF") != "refs/heads/codex/runtime-rewrite"
@@ -304,7 +307,7 @@ def execute() -> None:
                     "--home", str(home), "--amail", str(binary),
                 ]
                 try:
-                    outcome = staging_mail_e2e.main(temporary=bool(inbound_digest))
+                    outcome = staging_mail_e2e.main(temporary=bool(inbound_digest), legacy_mime=legacy_mime)
                 except staging_mail_e2e.ProbeFailure as error:
                     raise HostedProbeError(f"mail_{safe_stage_code(error)}") from None
                 if outcome != 0:
@@ -353,14 +356,17 @@ def execute() -> None:
     if rewrite_digest:
         evidence = TEMP / "ci/rewrite/staging-journey/acceptance.json"
         evidence.parent.mkdir(parents=True, exist_ok=True)
-        evidence.write_text(json.dumps({
+        receipt = {
             "schema": "amail-rewrite-staging-outbound/v1" if outbound_digest else "amail-rewrite-staging-inbound/v1",
             "run_id": os.environ["GITHUB_RUN_ID"],
             "binary_sha256": rewrite_digest,
             "mailbox_kind": "managed_permanent" if outbound_digest else "tmpaddr",
             "outcome": ("native_pkce_one_provider_acceptance_idempotent_replay_feedback_self_delivery_and_cleanup_verified"
                         if outbound_digest else "native_pkce_smtp_zip_search_delete_and_cleanup_verified"),
-        }, sort_keys=True) + "\n", encoding="utf-8")
+        }
+        if legacy_mime:
+            receipt["mime_fixture"] = "archived_rust_header_values"
+        evidence.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def main() -> int:

@@ -53,6 +53,8 @@ WITNESS_PRODUCER = {
 }
 WITNESS_MANIFEST_SHA256 = "95e9bc2bd5b5544d652d8e48e55898ba36127e63d8847699c62558f31aebb4f7"
 WITNESS_RECEIPT_SHA256 = "c5d204b91538809a4960d0baf7ef76774b75e789b1ff385c02ee058bfeb27fcb"
+WITNESS_WINDOWS_SHA256 = "8130bcc2d11443f13ec6e218f2a3c0815f419dff480325d5ca420a0a0d504fbd"
+WITNESS_LEGACY_MIME = False
 PERIPHERAL_CONFIRM = "RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811"
 PERIPHERAL_PRODUCER = {
     "kind": "hosted", "run_id": "46447704811", "run_attempt": "1",
@@ -779,6 +781,16 @@ def witness_mail(api: Cloudflare, source: dict[str, str], path: Path) -> None:
     check_receipt(api, source, "mail", path)
 
 
+def witness_coordinates(confirmation: str) -> dict[str, str]:
+    run = WITNESS_PRODUCER["run_id"]
+    source = WITNESS_PRODUCER["source_sha"]
+    choices = {f"WITNESS_AMAIL_TYPESCRIPT_{scope}" for scope in ("MAIL", "INBOUND", "SEND")}
+    if confirmation not in choices | {f"{name}_{run}" for name in choices}:
+        raise StageError("staging_witness_confirmation_required_for_current_artifact")
+    return {"run": run, "source": source, "windows_sha256": WITNESS_WINDOWS_SHA256,
+            "legacy_mime": "1" if WITNESS_LEGACY_MIME else "0"}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -787,6 +799,7 @@ def main() -> int:
     mode.add_argument("--resume-mail", type=Path, metavar="ORIGINAL_JOURNAL")
     mode.add_argument("--check-receipt", type=Path)
     mode.add_argument("--witness-mail", type=Path, metavar="VERIFIED_RECEIPT")
+    mode.add_argument("--witness-coordinates", action="store_true")
     mode.add_argument("--apply-peripherals", action="store_true")
     parser.add_argument("--recovery-source", type=Path, metavar="ORIGINAL_JOURNAL")
     parser.add_argument("--scope", choices=tuple(SCOPES), default="mail")
@@ -798,6 +811,12 @@ def main() -> int:
     if args.recovery_source and not args.check_receipt:
         parser.error("--recovery-source requires --check-receipt")
     try:
+        if args.witness_coordinates:
+            coordinates = witness_coordinates(os.getenv("AMAIL_REWRITE_STAGING_CONFIRM", ""))
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+                for key, value in coordinates.items():
+                    print(f"{key}={value}", file=output)
+            return 0
         original = args.resume_mail or args.recovery_source
         recovery = recovery_receipt(original) if original else None
         api, source = staged_api(args, recovery=recovery is not None)
