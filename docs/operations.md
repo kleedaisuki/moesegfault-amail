@@ -76,7 +76,10 @@ an explicit acceptance exercise. Do not redispatch an ambiguous write or reuse
 a historical recovery command as a routine deploy. No production promotion is
 authorized by these staging commands; the
 [release admission contract](deployment-artifact-foundation.md#submission-and-release)
-is separate.
+is separate. The repository records an offline TypeScript production plan
+derived from the checked artifacts and real staging receipts. It does not
+read, upload, or activate production, and does not authorize creating a
+serving receipt.
 
 ### Missing-only semantic resumption — backend correction
 

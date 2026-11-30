@@ -149,12 +149,44 @@ assets, with a fresh production check.
 
 Native AOT publication requires a separately admitted production TypeScript
 receipt (`infra/release/typescript-production.json`, deliberately absent until
-such admission). The reviewed `amail-typescript-production/v1` record has
+such admission). The checked
+[`typescript-production-plan.json`](../infra/release/typescript-production-plan.json)
+pins the distinct offline candidate: all 35 artifact members match the
+staging bundle, the six production role configurations match the archived
+Rust configuration after normalizing the entrypoint and migration-directory
+names, and all 21 migration files match byte for byte. The plan lists the
+independent production role monitor separately and excludes the staging-only
+Identity inbox. It contains no production deployment IDs and cannot act as
+the release receipt.
+
+To reproduce it, restore the hosted producer bundle (run `46467174998`,
+artifact `15400982993`), staged bundle and journals (artifacts `15393415259`,
+`15391947065`, `15394587452`), and the inbound/outbound witness JSONs
+(artifacts `15399509427`, `15402845014`) to the repository's `.temp` directory:
+
+```sh
+python -m infra.rewrite.production_plan \
+  --candidate "$candidate_bundle" --staged "$staging_bundle" \
+  --deployment "$mail_staging_journal" --monitor "$role_monitor_staging_journal" \
+  --inbound "$inbound_witness" --outbound "$outbound_witness"
+```
+
+The trusted live predecessor is still needed: verify serving versions,
+binding targets, schema, Queue producers/consumers, Cron, routes, visibility,
+capture settings and current outbound policy before any upload. Keep exact
+predecessor versions for rollback. Cloudflare [separates version upload from
+deployment](https://developers.cloudflare.com/workers/versions-and-deployments/);
+only a complete independent serving readback can create the release receipt.
+Retain shared storage and journals; independent Worker rollout can temporarily
+mix runtimes, so unchanged state contracts matter more than rollout percentages.
+
+The reviewed `amail-typescript-production/v1` record has
 `realm: production`, the exact TypeScript producer `source_sha`, and a
 `workers` map keyed by the five roles in the production Mail graph. Each
 entry binds the configured `script`, `deployment_id`, `version_id`, and tested
 `module_sha256`; the independent role monitor and staging-only Identity test
-inbox are outside this gate. The release checks the unchanged
+inbox are outside this gate. The release requires the plan's exact source and
+module digests, checks the unchanged
 TypeScript source/configuration closure and reads back the single serving
 version and byte digest of each role before the existing production health,
 API protocol and D1 outbound readiness checks. The release workflow has no

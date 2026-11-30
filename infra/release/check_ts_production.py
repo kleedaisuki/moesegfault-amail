@@ -22,6 +22,7 @@ from infra.rewrite.staging import ACCOUNT, SCOPES, Cloudflare, Pin, pin, uuid
 
 
 RECEIPT = ROOT / "infra/release/typescript-production.json"
+PLAN = ROOT / "infra/release/typescript-production-plan.json"
 RUNTIME = ("workers/ts", "workers/deployment")
 SHA = re.compile("[0-9a-f]{40}")
 DIGEST = re.compile("[0-9a-f]{64}")
@@ -73,6 +74,23 @@ def require_source_match(root: Path, source: str, release: str) -> None:
             raise ValueError("released TypeScript closure differs from the admitted production source")
 
 
+def require_planned_bytes(path: Path, source: str, scripts: dict[str, str], workers: dict[str, Worker]) -> None:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 64 * 1024:
+        raise ValueError("no reviewed offline TypeScript production plan")
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(plan, dict) or plan.get("schema") != "amail-typescript-production-plan/v1"
+            or plan.get("realm") != "production" or plan.get("writes") is not False
+            or plan.get("requires_fresh_production_observation") is not True
+            or not isinstance(plan.get("candidate"), dict) or plan["candidate"].get("source_sha") != source
+            or not isinstance(plan.get("workers"), dict) or set(plan["workers"]) != set(scripts) | {"role-monitor"}):
+        raise ValueError("production receipt does not identify the planned TypeScript candidate")
+    for role, worker in workers.items():
+        row = plan["workers"][role]
+        if (not isinstance(row, dict) or row.get("script") != scripts[role]
+                or row.get("module_sha256") != worker.module_sha256):
+            raise ValueError(f"production receipt module differs from the planned candidate: {role}")
+
+
 def module_digest(version: dict[str, Any], expected_id: str, expected_module: str) -> str:
     modules = version.get("modules")
     if (version.get("id") != expected_id or version.get("main_module") != expected_module
@@ -102,6 +120,7 @@ def main() -> int:
     try:
         scripts = script_names(ROOT)
         source, workers = admit(RECEIPT, scripts)
+        require_planned_bytes(PLAN, source, scripts, workers)
         require_source_match(ROOT, source, os.environ.get("RELEASE_SOURCE_SHA", ""))
         token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
         if os.environ.get("CLOUDFLARE_ACCOUNT_ID") != ACCOUNT or not token:

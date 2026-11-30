@@ -84,6 +84,31 @@ class NativeReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "untrusted recovery run"):
             validate(run | {"event": "workflow_dispatch"}, jobs, artifacts, repo, tag, SOURCE, 7)
 
+    def test_offline_plan_pins_production_candidate_but_is_not_a_serving_receipt(self) -> None:
+        scripts = production.script_names(ROOT)
+        plan = json.loads(production.PLAN.read_text(encoding="utf-8"))
+        source = plan["candidate"]["source_sha"]
+        receipt = {
+            "schema": "amail-typescript-production/v1", "realm": "production", "source_sha": source,
+            "workers": {role: {"script": script, "deployment_id": DEPLOYMENT, "version_id": VERSION,
+                               "module_sha256": plan["workers"][role]["module_sha256"]}
+                        for role, script in scripts.items()},
+        }
+        with self.assertRaisesRegex(ValueError, "invalid production TypeScript receipt"):
+            production.admit(production.PLAN, scripts)
+        with tempfile.TemporaryDirectory(dir=ROOT / ".temp") as folder:
+            path = Path(folder) / "simulated-production-receipt.json"
+            path.write_text(json.dumps(receipt), encoding="utf-8")
+            candidate, workers = production.admit(path, scripts)
+            production.require_planned_bytes(production.PLAN, candidate, scripts, workers)
+            with self.assertRaisesRegex(ValueError, "does not identify"):
+                production.require_planned_bytes(production.PLAN, SOURCE, scripts, workers)
+            receipt["workers"]["api"]["module_sha256"] = hashlib.sha256(JS).hexdigest()
+            path.write_text(json.dumps(receipt), encoding="utf-8")
+            candidate, workers = production.admit(path, scripts)
+            with self.assertRaisesRegex(ValueError, "module differs"):
+                production.require_planned_bytes(production.PLAN, candidate, scripts, workers)
+
     def test_production_rejects_staging_receipt_split_traffic_or_changed_bytes(self) -> None:
         scripts = production.script_names(ROOT)
         self.assertEqual(set(scripts), {"api", "maintenance", "ingress", "events", "trace-sink"})
