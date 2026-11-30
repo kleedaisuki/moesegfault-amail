@@ -233,3 +233,22 @@ An arm64 port to Big Sur remains unverified; it needs a toolchain/runtime with
 that deployment target and a real same-home upgrade test on macOS 11, including
 TLS/OIDC, credentials, SQLite, and daemon IPC. Keep the old release available
 for those systems rather than labeling it as a C# artifact.
+
+### Unix path byte compatibility
+
+The Linux Rust release accepts a draft directory whose basename ends in the
+byte `ff`. The .NET Native AOT entry point decoded that byte as `U+FFFD`
+before command parsing. With both directory names present and different draft
+bodies, Rust packed the byte-named draft while the original C# candidate
+successfully packed the other draft. Test with an actual Unix argument vector,
+not a shell string containing the literal replacement character.
+
+The C# frontend now checks native argument bytes when the managed argv contains
+`U+FFFD`, using [procfs](https://man7.org/linux/man-pages/man5/proc_pid_cmdline.5.html)
+on Linux and [the native argv accessor](https://github.com/apple-oss-distributions/Libc/blob/main/include/crt_externs.h)
+on macOS. A demonstrated lossy argument reports `invalid_input` before forwarding
+any operation. A genuine UTF-8 path containing U+FFFD still works. The Linux check
+needs a readable `/proc/self/cmdline`. This prevents selecting the wrong file in
+the verified case; it does not restore non-UTF-8 path support. Full byte parity
+needs an OS-native path representation from argv through the daemon request to
+filesystem calls, not replacing, normalizing, or renaming user paths.
