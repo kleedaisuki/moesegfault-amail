@@ -352,6 +352,20 @@ split archives passed all five checksums and exact-member validation. Both
 programs in each macOS architecture's archive declare a 12.0 minimum;
 splitting does not change the pre-12 support boundary.
 
+The same split run then passed live Windows Identity device login and clean
+revocation, followed by real SMTP (two receipt matches), archived header
+values, ZIP and relationship search, address retirement, and D1 cleanup.
+The [paired receipts](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46487107535/artifacts/15410433433)
+record both executable hashes from the exact Windows archive. Staging
+matched the checked TypeScript files before and after; no Worker deployment
+was attempted. The initial assembler inherited a skipped provider deploy.
+[Assembly-only run 46490026893](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46490026893)
+reused the five exact checked archives and the original receipts without
+rebuilding or replaying mail. The
+[split preview](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46490026893/artifacts/15410998066)
+has those five unchanged archives, their checksums and paired executable
+provenance. Production and the public Release were untouched.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)

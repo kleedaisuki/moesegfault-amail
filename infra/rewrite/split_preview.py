@@ -65,6 +65,10 @@ def admit_source(run: str, evidence: Path) -> None:
     passed = {job["name"].rsplit(" / ", 1)[-1] for job in jobs if job["conclusion"] == "success"}
     if listing["total_count"] != len(jobs) or not REQUIRED_JOBS <= passed:
         raise ValueError("the original run did not pass platform, HTTPS and live staging checks")
+    # Do not relabel an old live witness with the current staging pins.
+    for args in (("merge-base", "--is-ancestor", sha, "HEAD"),
+                 ("diff", "--quiet", sha, "HEAD", "--", "infra/rewrite/staging.py")):
+        subprocess.run(["git", *args], cwd=ROOT, timeout=30, check=True)
     source = {"kind": "hosted", "source_sha": sha, "run_id": run, "run_attempt": "1"}
     evidence.parent.mkdir(parents=True, exist_ok=True)
     evidence.write_text(json.dumps(source), encoding="utf-8")

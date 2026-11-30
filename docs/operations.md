@@ -101,6 +101,11 @@ same Windows pair. Isolated HTTPS records both Linux executable digests.
 The same run can assemble an unpublished preview only from its original
 archives and matching receipts. Public standalone archive names and the
 release workflow are unchanged.
+If only assembly was skipped or interrupted, use
+`confirm=ASSEMBLE_AMAIL_SPLIT_PREVIEW` with `source_run` set to the original
+successful split run. This mode checks the original five platforms,
+isolated HTTPS and live staging evidence; it does not rebuild or contact
+staging.
 
 The [production Mail cutover workflow](../.github/workflows/rewrite-production.yml)
 is manual, first-attempt only, and uses the protected `production` environment
