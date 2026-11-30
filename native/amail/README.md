@@ -55,3 +55,5 @@ them as one version, not independently. Check the companion with
 `amaild --version`; use `amail` for ordinary commands. The split preview is
 assembled by the [staging workflow](../../docs/operations.md#runtime-rewrite--c-native-aot-and-typescript)
 from the tested pair for each target, with no public release side effects.
+See [installing and rolling back a split preview](../../docs/split-install.md)
+for verified side-by-side installation without overwriting an existing CLI.
