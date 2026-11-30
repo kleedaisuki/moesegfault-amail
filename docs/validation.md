@@ -26,6 +26,14 @@ isolated combined HTTPS journey. The recovery's actual staging Windows step
 stopped at checksum parsing before invoking the client; it was not a hosted
 real-user acceptance result. Published Rust v0.4.0 remains the public release.
 
+[Run 46447704811](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46447704811)
+later activated the corrected HTML renderer in API `d3c994b5-c109-4714-8a20-e60e90c127f6`
+and maintenance `e4623740-6896-4e8e-a769-1cde5d4beb19`. The same tested bundle
+contained byte-identical events, ingress and trace-sink modules; readback
+retained their existing deployments. All five roles and their topology were
+verified again. The update receipt is artifact `15391947065`. The Windows
+real-user journey is separate from the completed Worker deployment.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)
