@@ -1,4 +1,3 @@
-import {decodeWords} from "postal-mime";
 import {decodeUtf8, encoder} from "./zip";
 
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -63,10 +62,132 @@ function decodeCharset(bytes: Uint8Array, label: string, preserveBom: boolean): 
   return native ? native.decode(bytes) : bytes.length ? "\uFFFD" : "";
 }
 
+const leadingSpace = /^\p{White_Space}+/u;
+const trailingSpace = /\p{White_Space}+$/u;
+const onlySpace = /^\p{White_Space}*$/u;
+const wordBoundary = /^[\p{White_Space}"()<>,]$/u;
+
+function decodeEncodedWord(word: string): string | undefined {
+  const first = word.indexOf("?");
+  const second = word.indexOf("?", first + 1);
+  if (first < 0 || second < 0) return;
+  const charset = word.slice(0, first);
+  const encoding = word.slice(first + 1, second);
+  const input = word.slice(second + 1);
+  try {
+    if (encoding === "B" || encoding === "b") {
+      const base64 = input.replace(/[\r\n]/g, "");
+      if (base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) return;
+      return decodeCharset(Uint8Array.from(atob(base64), c => c.charCodeAt(0)), charset, true);
+    }
+    if (encoding === "Q" || encoding === "q") {
+      const spaced = input.replaceAll("_", " ");
+      const body = spaced.replace(trailingSpace, "");
+      const decoded = quotedPrintable(encoder.encode(body));
+      if (body === spaced) return decodeCharset(decoded, charset, true);
+      // Quoted-printable body decoding discards trailing space; a word does not.
+      const tail = encoder.encode(spaced.slice(body.length));
+      const bytes = new Uint8Array(decoded.length + tail.length);
+      bytes.set(decoded);
+      bytes.set(tail, decoded.length);
+      return decodeCharset(bytes, charset, true);
+    }
+  } catch {
+    // An unrecognized charset or transfer encoding leaves the entire word literal.
+  }
+}
+
+function boundaryReader(line: string): (at: number, delta: number) => boolean {
+  if (!/[^\x00-\x7f]/.test(line)) {
+    return (at, delta) => line[at + delta] === undefined || wordBoundary.test(line[at + delta]);
+  }
+  // mailparse 0.16.1 looks up a scalar using the marker's UTF-8 byte offset.
+  // Both callers advance monotonically; keep the two offset spaces in step
+  // without rescanning or allocating a separate index for each position.
+  let atUtf16 = 0, bytes = 0, atScalar = 0, count = 0;
+  return (at, delta) => {
+    while (atUtf16 < at) {
+      const point = line.codePointAt(atUtf16)!;
+      atUtf16 += point < 0x10000 ? 1 : 2;
+      bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+    }
+    const target = bytes + delta;
+    if (target < 0) return true;
+    while (count < target && atScalar < line.length) {
+      atScalar += line.codePointAt(atScalar)! < 0x10000 ? 1 : 2;
+      count++;
+    }
+    if (atScalar >= line.length) return true;
+    return wordBoundary.test(String.fromCodePoint(line.codePointAt(atScalar)!));
+  };
+}
+
+type HeaderPiece = "text" | "word" | "space" | "fold";
+
+function scanHeaderLine(line: string, emit: (kind: HeaderPiece, content: string) => void): void {
+  const plain = (content: string): void => emit(onlySpace.test(content) ? "space" : "text", content);
+  let cursor = 0;
+  let open = line.indexOf("=?");
+  if (open < 0) { plain(line); return; }
+  const beginsWord = boundaryReader(line), endsWord = boundaryReader(line);
+  let hasClosingMarker = true;
+  while (open >= 0) {
+    if (!beginsWord(open, -1)) {
+      emit("text", line.slice(cursor, open + 2));
+      cursor = open + 2;
+    } else {
+      plain(line.slice(cursor, open));
+      let close = hasClosingMarker ? line.indexOf("?=", open + 2) : -1;
+      while (close >= 0 && !endsWord(close + 2, 0)) close = line.indexOf("?=", close + 2);
+      if (close < 0) {
+        hasClosingMarker = false;
+        emit("text", "=?");
+        cursor = open + 2;
+      } else {
+        const word = decodeEncodedWord(line.slice(open + 2, close));
+        cursor = close + 2;
+        if (word === undefined) emit("text", line.slice(open, cursor));
+        else emit("word", word);
+      }
+    }
+    open = line.indexOf("=?", cursor);
+  }
+  plain(line.slice(cursor));
+}
+
 function headerValue(bytes: Uint8Array): string {
   let value: string;
   try { value = decodeUtf8(bytes); } catch { value = latin1(bytes); }
-  return decodeWords(value.replace(/^\p{White_Space}+/u, "").replace(/\r?\n[ \t]+/g, " "));
+  const encoded = value.includes("=?");
+  if (!encoded && !value.includes("\n")) return value.replace(leadingSpace, "");
+  const lines = value.split(/\r?\n/);
+  if (value.endsWith("\n")) lines.pop(); // Rust lines do not expose the final separator as a line.
+  if (!encoded) return lines.map(line => line.replace(leadingSpace, "")).join(" ");
+  let result = "", pending = "";
+  let previous: HeaderPiece | undefined;
+  function emit(kind: HeaderPiece, content: string): void {
+    if (kind === "word") {
+      result += content;
+      previous = kind;
+    } else if (kind === "text") {
+      result += (previous === "space" || previous === "fold" ? pending : "") + content;
+      previous = undefined;
+    } else if (kind === "fold" && (previous === "space" || previous === "word")) {
+      pending = (previous === "space" ? pending : "") + " ";
+      previous = kind;
+    } else if (kind === "space" && previous === "word") {
+      pending = content;
+      previous = kind;
+    } else {
+      result += content;
+      previous = undefined;
+    }
+  }
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0) emit("fold", " ");
+    scanHeaderLine(lines[i].replace(leadingSpace, ""), emit);
+  }
+  return result;
 }
 
 export type MimePart = {
@@ -82,7 +203,7 @@ export function header(part: MimePart, field: string): string | undefined {
   return part.headers.get(field)?.[0];
 }
 
-function headerEnd(bytes: Bytes, at: number): number {
+function headerEnd(bytes: Uint8Array, at: number): number {
   const lf = bytes.indexOf(10, at);
   return lf < 0 ? bytes.length : lf;
 }
@@ -239,7 +360,7 @@ const hex = (byte: number) => byte >= 48 && byte <= 57 ? byte - 48 :
   (byte | 32) >= 97 && (byte | 32) <= 102 ? (byte | 32) - 87 : -1;
 const validQuoted = (byte: number) => byte === 9 || byte === 10 || byte === 13 || (byte >= 32 && byte <= 126);
 
-function quotedPrintable(source: Bytes): Bytes {
+function quotedPrintable(source: Uint8Array): Bytes {
   const body = source.every(validQuoted) ? source : source.filter(validQuoted);
   let bareLF = 0;
   for (let i = 0; i < body.length; i++) if (body[i] === 10 && body[i - 1] !== 13) bareLF++;
@@ -253,6 +374,11 @@ function quotedPrintable(source: Bytes): Bytes {
     for (let i = start; i < end; i++) {
       if (body[i] === 61) {
         if (i + 1 === end) { soft = true; break; }
+        if (i + 2 === end) {
+          result[written++] = body[i];
+          result[written++] = body[++i];
+          continue;
+        }
         if (i + 2 < end) {
           const high = hex(body[i + 1]), low = hex(body[i + 2]);
           if (high >= 0 && low >= 0) result[written++] = high * 16 + low;

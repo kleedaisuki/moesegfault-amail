@@ -1,6 +1,6 @@
 import {parse as parseToml, stringify as stringifyToml} from "smol-toml";
-import {addressParser} from "postal-mime";
 import {validRoutingAddress as validAddress} from "./address-format";
+import {inboundRecipients, singleInboundMailbox} from "./inbound-address";
 import {htmlToText, sanitizeHtml} from "./mail-html";
 import {header, mimeBody, mimeText, readMime, type MimePart} from "./mime";
 import {decodeUtf8, encoder, readDraftZip, validPath, writeZip} from "./zip";
@@ -171,9 +171,8 @@ function singleHeader(part: MimePart, name: string, limit: number): string | und
 
 function receiptRelationHeaders(root: MimePart) {
   const headerReply = singleHeader(root, "reply-to", 998);
-  const replies = headerReply === undefined ? [] : addressParser(headerReply);
-  const reply = replies.length === 1 && !replies[0].group && replies[0].address && validAddress(replies[0].address)
-    ? replies[0].address : null;
+  const mailbox = headerReply === undefined ? undefined : singleInboundMailbox(headerReply);
+  const reply = mailbox && validAddress(mailbox) ? mailbox : null;
   const rfc = normalizedRfcMessageId(singleHeader(root, "message-id", 8192) ?? "");
   const parent = normalizedRfcMessageId(singleHeader(root, "in-reply-to", 8192) ?? "");
   const references = relationIds(singleHeader(root, "references", 8192) ?? "");
@@ -203,15 +202,6 @@ export interface InboundArchive {
   hasHtml: boolean;
   hasText: boolean;
   metadata: Metadata;
-}
-
-function inboundRecipients(value: string): string[] {
-  // The legacy parser preserves a bare quoted local-part as the raw To field.
-  if (value.startsWith('"') && /^"(?:[^"\\]|\\.)*"@(?:[a-zA-Z\d.-]+|\[[^\]]+\])[ \t]*$/.test(value)) {
-    return [value];
-  }
-  const parsed = addressParser(value, {flatten: true});
-  return parsed.some(entry => !entry.address) ? [value] : parsed.flatMap(entry => entry.address ?? []);
 }
 
 export async function inboundArchive(raw: Uint8Array<ArrayBuffer>, id: string, receivedAt: string): Promise<InboundArchive> {

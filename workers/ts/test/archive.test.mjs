@@ -81,6 +81,46 @@ test("archived MIME removes leading header padding and preserves bare quoted rec
   assert.deepEqual(manifest.to, result.to);
 });
 
+test("inbound recipient lists preserve the archived Rust projection and whole-field fallback", async () => {
+  const fixtures = [
+    ['Team: reader@example.org, "Named" <other@example.org>;', ["reader@example.org", "other@example.org"]],
+    ["Undisclosed recipients:;", []],
+    ['"family, operations"@example.invalid, reader@example.org', null],
+    ['reader@example.org, "family, operations"@example.invalid', null],
+    ['Team: "family, operations"@example.invalid;', null],
+    ['Team: "family, operations"@example.invalid, <owned@example.org>;', ["owned@example.org"]],
+    ['"Reader, Example" <"local space"@example.org>, other@example.org',
+      ['"local space"@example.org', "other@example.org"]],
+    ["a(note)@example.org, b@example.org", ["a@example.org", "b@example.org"]],
+    ["name< spaced@example.org > (comment),another@example.org", [" spaced@example.org ", "another@example.org"]],
+  ];
+  for (const [to, addresses] of fixtures) {
+    const mime = strToU8(`From: author@example.org\r\nTo: ${to}\r\nSubject: Compatibility\r\n\r\nbody`);
+    const result = await inboundArchive(mime, "recipients", "2026-10-03T00:00:00Z");
+    const manifest = parseToml(text(unzipSync(result.archive)["manifest.toml"]));
+    assert.deepEqual(result.to, addresses ?? [to], to);
+    assert.deepEqual(manifest.to, result.to, to);
+  }
+});
+
+test("Reply-To is projected only from a single legacy-recognized non-group mailbox", async () => {
+  const fixtures = [
+    ['"family, operations"@example.invalid, Reader <reader@example.org>', "reader@example.org"],
+    ["<reader@example.org> stray-word", undefined],
+    [", reader@example.org", undefined],
+    ["Team: reader@example.org;", undefined],
+    ["Empty:; reader@example.org", undefined],
+    ["reader@example.org (Reader)", "reader@example.org"],
+  ];
+  for (const [reply, expected] of fixtures) {
+    const mime = strToU8(`From: author@example.org\r\nReply-To: ${reply}\r\n\r\nbody`);
+    const result = await inboundArchive(mime, "reply", "2026-10-03T00:00:00Z");
+    const manifest = parseToml(text(unzipSync(result.archive)["manifest.toml"]));
+    assert.equal(result.metadata.reply_to, expected, reply);
+    assert.equal(manifest.reply_to, expected, reply);
+  }
+});
+
 test("MIME normalizes quoted-printable transport lines and honors the legacy charset aliases", async () => {
   const input = [
     "Subject: Demo", "Content-Type: text/plain; charset=iso8859_1",
