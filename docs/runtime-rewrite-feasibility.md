@@ -115,7 +115,18 @@ an explicitly labelled bundle with an updated installer. Native AOT
 [copies each app's required runtime subset](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/optimizing);
 measure CLI process time and total package size separately.
 
-On Debian x64, a scratch thin frontend started its adjacent `amaild` from an
+The product now builds the two roots using `AmailFlavor=client` and
+`AmailFlavor=daemon`. Default Native AOT builds still produce a standalone
+`amail`; the additive `-split-` package keeps both executables side by side
+and does not replace the public installation contract. Same-directory
+resolution uses the existing detached startup, v1 handshake and state
+locks. A missing companion fails before startup; an exited or mismatched
+one fails rather than falling back to an arbitrary program on `PATH`.
+The thin frontend delegates migration and the private daemon/telemetry
+operations to the matching daemon without linking the SQLite runtime into
+its own reachable code.
+
+Before the product change, a scratch Debian x64 thin frontend started its adjacent `amaild` from an
 installation path containing spaces. `config` used the original authenticated
 v1 transport; the running process was the expected sibling, and `daemon stop`
 and the absent readback worked. The existing Linux differential CLI suite also
@@ -147,6 +158,27 @@ totals 19,539,456 bytes (+28.3%); the executable-only tarballs are about
 `.temp/split-amail-probe/samples.json` while retained. An independent
 sync-versus-async `Main` control found no clear timing effect; retaining
 daemon-only code at the frontend root was the material difference here.
+
+The product builds from the same source revision reproduced the result
+after restoring the migration and telemetry paths. On Debian x64/.NET SDK
+10.0.404, 70 rotating launches per condition measured these wall medians
+(ms); file caches were warm, and resident runs used their own matching
+daemon. The Rust column is the unchanged public v0.4.0 executable:
+
+| Command | Standalone C# | Product split CLI | Published Rust |
+| --- | ---: | ---: | ---: |
+| `--version` | 10.90 | 6.31 | 3.87 |
+| `discover` | 16.08 | 10.57 | 4.10 |
+| `daemon status`, resident | 20.96 | 14.78 | 5.17 |
+| `daemon status`, absent | 17.47 | 12.94 | 4.82 |
+| `config`, resident | 46.70 | 39.80 | 16.00 |
+
+Across 30 fresh-home pairs, `config` with actual companion spawn, executable
+readback and authenticated stop took 93.68 → 87.60 ms (measured launch only);
+the within-pair median was −7.79 ms. This is not cold filesystem-cache
+evidence. The standalone executable is 15,234,640 bytes, the split frontend
+4,313,232 bytes (−71.7%), and the companion 15,213,936 bytes (+28.2% total).
+Raw samples are under `.temp/split-product-perf/` while retained.
 
 ## Local evidence
 

@@ -48,3 +48,10 @@ state access. The client delegates legacy-home migration to the matching
 companion under the existing migration/credential locks, and waits before
 reading the migrated configuration. Hidden daemon and telemetry entry points
 retain their behavior without rooting credentials or SQLite in the client.
+
+Use the separately named `amail-v<version>-split-<target>` archive for this
+layout. Extract both programs into the same directory; install and replace
+them as one version, not independently. Check the companion with
+`amaild --version`; use `amail` for ordinary commands. The split preview is
+assembled by the [staging workflow](../../docs/operations.md#runtime-rewrite--c-native-aot-and-typescript)
+from the tested pair for each target, with no public release side effects.

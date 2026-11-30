@@ -336,6 +336,22 @@ Mach-O, failed version command, incorrect version and stale checksum all
 preserved the previous file in the local install fixture. The split Linux
 client/daemon prototype is a separate measurement, not these release assets.
 
+The separate product entry points now build as an additive Native AOT layout.
+The [split candidate 46487107535](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46487107535)
+passed all five native platform jobs, including exact sibling-process
+readback, missing/incompatible companion handling, and Windows approval and
+device smoke tests. On Linux, an independent install from the package
+matched both executables byte for byte and passed the published Rust
+handoff suite, authenticated stop, and lock-blocked legacy SQLite/config
+migration followed by successful recovery. The installed pair also passed
+all eleven isolated HTTPS checks against the checked staging API module,
+including pending-send recovery after restart and Rust rollback. The same
+source's default standalone archive still installs just one executable
+and passed the existing Linux differential contract. Independently downloaded
+split archives passed all five checksums and exact-member validation. Both
+programs in each macOS architecture's archive declare a 12.0 minimum;
+splitting does not change the pre-12 support boundary.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)

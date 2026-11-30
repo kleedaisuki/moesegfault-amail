@@ -92,6 +92,16 @@ inbound journey using the hash-checked public Rust v0.4.0 executable and the
 same checked Worker and rollout artifacts. Its separate receipt attests that
 installed clients still work; it does not substitute for Native AOT acceptance.
 
+The rewrite branch also accepts `target=rewrite-staging`, `rewrite_scope=mail`
+and `confirm=RUN_AMAIL_SPLIT_STAGING`. This builds the separate `amail` and
+`amaild` Native AOT pair for the five existing targets, without changing
+Cloudflare deployments. It requires the checked TypeScript files to match
+the current staging witness, then tests device and real inbound use on the
+same Windows pair. Isolated HTTPS records both Linux executable digests.
+The same run can assemble an unpublished preview only from its original
+archives and matching receipts. Public standalone archive names and the
+release workflow are unchanged.
+
 The [production Mail cutover workflow](../.github/workflows/rewrite-production.yml)
 is manual, first-attempt only, and uses the protected `production` environment
 on trusted `main` and the existing production graph writer lock. When separately
