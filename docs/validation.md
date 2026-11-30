@@ -479,6 +479,27 @@ rejected synthetic reads after the burst drains, and checks that the same
 daemon remains active. All other errors still fail the test. This does not
 identify the earlier macOS failure, which did not preserve stderr.
 
+The next candidate closes the recorded block-boundary differences. The C#
+renderer now separates eager block starts from deferred ends; 70 actual
+draft ZIP comparisons against the public Rust executable match (22 differed
+before), and the permanent CLI contract gained 28 related cases. The TypeScript
+renderer discards empty projected paragraphs and filters description-list
+children. Its sanitizer uses the legacy div fragment context: templated
+fragment parsing would incorrectly retain orphan table rows/cells. Exact text
+projection and archived `body.html` match in 68 Workerd cases against the
+archived Rust Worker. The full ingress integration reproduces the previous
+`AB` vs `A\n\nB` difference and checks the corrected stored ZIP bytes.
+
+HTML without a stylesheet parses directly as a fragment. With a stylesheet,
+CSS selectors run on the original document before fragment repair, preserving
+old styling when invalid nested tables move: simply forcing standards-mode
+parsing before selectors drops the original match. In 40 alternating pairs
+of 20 local inbound-archive calls, compared with the checked predecessor,
+the within-pair median changed by +0.024 ms/message for short HTML,
+-0.082 ms/message for 120 unstyled links, and +1.28 ms/message for 60
+stylesheet-affected links. These are local end-to-end archive measurements,
+not Worker fleet latency estimates.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)

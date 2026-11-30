@@ -142,8 +142,26 @@ available and the reviewed build-input closure still matches the producer.
 The original producer and staging attestations keep their recorded test
 closure; newer test-only changes do not replace those attestations or require
 rebuilding the archived preview.
-The tagged build checks the exact shipped executable against the published Rust
-baseline, and its same-run Windows archive must pass real staging device login.
+The tagged Native AOT build keeps all five original standalone filenames and
+adds five separately named `-split-` archives, each containing the matching
+`amail` and `amaild`. The same release contains the agent skill and one checksum
+manifest covering all eleven archives. Rust tags through `v0.4.0` keep their
+original manifest and asset set. Public asset, recovery and site gates require
+the exact inventory for the tag; a standalone preview cannot satisfy them.
+
+The tagged build checks both exact layouts against the published Rust baseline;
+its same-run Windows standalone and split archives must both pass real staging
+device login. The split Windows receipt identifies both executable hashes.
+The rewrite branch admits a separate non-publishing rehearsal of those same
+build, assembly and staging steps:
+
+```sh
+gh workflow run release.yml --ref codex/runtime-rewrite -f rehearse_native_release=true
+```
+
+The rehearsal never creates a tag, publishes a GitHub Release, activates a
+Worker or launches the site. Production signing and serving checks remain
+separate from its evidence.
 Recovery can reuse only the original tagged run's assembled and accepted
 assets, with a fresh production check.
 
