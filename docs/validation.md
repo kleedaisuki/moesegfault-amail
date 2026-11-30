@@ -202,6 +202,21 @@ still requires same-run Windows staging evidence and separately admitted exact
 production TypeScript modules. Published Rust v0.4.0 and production were not
 changed by the rewrite staging work.
 
+HTML-only drafts with a preformatted tab exposed a visible mismatch with the
+released Rust CLI: C# retained the tab in `body.txt`. The corrected Native AOT
+version matches the released CLI's eight-display-column padding, including
+leading/trailing tabs, wide/combining characters and wrapping, and preserves
+the original `body.html` bytes. The
+[five-platform producer 46471147864](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46471147864)
+passed the differential archive check and isolated HTTPS journey. Its Worker
+manifest file map is identical to the already staged production-plan candidate.
+The exact Windows executable passed
+[real staging device acceptance 46472023912](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46472023912)
+with the same staging versions before and after, and cleanup completed.
+[Preview artifact 15404895269](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46472473555/artifacts/15404895269)
+is the refreshed unpublished bundle: all six checksums pass, and all five
+native archives exactly match their checked producer files.
+
 The manual TypeScript production lane was rehearsed locally using the exact
 checked Worker artifact and production TOML, with a stateful Cloudflare response
 fixture instead of live production calls. Inspection submitted no writes; the
