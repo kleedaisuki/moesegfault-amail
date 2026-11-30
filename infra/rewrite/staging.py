@@ -48,12 +48,12 @@ RECOVERY_JOURNAL_SHA256 = "cea832a64bad19d4f493c8b0281b047d99f6e148419fc33115243
 # Successful Worker/Windows producers and verified staging deployment. This
 # read-only witness does not depend on a different native runner's availability.
 WITNESS_PRODUCER = {
-    "kind": "hosted", "run_id": "46507087699", "run_attempt": "1",
-    "source_sha": "6a5c165e07c0c0c6bbadc2be33fbac7e0c7c1385",
+    "kind": "hosted", "run_id": "46515439009", "run_attempt": "1",
+    "source_sha": "a5f114b5e09bedca210d9c6a26e63992c8e9192b",
 }
-WITNESS_MANIFEST_SHA256 = "6ea8b68cd1206351a1e7be7d0f7b137b4da42cc11ed45d8948b98d9a9a9c565a"
-WITNESS_RECEIPT_SHA256 = "29ea02622bedec279ad67fa7e079b765a722b006401f32cf175d7b60201e66cb"
-WITNESS_WINDOWS_SHA256 = "2a404346e62c34383e77dca494a6b9f7a4ecd527d756d37691db3122e17ffb02"
+WITNESS_MANIFEST_SHA256 = "f76c604b84fce04cde241c0272685162d5bfc2b0a28a76d2caf04058d38f7a0a"
+WITNESS_RECEIPT_SHA256 = "4c0fb575d027ef9aa3e34642dec28e0635646047898e53720f1f4f99b63d8c62"
+WITNESS_WINDOWS_SHA256 = "fdb194da1843fab493c92efd493112449f2a836f66afbe34dada5a2155943536"
 WITNESS_NATIVE_VERSION = "0.4.1"
 RUST_WINDOWS_SHA256 = "0f0f69da31fd7e6f5dcea3d4cab681793108a7eec59da3a3ece8dcc7b019b956"
 WITNESS_LEGACY_MIME = True
