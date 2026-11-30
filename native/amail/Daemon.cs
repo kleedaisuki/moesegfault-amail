@@ -143,12 +143,20 @@ internal static class Daemon
         using var startup = Platform.Lock(Path.Combine(config.Home, "daemon-start.lock"));
         if (Probe(config) is DaemonEndpoint started)
             return started;
+#if AMAIL_CLIENT
+        using var launch = Platform.SpawnDaemon(config);
+#else
         Platform.SpawnDaemon(config);
+#endif
         var timer = Stopwatch.StartNew();
         while (timer.Elapsed < Budget(config))
         {
             if (Probe(config) is DaemonEndpoint ready)
                 return ready;
+#if AMAIL_CLIENT
+            if (launch.HasExited)
+                throw new IOException("amaild exited before becoming ready; check configuration or reinstall the matching amail bundle");
+#endif
             Thread.Sleep(50);
         }
         throw new IOException("amail daemon did not become ready; inspect configuration or restart the daemon");

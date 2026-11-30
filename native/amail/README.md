@@ -1,6 +1,6 @@
 # amail Native AOT CLI and daemon
 
-One executable provides the terminal client and its local daemon. The daemon
+The default standalone executable provides the terminal client and its local daemon. The daemon
 owns credentials, terminal profiles, cloud mailbox leases, and send recovery.
 It uses the v1 loopback endpoint and the existing `AMAIL_HOME` state. A Rust
 daemon from an earlier installation can be inspected and stopped; stop it
@@ -29,3 +29,22 @@ and `lib` are available. The project uses a NuGet lock file per native RID.
 The symbol file in publish output is for diagnostics, not an executable
 dependency. Test and ship the same native executable; see the
 [rewrite candidate workflow](../../.github/workflows/rewrite-candidate.yml).
+
+## Split bundle
+
+`AmailFlavor=client` publishes a thin `amail` executable;
+`AmailFlavor=daemon` publishes `amaild`. Publish them to separate directories,
+then install both files together from the same versioned bundle. The default
+`AmailFlavor=standalone` keeps the original one-file installation contract.
+Each flavor has an isolated intermediate/output directory and uses the same
+per-RID package lock and static SQLite input.
+
+The client resolves its companion beside its own executable, never from
+`PATH`, and starts it lazily using the same authenticated v1 protocol.
+`amail daemon status` and `amail daemon stop` remain the user-facing controls.
+Running `amaild` directly serves in the foreground. Missing companions produce
+an installation error; mismatched versions are rejected before migration or
+state access. The client delegates legacy-home migration to the matching
+companion under the existing migration/credential locks, and waits before
+reading the migrated configuration. Hidden daemon and telemetry entry points
+retain their behavior without rooting credentials or SQLite in the client.

@@ -27,7 +27,11 @@ internal static class App
 {
     internal const string Version = "0.4.0";
 
+#if AMAIL_CLIENT
+    public static int Main(string[] args)
+#else
     public static async Task<int> Main(string[] args)
+#endif
     {
         Console.OutputEncoding = new UTF8Encoding(false);
         Console.Out.NewLine = "\n";
@@ -36,22 +40,59 @@ internal static class App
         try
         {
             args = Platform.LosslessArguments(args);
+#if AMAIL_DAEMON
+            if (args.Length >= 2 && args[0] == "_client")
+            {
+                if (args[1] != Version)
+                    throw new IOException("amail and amaild versions differ; reinstall the matching amail bundle");
+                args = args[2..];
+            }
+            if (args.Length == 0)
+                args = ["_daemon"];
+            if (args is ["--version"] or ["-V"])
+            {
+                Console.Out.WriteLine($"amaild {Version}");
+                return 0;
+            }
+            if (args is ["--help"] or ["-h"])
+            {
+                Console.Out.WriteLine("Usage: amaild [--version]\n\nRun the amail background service in the foreground.");
+                return 0;
+            }
+            if (args is ["_migrate"] or ["_migrate", "--machine"])
+            {
+                SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_e_sqlite3());
+                _ = RuntimeConfig.Load(machine);
+                return 0;
+            }
+#endif
             var parsed = CommandLine.Parse(args);
+#if AMAIL_DAEMON
+            if (parsed.Name is not ("_daemon" or "_telemetry-flush"))
+                throw new CommandSyntax("amaild runs the background service; use amail for commands");
+#endif
             var output = new CommandOutput(Console.Out, Console.Error, parsed.Human, parsed.Machine);
             if (parsed.Name == "discover")
             {
                 HelpText.Discover(output, parsed.Positionals.FirstOrDefault());
                 return 0;
             }
+#if AMAIL_CLIENT
+            if (parsed.Name is "_daemon" or "_telemetry-flush")
+                return Platform.ExecuteCompanion(args);
+#else
             SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_e_sqlite3());
-            var config = RuntimeConfig.Load();
-            bool enabled = Telemetry.EnabledFromEnvironment;
+#endif
+            var config = RuntimeConfig.Load(parsed.Machine);
+            bool enabled = Environment.GetEnvironmentVariable("AMAIL_TELEMETRY") != "off";
             switch (parsed.Name, parsed.Action)
             {
+#if !AMAIL_CLIENT
                 case ("_daemon", _):
                     await Daemon.ServeAsync(config, RunDaemonAsync,
                         () => InitializeProfiles(config), () => SweepProfiles(config));
                     break;
+#endif
                 case ("daemon", "status"):
                     output.Emit(Daemon.Status(config));
                     break;
@@ -59,13 +100,19 @@ internal static class App
                     Daemon.Stop(config);
                     output.Emit(new JsonObject { ["stopped"] = true });
                     break;
+#if !AMAIL_CLIENT
                 case ("_telemetry-flush", _):
                     var auth = new OwnerAuth(config);
                     await new Telemetry(config, enabled, machine, output.Stderr, auth.AccessTokenAsync)
                         .FlushAsync(Guid.TryParse(parsed.Option("attempt-id"), out var id) ? id : null);
                     break;
+#endif
                 default:
+#if AMAIL_DAEMON
+                    throw new CommandSyntax("amaild runs the background service; use amail for commands");
+#else
                     return Daemon.Forward(config, args, enabled);
+#endif
             }
             return 0;
         }

@@ -344,16 +344,129 @@ internal static partial class Platform
             quoted.Append('\\').Append(FormattableString.Invariant($"u{{{character.Value:x}}}"));
     }
 
+#if AMAIL_CLIENT
+    internal static StartupProcess SpawnDaemon(RuntimeConfig config)
+#else
     internal static void SpawnDaemon(RuntimeConfig config)
+#endif
     {
+#if AMAIL_CLIENT
+        string path = CompanionPath();
+#else
         string path = Environment.ProcessPath ?? throw new IOException("resolving amail executable");
+#endif
+#if AMAIL_CLIENT
+        return OperatingSystem.IsWindows() ? SpawnWindows(path) : SpawnUnix(path, config.Home);
+#else
         if (OperatingSystem.IsWindows())
             SpawnWindows(path);
         else
             SpawnUnix(path, config.Home);
+#endif
     }
 
+#if AMAIL_CLIENT
+    private static string CompanionPath()
+    {
+        string current = Environment.ProcessPath ?? throw new IOException("resolving amail executable");
+        string path = Path.Combine(Path.GetDirectoryName(current)!, OperatingSystem.IsWindows() ? "amaild.exe" : "amaild");
+        if (!File.Exists(path))
+            throw new IOException("amaild is missing from this installation; reinstall the matching amail bundle");
+        return path;
+    }
+
+    internal sealed class StartupProcess(int pid, nint handle) : IDisposable
+    {
+        private bool exited;
+
+        internal bool HasExited
+        {
+            get
+            {
+                if (exited) return true;
+                exited = handle != 0 ? WaitForSingleObject(handle, 0) == 0 : WaitPid(pid, out _, 1) == pid;
+                return exited;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (handle != 0) _ = CloseHandle(handle);
+        }
+    }
+
+    internal static int RunCompanion(string[] arguments) => RunCompanion(arguments, replace: false);
+
+    internal static int ExecuteCompanion(string[] arguments) => RunCompanion(arguments, replace: true);
+
+    private static int RunCompanion(string[] arguments, bool replace)
+    {
+        string path = CompanionPath();
+        string[] command = [path, "_client", App.Version, .. arguments];
+        if (!OperatingSystem.IsWindows())
+            return RunUnix(command, replace);
+        var start = new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = false };
+        foreach (string value in command[1..])
+            start.ArgumentList.Add(value);
+        using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException("starting amaild");
+        process.WaitForExit();
+        return process.ExitCode;
+    }
+
+    private static unsafe int RunUnix(string[] arguments, bool replace)
+    {
+        byte*** environment = OperatingSystem.IsMacOS()
+            ? GetEnvironmentMac()
+            : (byte***)NativeLibrary.GetExport(NativeLibrary.GetMainProgramHandle(), "environ");
+        var pinned = new GCHandle[arguments.Length];
+        byte** native = stackalloc byte*[arguments.Length + 1];
+        try
+        {
+            for (int i = 0; i < arguments.Length; i++)
+            {
+                pinned[i] = GCHandle.Alloc(StrictUtf8.GetBytes(arguments[i] + '\0'), GCHandleType.Pinned);
+                native[i] = (byte*)pinned[i].AddrOfPinnedObject();
+            }
+            native[arguments.Length] = null;
+            if (replace)
+            {
+                _ = Execve(native[0], native, *environment);
+                throw NativeIOException("executing amaild", Marshal.GetLastPInvokeError());
+            }
+            int error = PosixSpawn(out int pid, native[0], 0, 0, native, *environment);
+            if (error != 0)
+                throw NativeIOException("starting amaild", error);
+            int status;
+            while (WaitPid(pid, out status, 0) < 0)
+            {
+                error = Marshal.GetLastPInvokeError();
+                if (error != Interrupted)
+                    throw NativeIOException("waiting for amaild", error);
+            }
+            return (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f);
+        }
+        finally
+        {
+            foreach (GCHandle handle in pinned)
+                if (handle.IsAllocated) handle.Free();
+        }
+    }
+
+    [LibraryImport("libc", EntryPoint = "waitpid", SetLastError = true)]
+    private static partial int WaitPid(int pid, out int status, int options);
+
+    [LibraryImport("libc", EntryPoint = "execve", SetLastError = true)]
+    private static unsafe partial int Execve(byte* path, byte** arguments, byte** environment);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial uint WaitForSingleObject(nint handle, uint milliseconds);
+#endif
+
+#if AMAIL_CLIENT
+    private static unsafe StartupProcess SpawnUnix(string path, string home)
+#else
     private static unsafe void SpawnUnix(string path, string home)
+#endif
     {
         // ProcessStartInfo round-trips the Unix environment through UTF-16.
         byte*** environment = OperatingSystem.IsMacOS()
@@ -361,28 +474,47 @@ internal static partial class Platform
             : (byte***)NativeLibrary.GetExport(NativeLibrary.GetMainProgramHandle(), "environ");
         byte[] executable = StrictUtf8.GetBytes(path + '\0');
         byte[] homePath = StrictUtf8.GetBytes(home + '\0');
-        fixed (byte* shell = "/bin/sh"u8, flag = "-c"u8, program = executable, directory = homePath,
-            redirect = "AMAIL_HOME=\"$2\" exec \"$1\" _daemon </dev/null >/dev/null 2>&1"u8)
+#if AMAIL_CLIENT
+        byte[] script = StrictUtf8.GetBytes($"AMAIL_HOME=\"$2\" exec \"$1\" _client {App.Version} _daemon </dev/null >/dev/null 2>&1\0");
+#else
+        byte[] script = "AMAIL_HOME=\"$2\" exec \"$1\" _daemon </dev/null >/dev/null 2>&1\0"u8.ToArray();
+#endif
+        fixed (byte* shell = "/bin/sh"u8, flag = "-c"u8, program = executable, directory = homePath, redirect = script)
         {
             byte** args = stackalloc byte*[] { shell, flag, redirect, shell, program, directory, null };
-            int error = PosixSpawn(out _, shell, 0, 0, args, *environment);
+            int error = PosixSpawn(out int pid, shell, 0, 0, args, *environment);
             if (error != 0)
                 throw NativeIOException("starting amail daemon", error);
+#if AMAIL_CLIENT
+            return new StartupProcess(pid, 0);
+#endif
         }
     }
 
+#if AMAIL_CLIENT
+    private static unsafe StartupProcess SpawnWindows(string executable)
+#else
     private static unsafe void SpawnWindows(string executable)
+#endif
     {
         const uint createNoWindow = 0x08000000;
+#if AMAIL_CLIENT
+        char[] command = $"amaild _client {App.Version} _daemon\0".ToCharArray();
+#else
         Span<char> command = stackalloc char[] { 'a', 'm', 'a', 'i', 'l', ' ', '_', 'd', 'a', 'e', 'm', 'o', 'n', '\0' };
+#endif
         var startup = new StartupInfo { Size = (uint)sizeof(StartupInfo) };
         fixed (char* arguments = command)
         {
             // Do not inherit handles, including a caller's capture pipes.
             if (CreateProcess(executable, arguments, 0, 0, 0, createNoWindow, 0, 0, ref startup, out var process) == 0)
                 throw NativeIOException("starting amail daemon", Marshal.GetLastPInvokeError());
-            _ = CloseHandle(process.Process);
             _ = CloseHandle(process.Thread);
+#if AMAIL_CLIENT
+            return new StartupProcess(0, process.Process);
+#else
+            _ = CloseHandle(process.Process);
+#endif
         }
     }
 

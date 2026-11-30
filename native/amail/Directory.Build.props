@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <AmailFlavor Condition="'$(AmailFlavor)' == ''">standalone</AmailFlavor>
+    <BaseIntermediateOutputPath>obj/$(AmailFlavor)/</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin/$(AmailFlavor)/</BaseOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+  </PropertyGroup>
+</Project>

@@ -19,7 +19,7 @@ internal sealed record RuntimeConfig(
     [property: JsonPropertyName("yolo")] bool Yolo,
     [property: JsonPropertyName("daemon")] DaemonConfig Daemon)
 {
-    internal static RuntimeConfig Load()
+    internal static RuntimeConfig Load(bool machine = false)
     {
         string? explicitHome = Environment.GetEnvironmentVariable("AMAIL_HOME");
         string? homeDirectory = explicitHome is null ? UserHome() : null;
@@ -28,7 +28,11 @@ internal sealed record RuntimeConfig(
             home = Path.Combine(Environment.CurrentDirectory, home);
         Platform.CreatePrivateDirectory(home);
         if (homeDirectory is not null)
+#if AMAIL_CLIENT
+            PrepareMigration(LegacyDirectory(homeDirectory), home, machine);
+#else
             MigrateLegacy(LegacyDirectory(homeDirectory), home);
+#endif
         Directory.CreateDirectory(Path.Combine(home, "bin"));
 
         string path = Path.Combine(home, "config.toml");
@@ -152,6 +156,17 @@ internal sealed record RuntimeConfig(
         return Path.Combine(data, "amail");
     }
 
+#if AMAIL_CLIENT
+    private static void PrepareMigration(string? legacy, string home, bool machine)
+    {
+        if (legacy is null || legacy == home || !Directory.Exists(legacy)
+            || File.Exists(Path.Combine(home, ".legacy-migration-complete")))
+            return;
+        int code = Platform.RunCompanion(machine ? ["_migrate", "--machine"] : ["_migrate"]);
+        if (code != 0)
+            throw new DisplayText("", code);
+    }
+#else
     private static void MigrateLegacy(string? legacy, string home)
     {
         if (legacy is null || legacy == home || !Directory.Exists(legacy))
@@ -223,6 +238,7 @@ internal sealed record RuntimeConfig(
         marker.Write("amail local-state migration v1\n"u8);
         marker.Flush(flushToDisk: true);
     }
+#endif
 }
 
 [TomlSerializable(typeof(TomlTable))]
