@@ -64,9 +64,22 @@ def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
         assert json.loads(cli.run("--human", "discover", "--human").stdout) == cli.json("discover")
         assert cli.json("discover", "--", "auth") == cli.json("discover", "auth")
         assert cli.json("--machine", "daemon", "--machine", "status", "--machine") == {"running": False}
+        for arguments in (("--human", "discover", "--machine"), ("--machine", "discover", "--human")):
+            result = cli.run(*arguments)
+            assert result.stdout == cli.run("discover", "--human").stdout and not result.stderr
+        for arguments in (("--human", "daemon", "--machine", "status"),
+                          ("daemon", "--human", "status", "--machine"),
+                          ("--machine", "daemon", "--human", "status", "--machine")):
+            result = cli.run(*arguments)
+            assert result.stdout == cli.run("daemon", "status", "--human").stdout and not result.stderr
+        assert cli.run("--human", "--machine", "daemon", "status", "--help").stdout == cli.run(
+            "daemon", "status", "--help").stdout
         for arguments in (("--machine", "--machine", "discover"),
                           ("discover", "--machine", "--machine"),
                           ("daemon", "--machine", "--machine", "status"),
+                          ("--human", "--machine", "daemon", "status", "--human"),
+                          ("daemon", "--human", "--machine", "status"),
+                          ("daemon", "status", "--machine", "--human"),
                           ("--machine", "--", "discover"),
                           ("--machine", "daemon", "--", "status")):
             result = cli.run(*arguments, code=1)

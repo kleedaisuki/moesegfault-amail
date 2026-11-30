@@ -98,8 +98,8 @@ internal sealed record CommandLine(
     internal static CommandLine Parse(string[] args)
     {
         bool human = false, machine = false, positional = false;
-        // Match clap's per-subcommand duplicate scope for inherited global options.
-        bool humanAtLevel = false, machineAtLevel = false;
+        // Clap validates explicit flags at each level, then inherits both modes.
+        bool humanAtLevel = false, machineAtLevel = false, conflictingModes = false;
         string? name = null, action = null;
         Shape? shape = null;
         List<string> operands = [];
@@ -113,9 +113,11 @@ internal sealed record CommandLine(
                 {
                     case "--human":
                         if (humanAtLevel) throw new CommandSyntax("the argument '--human' cannot be used multiple times");
+                        conflictingModes |= machineAtLevel;
                         human = humanAtLevel = true; continue;
                     case "--machine":
                         if (machineAtLevel) throw new CommandSyntax("the argument '--machine' cannot be used multiple times");
+                        conflictingModes |= humanAtLevel;
                         machine = machineAtLevel = true; continue;
                     case "--": positional = true; continue;
                     case "-h": case "--help":
@@ -157,7 +159,7 @@ internal sealed record CommandLine(
             throw new DisplayText(HelpText.Read([]), 2);
         if (name is null)
             throw new CommandSyntax("a subcommand is required");
-        if (human && machine)
+        if (conflictingModes)
             throw new CommandSyntax("the argument '--human' cannot be used with '--machine'");
         if (shape is null)
         {
