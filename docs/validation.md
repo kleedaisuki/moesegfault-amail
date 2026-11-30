@@ -132,6 +132,21 @@ binds this result to executable SHA-256
 `b2342029fd02d56b99ef2cd2fb3bd7649f4764fe25186901aef47f9a43cd39af`.
 This inbound receipt does not establish amail outbound provider acceptance.
 
+The exact checked Linux x64 preview executable
+(`89db9409a231104c4771a62ca3a5ee7543f37f21b0f1c42a070b8d1048d65a71`) and
+staging-equivalent API module
+(`d84c2d65610feef6703ca97fa86d0dbcd1d78b514a3a6933f3d9c4935e77511c`)
+also passed the isolated outbound HTTPS journey. Held policy reached neither
+the provider fixture nor the send journal. After a partial 202 response, the
+published Rust v0.4.0 daemon recovered the original C#-created key and send ID
+from the same home; C# then read the Rust-written local receipt and retrieved
+the exact original outbound ZIP. The journey also passed with C# alone
+recovering after daemon restart. Changed payloads and repeated unknown outcomes
+made no extra provider calls. The fixture observed exactly one call for each
+of two intents, including binary attachment bytes and the deliberately
+ambiguous provider response. This uses a local Email binding adapter and real
+workerd D1/R2, not provider acceptance or live delivery.
+
 The two independent staging Workers switched to the same checked TypeScript
 artifact `15393415259`. Each run read back the exact module and serving
 version, with private routes closed:
