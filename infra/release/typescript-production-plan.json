@@ -1,11 +1,11 @@
 {
   "candidate": {
-    "artifact_id": "15403623704",
+    "artifact_id": "15406442866",
     "kind": "hosted",
-    "manifest_sha256": "95e9bc2bd5b5544d652d8e48e55898ba36127e63d8847699c62558f31aebb4f7",
+    "manifest_sha256": "21b4f31824d4bd84134492e940eb5fd619c5031f125199ccb7b48b8d6ccd707f",
     "run_attempt": "1",
-    "run_id": "46474069588",
-    "source_sha": "fddbaeba15dbd4a5365098c053b1ff9d98a9ee83"
+    "run_id": "46478880801",
+    "source_sha": "44755aa1f542a8a1de8bd99f848d93d791aa6041"
   },
   "independent_production": [
     "role-monitor"
@@ -45,27 +45,27 @@
   "schema": "amail-typescript-production-plan/v1",
   "staging": {
     "bundle": {
-      "artifact_id": "15403623704",
+      "artifact_id": "15406442866",
       "kind": "hosted",
-      "manifest_sha256": "95e9bc2bd5b5544d652d8e48e55898ba36127e63d8847699c62558f31aebb4f7",
+      "manifest_sha256": "21b4f31824d4bd84134492e940eb5fd619c5031f125199ccb7b48b8d6ccd707f",
       "run_attempt": "1",
-      "run_id": "46474069588",
-      "source_sha": "fddbaeba15dbd4a5365098c053b1ff9d98a9ee83"
+      "run_id": "46478880801",
+      "source_sha": "44755aa1f542a8a1de8bd99f848d93d791aa6041"
     },
     "inbound": {
-      "artifact_id": "15407080078",
-      "run_id": "46475482207",
-      "sha256": "229027842851e5dffe36337b2f7bf3eb36618173392053c51366bc45aa80bfff"
+      "artifact_id": "15408262786",
+      "run_id": "46482606879",
+      "sha256": "319175f9135dde04d61746198b136469a4c2ccad11424381e4014e83ad1c4735"
     },
     "mail_deployment": {
-      "artifact_id": "15404553482",
-      "run_id": "46474069588",
-      "sha256": "c5d204b91538809a4960d0baf7ef76774b75e789b1ff385c02ee058bfeb27fcb"
+      "artifact_id": "15407153237",
+      "run_id": "46478880801",
+      "sha256": "97b3090b7014ccdd964ed5523b34386840f4558db2f2f6de6b33614dbdb489b4"
     },
     "outbound": {
-      "artifact_id": "15405912574",
-      "run_id": "46475489916",
-      "sha256": "214da1da928d6bbc5a2a53d5f331152033680d0565725f8b92d51d6b1423fc10"
+      "artifact_id": "15406589919",
+      "run_id": "46479823960",
+      "sha256": "acbf477d9438382a417a6d61c007bcfb91a2c90a11af2921b1efb4cfa76761ee"
     },
     "role_monitor_bundle": {
       "artifact_id": "15393415259",
@@ -82,8 +82,8 @@
     },
     "verified_serving": {
       "api": {
-        "deployment_id": "29cc2e63-bd76-40e1-a950-dea05dd066bd",
-        "version_id": "9c10089c-e128-437b-a0df-8962ff0dc67b"
+        "deployment_id": "449d75ec-b4d6-41c8-ab15-82e6f8ea45fc",
+        "version_id": "d415b2e0-42a6-41a7-8c24-76816370c1a8"
       },
       "events": {
         "deployment_id": "eade388d-ca1f-446a-824d-4474bef96622",
@@ -94,8 +94,8 @@
         "version_id": "c82e0934-7a38-41de-a033-c0a92eb97b74"
       },
       "maintenance": {
-        "deployment_id": "181d814d-8411-4a5f-a525-f3e79e19e04a",
-        "version_id": "e4623740-6896-4e8e-a769-1cde5d4beb19"
+        "deployment_id": "c2e1c361-08a4-4f29-b117-e66b1cd59e3b",
+        "version_id": "cc3a5fc6-f5cb-4971-aa5d-4f5451f9163b"
       },
       "role-monitor": {
         "deployment_id": "c956e14c-e245-4b8d-9eb3-1afe96e6d8f6",
@@ -106,7 +106,7 @@
         "version_id": "9cc88964-38a9-45a6-a08a-fb7f7b78fa3f"
       }
     },
-    "windows_sha256": "8130bcc2d11443f13ec6e218f2a3c0815f419dff480325d5ca420a0a0d504fbd"
+    "windows_sha256": "d451e5141ef0e1ed2ff1576f51d93dee8c39968c94f924df87bb35200aed3362"
   },
   "staging_only": [
     "identity-test-inbox"
@@ -120,7 +120,7 @@
         "fetch"
       ],
       "module": "api.mjs",
-      "module_sha256": "d45b79c57709a460ac15f90f9d770bf548d3ef8196c2be5f9fff1da22385e51d",
+      "module_sha256": "a8ec428389c4bf7750d034506de1d936ce458752b54789ceb1067f79d7570751",
       "script": "amail-mail"
     },
     "events": {
@@ -155,7 +155,7 @@
         "scheduled"
       ],
       "module": "maintenance.mjs",
-      "module_sha256": "242dc6160cff2c5358a6b711fb3715e0e24178fd8b0eb27350d281679474b8b4",
+      "module_sha256": "a380d482ec8d34c5e9fa2d9943b3ecb638f03d1a32a776410d3dd03950c9bb58",
       "script": "amail-mail-maintenance"
     },
     "role-monitor": {

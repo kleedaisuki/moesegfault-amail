@@ -305,6 +305,15 @@ subject values. It uses CRLF wire framing and a registered UTF-7 encoded word
 with a stable decoded subject, while malformed adjacency remains a direct
 archived-vs-candidate workerd regression.
 
+The revised [inbound run 46482606879](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46482606879)
+passed: the two SMTP receipts matched exactly two CLI-visible messages, with
+the expected archived headers, ZIPs, relation search, explicit read/delete,
+and independently verified temporary-route retirement and D1 scrub. Receipt
+`15408262786` binds the same Windows executable as device and outbound
+acceptance. Stage serving versions matched the checked artifact before and
+after both live mail runs. The refreshed offline production candidate plan
+incorporates the two receipts; production was not contacted or changed.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)

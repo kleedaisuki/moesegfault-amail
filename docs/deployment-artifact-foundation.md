@@ -160,10 +160,12 @@ Identity inbox. It contains no production deployment IDs and cannot act as
 the release receipt.
 
 To reproduce it, restore the same-run checked and staged Worker bundle (run
-`46474069588`, artifact `15403623704`), the Mail rollout journal (artifact
-`15404553482`), the independent monitor bundle and journal (artifacts
+`46478880801`, artifact `15406442866`), the Mail rollout journal (artifact
+`15407153237`), the independent monitor bundle and journal (artifacts
 `15393415259`, `15394587452`), and the inbound/outbound witness JSONs
-(artifacts `15407080078`, `15405912574`) to the repository's `.temp` directory.
+(artifacts `15408262786`, `15406589919`) to the repository's `.temp` directory.
+The inbound receipt attests the archived Rust header values; the two witness
+runs reference the same Windows executable that passed device acceptance.
 The independent monitor proof is retained only if its module, configuration
 and migrations are byte-identical to the new artifact.
 

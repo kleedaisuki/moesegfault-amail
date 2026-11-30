@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tomllib
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 from .staging import (
-    HANDLERS, PERIPHERAL_MANIFEST_SHA256, PERIPHERAL_PRODUCER, SCOPES, WITNESS_MANIFEST_SHA256,
-    WITNESS_PRODUCER, WITNESS_RECEIPT_SHA256, uuid,
+    HANDLERS,
+    PERIPHERAL_MANIFEST_SHA256,
+    PERIPHERAL_PRODUCER,
+    SCOPES,
+    WITNESS_LEGACY_MIME,
+    WITNESS_MANIFEST_SHA256,
+    WITNESS_PRODUCER,
+    WITNESS_RECEIPT_SHA256,
+    WITNESS_WINDOWS_SHA256,
+    uuid,
 )
 from .worker_artifact import ROOT, safe_read, verify
 
@@ -33,18 +41,17 @@ class Evidence:
 
 
 CANDIDATE_SOURCE = WITNESS_PRODUCER
-STAGED = Evidence(WITNESS_PRODUCER["run_id"], "15403623704", WITNESS_MANIFEST_SHA256)
+STAGED = Evidence(WITNESS_PRODUCER["run_id"], "15406442866", WITNESS_MANIFEST_SHA256)
 CANDIDATE = STAGED
-DEPLOYMENT = Evidence(WITNESS_PRODUCER["run_id"], "15404553482", WITNESS_RECEIPT_SHA256)
+DEPLOYMENT = Evidence(WITNESS_PRODUCER["run_id"], "15407153237", WITNESS_RECEIPT_SHA256)
 ROLE_MONITOR = Evidence("46451952622", "15394587452",
                         "b5363a0ade5229bbb42e6806160fe80374ffc092e81d8fc8a30a4da524619e16")
 MONITOR_BUNDLE = Evidence(PERIPHERAL_PRODUCER["run_id"], "15393415259", PERIPHERAL_MANIFEST_SHA256)
 MONITOR_SOURCE = "44cf9c6035126665a160b18182bdbfeb260aacc0"
-INBOUND = Evidence("46475482207", "15407080078",
-                   "229027842851e5dffe36337b2f7bf3eb36618173392053c51366bc45aa80bfff")
-OUTBOUND = Evidence("46475489916", "15405912574",
-                    "214da1da928d6bbc5a2a53d5f331152033680d0565725f8b92d51d6b1423fc10")
-WINDOWS_SHA256 = "8130bcc2d11443f13ec6e218f2a3c0815f419dff480325d5ca420a0a0d504fbd"
+INBOUND = Evidence("46482606879", "15408262786",
+                   "319175f9135dde04d61746198b136469a4c2ccad11424381e4014e83ad1c4735")
+OUTBOUND = Evidence("46479823960", "15406589919",
+                    "acbf477d9438382a417a6d61c007bcfb91a2c90a11af2921b1efb4cfa76761ee")
 RUNTIME_PATHS = ("workers/ts", "workers/deployment", ":(exclude)workers/ts/README.md")
 LEGACY = ROOT / "legacy"
 LEGACY_CONFIG = {
@@ -95,10 +102,14 @@ def staging_pins(file: Path, proof: Evidence, *, role_monitor: bool = False) -> 
 
 
 def mail_witness(file: Path, proof: Evidence, kind: str, mailbox: str, outcome: str) -> None:
-    require(json.loads(proof.checked_bytes(file)) == {
-        "schema": f"amail-rewrite-staging-{kind}/v1", "run_id": proof.run_id, "binary_sha256": WINDOWS_SHA256,
+    expected = {
+        "schema": f"amail-rewrite-staging-{kind}/v1", "run_id": proof.run_id, "binary_sha256": WITNESS_WINDOWS_SHA256,
         "mailbox_kind": mailbox, "outcome": outcome,
-    }, f"staging {kind} acceptance does not cover the expected binary and journey")
+    }
+    if kind == "inbound" and WITNESS_LEGACY_MIME:
+        expected["mime_fixture"] = "archived_rust_header_values"
+    require(json.loads(proof.checked_bytes(file)) == expected,
+            f"staging {kind} acceptance does not cover the expected binary and journey")
 
 
 def bundle(proof: Evidence, source: dict[str, str]) -> dict[str, str]:
@@ -174,7 +185,7 @@ def build(candidate: Path, staged: Path, deployment: Path, monitor: Path, inboun
         "candidate": bundle(CANDIDATE, CANDIDATE_SOURCE),
         "staging": {"bundle": bundle(STAGED, WITNESS_PRODUCER), "mail_deployment": asdict(DEPLOYMENT),
                     "role_monitor_deployment": asdict(ROLE_MONITOR), "verified_serving": pins,
-                    "inbound": asdict(INBOUND), "outbound": asdict(OUTBOUND), "windows_sha256": WINDOWS_SHA256,
+                    "inbound": asdict(INBOUND), "outbound": asdict(OUTBOUND), "windows_sha256": WITNESS_WINDOWS_SHA256,
                     **independent},
         "workers": roles, "migration_history": migrations,
         "mail_activation_order": list(SCOPES["mail"]), "independent_production": ["role-monitor"],
