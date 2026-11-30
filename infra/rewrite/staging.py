@@ -268,9 +268,16 @@ def check_version(
     resources = version["resources"]
     script = resources["script"]
     runtime = resources["script_runtime"]
-    if (version.get("id") != version_id or sorted(script["handlers"]) != sorted(HANDLERS[role.name])
-            or script.get("named_handlers", []) != []):
-        raise StageError("version_handler_surface_unverified")
+    handlers = script.get("handlers")
+    named = script.get("named_handlers")
+    if (version.get("id") != version_id or not isinstance(handlers, list)
+            or not all(isinstance(value, str) for value in handlers)
+            or sorted(handlers) != sorted(HANDLERS[role.name]) or named not in (None, [])):
+        supported = {"fetch", "email", "scheduled", "queue", "tail", "trace", "test"}
+        observed = [value if isinstance(value, str) and value in supported else "other"
+                    for value in handlers[:16]] if isinstance(handlers, list) else None
+        raise StageError(f"version_handler_surface_unverified role={role.name} version={version_id} "
+                         f"handlers={observed} named_handlers={bool(named)}")
     if (runtime.get("compatibility_date") != role.compatibility_date
             or sorted(runtime.get("compatibility_flags", [])) != list(role.compatibility_flags)
             or runtime.get("migration_tag")):
