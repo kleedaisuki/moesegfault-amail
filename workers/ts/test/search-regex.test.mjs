@@ -45,6 +45,38 @@ test("non-regex queries preserve Rust simple Unicode case folding", () => {
   assert.equal(compileText("Straße", false, false)("STRASSE"), false);
 });
 
+test("counted repetitions preserve Rust decimal padding and lazy suffix grammar", () => {
+  const cases = [
+    ["^a{ 1 }$", "a", ""],
+    ["^a{\t1 , 2\n}$", "aa", "aaa"],
+    ["^a{ 2 ,}$", "aaa", "a"],
+    ["(?x)^a{ 2 , }$", "aaa", "a"],
+    ["(?x)^a{ 1 # count\n 2 }$", "a".repeat(12), "aa"],
+    ["(?x)^a{1} ?$", "a", ""],
+    ["(?x)^a{1} # counted lazy suffix\n ?$", "a", ""],
+    ["(?x)^a{1,2} ?$", "aa", "b"],
+    ["(?x)^a{1} ? ?$", "", "b"],
+    ["(?x)^a+ ?$", "", "b"],
+  ];
+  for (const [source, matching, notMatching] of cases) {
+    const matches = compileText(source, true, true);
+    assert.equal(matches(matching), true, source);
+    assert.equal(matches(notMatching), false, source);
+  }
+  for (const source of ["a{1 2}", "a{,1}", "a{,}", "a{1, }", "a{1,# comment\n2}", "a{2,1}", "a{4294967296}"]) {
+    assert.throws(() => compileText(source, true, true), undefined, source);
+  }
+});
+
+test("braced hex is a Unicode scalar even when Unicode character classes are disabled", () => {
+  for (const source of [String.raw`(?-u:\x{E9})`, String.raw`(?-u:\u{E9})`, String.raw`(?-u:\U{E9})`]) {
+    const matches = compileText(source, true, false);
+    assert.equal(matches("é"), true, source);
+    assert.equal(matches("É"), false, source);
+  }
+  assert.throws(() => compileText(String.raw`(?-u:\xE9)`, true, true));
+});
+
 test("unsupported backtracking grammar still rejects rather than delegating to JS RegExp", () => {
   assert.throws(() => compileText("(?=a)a", true, true));
   assert.throws(() => compileText(String.raw`(a)\1`, true, true));

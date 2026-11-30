@@ -332,31 +332,51 @@ class Translator {
     return compose(`(?:${group.text})`, Math.max(1, group.instructions), group.repeatProduct);
   }
 
-  private repetition(atom: Expression, mode: Mode): Expression {
-    let limit = "";
-    while (this.index < this.pattern.length) {
+  private decimal(mode: Mode): string {
+    this.skip(mode);
+    while (this.index < this.pattern.length && whitespace.test(this.pattern[this.index])) ++this.index;
+    let digits = "";
+    while (this.index < this.pattern.length && /[0-9]/.test(this.pattern[this.index])) {
+      digits += this.pattern[this.index++];
       this.skip(mode);
-      const next = this.pattern[this.index++];
-      if (next === "}") {
-        const counts = /^(\d+)(?:,(\d*))?$/.exec(limit);
-        if (!counts) throw new Error("invalid repetition");
-        const min = Number(counts[1]);
-        const max = counts[2] === undefined ? min : counts[2] === "" ? Infinity : Number(counts[2]);
-        if (min > max || min > 0xffff_ffff || max !== Infinity && max > 0xffff_ffff) throw new Error("invalid repetition");
-        const instructions = max === Infinity ? (min + 1) * atom.instructions + 2
-          : max * atom.instructions + max - min;
-        if (instructions > 65_536) throw new Error("regex program exceeds limit");
-        const upper = max === Infinity ? min : max;
-        const chunkSize = Math.floor(1000 / atom.repeatProduct);
-        if (upper <= chunkSize) {
-          const range = min === max ? String(min) : `${min},${max === Infinity ? "" : max}`;
-          return compose(`(?:${atom.text}){${range}}`, Math.max(instructions, 1), Math.max(1, upper) * atom.repeatProduct);
-        }
-        return compose(this.largeRepeat(atom.text, min, max, chunkSize), Math.max(instructions, 1), chunkSize * atom.repeatProduct);
-      }
-      limit += next;
     }
-    throw new Error("unclosed repetition");
+    while (this.index < this.pattern.length && whitespace.test(this.pattern[this.index])) {
+      ++this.index;
+      this.skip(mode);
+    }
+    return digits;
+  }
+
+  private repetition(atom: Expression, mode: Mode): Expression {
+    const lower = this.decimal(mode);
+    if (!lower) throw new Error("invalid repetition");
+    const min = Number(lower);
+    let max = min;
+    if (this.pattern[this.index] === ",") {
+      ++this.index;
+      this.skip(mode);
+      if (this.pattern[this.index] === "}") max = Infinity;
+      else {
+        const upper = this.decimal(mode);
+        if (!upper) throw new Error("invalid repetition");
+        max = Number(upper);
+      }
+    }
+    if (this.pattern[this.index++] !== "}") throw new Error("unclosed repetition");
+    // Rust permits padding around counts even outside extended mode, and
+    // ignores extended whitespace before a counted repetition's lazy suffix.
+    this.skip(mode);
+    if (min > max || min > 0xffff_ffff || max !== Infinity && max > 0xffff_ffff) throw new Error("invalid repetition");
+    const instructions = max === Infinity ? (min + 1) * atom.instructions + 2
+      : max * atom.instructions + max - min;
+    if (instructions > 65_536) throw new Error("regex program exceeds limit");
+    const upper = max === Infinity ? min : max;
+    const chunkSize = Math.floor(1000 / atom.repeatProduct);
+    if (upper <= chunkSize) {
+      const range = min === max ? String(min) : `${min},${max === Infinity ? "" : max}`;
+      return compose(`(?:${atom.text}){${range}}`, Math.max(instructions, 1), Math.max(1, upper) * atom.repeatProduct);
+    }
+    return compose(this.largeRepeat(atom.text, min, max, chunkSize), Math.max(instructions, 1), chunkSize * atom.repeatProduct);
   }
 
   private largeRepeat(atom: string, min: number, max: number, chunkSize: number): string {
@@ -445,7 +465,8 @@ class Translator {
   private scalar(character: "x" | "u" | "U", mode: Mode): number {
     this.skip(mode);
     let digits = "";
-    if (this.pattern[this.index] === "{") {
+    const braced = this.pattern[this.index] === "{";
+    if (braced) {
       ++this.index;
       while (this.index < this.pattern.length) {
         this.skip(mode);
@@ -460,8 +481,9 @@ class Translator {
     }
     if (!hex.test(digits)) throw new Error("invalid Unicode escape");
     const point = Number.parseInt(digits, 16);
+    // Only the fixed-width \xNN form denotes one byte in Rust's byte mode.
     if (point > 0x10ffff || point >= 0xd800 && point <= 0xdfff
-      || character === "x" && !mode.unicode && point > 127) throw new Error("invalid Unicode scalar");
+      || character === "x" && !braced && !mode.unicode && point > 127) throw new Error("invalid Unicode scalar");
     return point;
   }
 
