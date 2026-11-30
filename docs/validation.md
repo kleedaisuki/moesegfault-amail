@@ -506,6 +506,21 @@ maintenance. The exact deployed bytes match the locally tested modules. The
 [deployment journal](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46507087699/artifacts/15421287633)
 verifies API `dcaccbbc-55b2-4d03-ae73-13aa5f160652` and maintenance
 `ea839b0b-cfac-4580-8aee-2765757aa290`, with the other three roles unchanged.
+That run's macOS arm64 job was never assigned a runner and ran no steps;
+its combined and online jobs were skipped. The independent release rehearsal
+below exercised the same source on arm64. Locally, the exact Linux x64 split
+release pair passed all eleven HTTPS checks against the staged API module,
+including restart recovery and Rust rollback; this is separate evidence,
+not a completed combined job on the canceled run.
+The [independent C# inbound replay](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46509167818)
+passed SMTP, archive, search, cleanup and serving brackets on those exact
+versions using the staged producer's checked Windows executable. The
+[public Rust inbound replay](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46510187605)
+and [outbound replay](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46510390563)
+passed on the same pair of Worker versions. Outbound proved one provider
+acceptance, idempotent retry, feedback, self-delivery and cleanup. All three
+receipts and all 35 Worker members are pinned by the updated offline plan;
+no production serving receipt was created.
 
 The [non-publishing release rehearsal](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46507093304)
 built and exercised the standalone and split layouts on Linux x64 and arm64,

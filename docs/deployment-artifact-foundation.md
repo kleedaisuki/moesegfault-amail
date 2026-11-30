@@ -178,14 +178,14 @@ Identity inbox. It contains no production deployment IDs and cannot act as
 the release receipt.
 
 To reproduce it, restore the same-run checked and staged Worker bundle (run
-`46499946176`, artifact `15419285380`), the Mail rollout journal (artifact
-`15419635291`), the independent monitor bundle and journal (artifacts
+`46507087699`, artifact `15421755938`), the Mail rollout journal (artifact
+`15421287633`), the independent monitor bundle and journal (artifacts
 `15393415259`, `15394587452`), and the inbound/outbound witness JSONs
-(artifacts `15417333374`, `15420190726`) to the repository's `.temp` directory.
+(artifacts `15421967328`, `15423486951`) to the repository's `.temp` directory.
 The inbound receipt attests the archived Rust header and regex cases; the
 two live Mail runs reference the same checked v0.4.1 Windows executable.
-Restore the distinct public Rust v0.4.0 inbound receipt (run `46502364034`,
-artifact `15419548781`) as well. It proves old-client compatibility, not
+Restore the distinct public Rust v0.4.0 inbound receipt (run `46510187605`,
+artifact `15422517646`) as well. It proves old-client compatibility, not
 Native AOT acceptance; the executable digests must not match.
 The independent monitor proof is retained only if its module, configuration
 and migrations are byte-identical to the new artifact.

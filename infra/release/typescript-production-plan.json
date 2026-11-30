@@ -1,11 +1,11 @@
 {
   "candidate": {
-    "artifact_id": "15419285380",
+    "artifact_id": "15421755938",
     "kind": "hosted",
-    "manifest_sha256": "370a6aad98afa6ddc9ad156aa3088da655a38ce3f258227af446a1f2a06065b2",
+    "manifest_sha256": "6ea8b68cd1206351a1e7be7d0f7b137b4da42cc11ed45d8948b98d9a9a9c565a",
     "run_attempt": "1",
-    "run_id": "46499946176",
-    "source_sha": "cb0132309245d5b4c0399bfc4ea7b5dad7b876fb"
+    "run_id": "46507087699",
+    "source_sha": "6a5c165e07c0c0c6bbadc2be33fbac7e0c7c1385"
   },
   "independent_production": [
     "role-monitor"
@@ -45,27 +45,27 @@
   "schema": "amail-typescript-production-plan/v1",
   "staging": {
     "bundle": {
-      "artifact_id": "15419285380",
+      "artifact_id": "15421755938",
       "kind": "hosted",
-      "manifest_sha256": "370a6aad98afa6ddc9ad156aa3088da655a38ce3f258227af446a1f2a06065b2",
+      "manifest_sha256": "6ea8b68cd1206351a1e7be7d0f7b137b4da42cc11ed45d8948b98d9a9a9c565a",
       "run_attempt": "1",
-      "run_id": "46499946176",
-      "source_sha": "cb0132309245d5b4c0399bfc4ea7b5dad7b876fb"
+      "run_id": "46507087699",
+      "source_sha": "6a5c165e07c0c0c6bbadc2be33fbac7e0c7c1385"
     },
     "inbound": {
-      "artifact_id": "15417333374",
-      "run_id": "46500824514",
-      "sha256": "8d982aacd81ad05dbfc11d38fd3eadb4f76213fe1fbf6aa60336e531a4dd212b"
+      "artifact_id": "15421967328",
+      "run_id": "46509167818",
+      "sha256": "af1de1f868911385313cde8d644e3bfbb868de99b33649321f2426600bf51052"
     },
     "mail_deployment": {
-      "artifact_id": "15419635291",
-      "run_id": "46499946176",
-      "sha256": "cca402fa2a14b59f04a760533b6320f8471485a0cf0fdc6c5b9790c61f38abf3"
+      "artifact_id": "15421287633",
+      "run_id": "46507087699",
+      "sha256": "29ea02622bedec279ad67fa7e079b765a722b006401f32cf175d7b60201e66cb"
     },
     "outbound": {
-      "artifact_id": "15420190726",
-      "run_id": "46503507391",
-      "sha256": "769e96e5453d39062a57f817d7686703af42b44b32ae920d321bea041607ef9c"
+      "artifact_id": "15423486951",
+      "run_id": "46510390563",
+      "sha256": "2d2c037a12fe11fd471bdbfd3aee518eb104028e8e25a8bda9d17e897735a9af"
     },
     "role_monitor_bundle": {
       "artifact_id": "15393415259",
@@ -82,16 +82,16 @@
     },
     "rust_reference": {
       "inbound": {
-        "artifact_id": "15419548781",
-        "run_id": "46502364034",
-        "sha256": "0d12b8dc13fd39cfecb88b9a241df26862736988730daf73a9e6005704bcc448"
+        "artifact_id": "15422517646",
+        "run_id": "46510187605",
+        "sha256": "f27bd349fe783e77fad3381e040467580956a505ba6f75a6a416031f4dc7469c"
       },
       "windows_sha256": "0f0f69da31fd7e6f5dcea3d4cab681793108a7eec59da3a3ece8dcc7b019b956"
     },
     "verified_serving": {
       "api": {
-        "deployment_id": "bee2aa94-d4e0-4814-895e-8890e5b33bc3",
-        "version_id": "ebe4fc94-6407-48af-9a51-14ee34701319"
+        "deployment_id": "59102145-e31f-4272-8636-8377251e4ab1",
+        "version_id": "dcaccbbc-55b2-4d03-ae73-13aa5f160652"
       },
       "events": {
         "deployment_id": "eade388d-ca1f-446a-824d-4474bef96622",
@@ -102,8 +102,8 @@
         "version_id": "c82e0934-7a38-41de-a033-c0a92eb97b74"
       },
       "maintenance": {
-        "deployment_id": "3c97d8cd-a585-4752-97df-d8a2490d7226",
-        "version_id": "fb588c44-a0a2-47e9-a046-ae9002f3a6ef"
+        "deployment_id": "3a5fe793-537a-4003-bed5-9b6ebe3d7ed8",
+        "version_id": "ea839b0b-cfac-4580-8aee-2765757aa290"
       },
       "role-monitor": {
         "deployment_id": "c956e14c-e245-4b8d-9eb3-1afe96e6d8f6",
@@ -114,7 +114,7 @@
         "version_id": "9cc88964-38a9-45a6-a08a-fb7f7b78fa3f"
       }
     },
-    "windows_sha256": "85823657ae15cd4fafd29a4a32ecdc16aa3df95859497c67c4eccc17b13106c2"
+    "windows_sha256": "2a404346e62c34383e77dca494a6b9f7a4ecd527d756d37691db3122e17ffb02"
   },
   "staging_only": [
     "identity-test-inbox"
@@ -128,7 +128,7 @@
         "fetch"
       ],
       "module": "api.mjs",
-      "module_sha256": "e3ce6f91483dfa9ce863eb5b3095e33c6de5f17440630800cc847a2d421245bd",
+      "module_sha256": "1a8c433b8eead635e0ec9a53fbbb38af3cb664c132e115637563a1c35be3a12e",
       "script": "amail-mail"
     },
     "events": {
@@ -163,7 +163,7 @@
         "scheduled"
       ],
       "module": "maintenance.mjs",
-      "module_sha256": "364257f95de2cff6642f2b1bb7a981fe500e54b424a43a9e71d436bbfd57405a",
+      "module_sha256": "8933213c4e593c593bcca916f5e23d0bf3627a2f20ee51fe64b55bb94186b6fc",
       "script": "amail-mail-maintenance"
     },
     "role-monitor": {
