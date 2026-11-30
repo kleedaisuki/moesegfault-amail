@@ -110,6 +110,10 @@ archive; all six files, including the Agent Skill, pass the assembled
 `SHA256SUMS`. `PREVIEW-PROVENANCE.json` links the archived inputs to the
 successful native, browser, and staging runs. The tag, production checks,
 public Release, and public site were not changed.
+The [later assembly run](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46467031422)
+verified that extending the isolated outbound witness does not invalidate the
+retained preview: the provenance and all five native archives still match
+the original bytes and all six release checksums pass.
 
 [Staging run 46463325338](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46463325338)
 also passed real Windows native browser PKCE, Mail authorization and the
@@ -146,6 +150,22 @@ made no extra provider calls. The fixture observed exactly one call for each
 of two intents, including binary attachment bytes and the deliberately
 ambiguous provider response. This uses a local Email binding adapter and real
 workerd D1/R2, not provider acceptance or live delivery.
+
+[Staging run 46466864783](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46466864783)
+then used the exact accepted Windows executable
+(`b2342029fd02d56b99ef2cd2fb3bd7649f4764fe25186901aef47f9a43cd39af`) for
+one live native self-send on the protected synthetic account's existing
+managed permanent mailbox. The preflight proved the literal retained route,
+included allowance and disabled overage. One scoped grant was consumed under
+unchanged global hold. A positive provider receipt admitted same-key replay,
+which returned the same local message and provider IDs. The actual delivered
+event matched the indexed event and recipient, and the self-delivered message
+had the expected header and ZIP/body contents. The task-owned messages were
+removed; the baseline mailbox/route was left in place and the owned lease,
+profile and daemon were released. Both readbacks matched the same TypeScript
+Worker versions. The content-free
+[receipt 15402845014](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46466864783/artifacts/15402845014)
+attests only to the isolated staging realm, not production outbound admission.
 
 The two independent staging Workers switched to the same checked TypeScript
 artifact `15393415259`. Each run read back the exact module and serving
