@@ -1,5 +1,10 @@
 # Install or roll back a split Native AOT preview
 
+Prefer the split bundle for a new Native AOT installation: `amail` is the
+interactive client, while `amaild` owns local state and background work.
+Install and upgrade both from one versioned archive. The standalone layout
+remains available for existing one-file installations and scripts.
+
 This procedure selects an already accepted preview. It does not publish a
 release or change the mail service. Download the archive, `SHA256SUMS`, and
 `PREVIEW-PROVENANCE.json` from the **same preview artifact**. Use the version

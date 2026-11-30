@@ -29,11 +29,6 @@ Native AOT packages and all seven TypeScript Worker roles independently of that
 release. The [validation ledger](docs/validation.md) records what is serving in
 staging and which binaries were actually exercised.
 
-For new Native AOT installations, prefer the [split bundle](docs/split-install.md):
-`amail` is the interactive client and `amaild` owns local state and background
-work. Install and upgrade both from one versioned archive. The existing
-standalone archive remains available for one-file installations and scripts.
-
 ## Install
 
 Download the archive for your platform and chosen published version from
