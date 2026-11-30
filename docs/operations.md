@@ -58,6 +58,26 @@ and clients are distinct. HTTP health does not establish message delivery.
 
 ## Supported hosted lanes
 
+### Runtime rewrite — C# Native AOT and TypeScript
+
+The current branch-native source is [`native/amail`](../native/amail/README.md)
+for both CLI and daemon and [`workers/ts`](../workers/ts/README.md) for all seven
+Worker roles. The production topology above continues to describe the published
+Rust epoch. The rewrite's tested staging topology and exact releases in use are
+in the [validation ledger](validation.md). Source pushes never activate either.
+
+Use `ci.yml` with `target=rewrite-staging`,
+`confirm=INSPECT_AMAIL_TYPESCRIPT_STAGING` and a `rewrite_scope` of `mail`,
+`role-monitor` or `identity-test-inbox` to inspect that existing staging
+deployment. A reviewed new checked bundle uses `RUN_AMAIL_TYPESCRIPT_STAGING`
+under the shared staging writer lock. Separate the two private peripheral
+Workers from the five-role Mail graph. Their aliases remain closed outside
+an explicit acceptance exercise. Do not redispatch an ambiguous write or reuse
+a historical recovery command as a routine deploy. No production promotion is
+authorized by these staging commands; the
+[release admission contract](deployment-artifact-foundation.md#submission-and-release)
+is separate.
+
 ### Missing-only semantic resumption — backend correction
 
 Staging has schema 0019 and the corrected API/maintenance installed; real-user

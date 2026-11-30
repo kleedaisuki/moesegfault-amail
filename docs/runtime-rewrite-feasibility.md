@@ -184,6 +184,24 @@ The raw samples are in `.temp/cli-rewrite/paired-final.json` where retained.
 These local results establish behavior and expose the remaining startup cost;
 they do not establish native platform coverage or deployed provider behavior.
 
+### Follow-up: SQLite initialization and native loader cost
+
+A Linux x64 syscall stack with symbols from the Native AOT debug companion
+attributed the first ICU load to lazy `libc` resolution for `getenv`, not to
+SQLite or TOML. An explicit
+[direct P/Invoke](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/interop)
+allowlist for Linux libc reduced `openat` calls from 124 to 29 for `daemon
+status` without a config file; the highest `GLIBC_2.34` symbol stayed the same.
+Neither this change nor moving SQLite provider initialization out of the
+frontend produced a useful end-to-end latency improvement. On the same host,
+with real TOML config, resident daemons, telemetry off, eight warmups and 70
+rotating samples per executable, median `daemon status` times were Rust
+5.56 ms, current C# 21.73 ms, deferred SQLite 21.59 ms and direct libc 21.05 ms.
+Warm `config` was 13.31, 37.80, 37.39 and 37.37 ms respectively. Neither
+experimental change was kept. Retain native Unicode behavior and the current
+linkage instead of trading portability for syscall counts. Raw timings, where
+retained, are in `.temp/rewrite-perf-current/paired-native-abi.json`.
+
 ### Hosted binary compatibility boundary
 
 The four Unix artifacts from [candidate run 46441166660](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46441166660)
