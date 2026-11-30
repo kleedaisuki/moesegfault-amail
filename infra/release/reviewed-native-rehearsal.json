@@ -1,0 +1,90 @@
+{
+  "archives": {
+    "amail-v0.4.1-aarch64-apple-darwin.tar.gz": {
+      "artifact_digest": "sha256:1339f229dd45fb68cc838bd9954b7511dc3bb88e240a1cfabf9478d7619c8a91",
+      "artifact_id": 15427640514,
+      "artifact_name": "amail-aarch64-apple-darwin",
+      "sha256": "100348b94ee051dee39c1f704ae7dcfd3710f03c48bba5b301d828568b0a1ed4",
+      "source": "arm"
+    },
+    "amail-v0.4.1-aarch64-unknown-linux-gnu.tar.gz": {
+      "artifact_digest": "sha256:e916ab696a82272821cdf4f0aaf9e6ff699ae41e875f72ff63c636bbdce28b3e",
+      "artifact_id": 15424241286,
+      "artifact_name": "amail-aarch64-unknown-linux-gnu",
+      "sha256": "978dfc0dad144512638bcd63a2d301fa51c08d76788e9526e4d5e3150d040130",
+      "source": "primary"
+    },
+    "amail-v0.4.1-split-aarch64-apple-darwin.tar.gz": {
+      "artifact_digest": "sha256:7ee612cb1e614a609d523c36d7144fe2c1e3a203c4716d0df3a09e188c3ad730",
+      "artifact_id": 15427700359,
+      "artifact_name": "amail-split-aarch64-apple-darwin",
+      "sha256": "de3391201b89cbe0cf26f1630946cb477b277e5318f74f94f3455f0c4dc539ec",
+      "source": "arm"
+    },
+    "amail-v0.4.1-split-aarch64-unknown-linux-gnu.tar.gz": {
+      "artifact_digest": "sha256:a04e30ed5688027d43d1cb84b69939311c44320196938d3ec0a98c87dcab59e1",
+      "artifact_id": 15424510881,
+      "artifact_name": "amail-split-aarch64-unknown-linux-gnu",
+      "sha256": "6f9456844209c1e13d37ce0b0f154fc792b0e8c50eb2f831ac69bce69bf4e1ea",
+      "source": "primary"
+    },
+    "amail-v0.4.1-split-x86_64-apple-darwin.tar.gz": {
+      "artifact_digest": "sha256:aea6094bf2984d441519965ed8ca7cee3ecf69911379c1f20dcd49f207c114c7",
+      "artifact_id": 15422454821,
+      "artifact_name": "amail-split-x86_64-apple-darwin",
+      "sha256": "fce4a184a5c4cb460cccc70c1f84b0e9c36e480ef204bb6077209bb931336299",
+      "source": "primary"
+    },
+    "amail-v0.4.1-split-x86_64-pc-windows-msvc.zip": {
+      "artifact_digest": "sha256:bded42f0896855819725ce2284d23ed8f9c716be7c443e60f2847e0b9de964a5",
+      "artifact_id": 15424730925,
+      "artifact_name": "amail-split-x86_64-pc-windows-msvc",
+      "sha256": "58b80f474d655cfe80fc1fd2291e6b09a3b038f8e57e9ce0aef238f45feae254",
+      "source": "primary"
+    },
+    "amail-v0.4.1-split-x86_64-unknown-linux-gnu.tar.gz": {
+      "artifact_digest": "sha256:83858fe0b3f15b4202b1d5321f0bae7a68f639c5a067c16e8d772682cd84c50a",
+      "artifact_id": 15421974952,
+      "artifact_name": "amail-split-x86_64-unknown-linux-gnu",
+      "sha256": "d3bbfeb3019d1b50533f019378b601cc95bb718d54fdf3912da6375439a14ac9",
+      "source": "primary"
+    },
+    "amail-v0.4.1-x86_64-apple-darwin.tar.gz": {
+      "artifact_digest": "sha256:b15fe66d070989bec4e6db730ed7c79b5d07f482ddc3868ebf9c959c1e61878c",
+      "artifact_id": 15423644537,
+      "artifact_name": "amail-x86_64-apple-darwin",
+      "sha256": "daa5ce2919270a126f2bf299a618211534f12fae4458dffbf4773d58a50c936d",
+      "source": "primary"
+    },
+    "amail-v0.4.1-x86_64-pc-windows-msvc.zip": {
+      "artifact_digest": "sha256:6a8af4f57664bfb72f1da5b9681206944fce87c873089473b3b30b9fc8775ef8",
+      "artifact_id": 15424506103,
+      "artifact_name": "amail-x86_64-pc-windows-msvc",
+      "sha256": "8edc2efa70352f8315687b5dc45f5ec2316cbae87e6a8be4a0be36ec6f3effb8",
+      "source": "primary"
+    },
+    "amail-v0.4.1-x86_64-unknown-linux-gnu.tar.gz": {
+      "artifact_digest": "sha256:980462359eb3f944e23af75c8ff77ad081280c9311118e5308d2900be0e1ca8a",
+      "artifact_id": 15423689147,
+      "artifact_name": "amail-x86_64-unknown-linux-gnu",
+      "sha256": "dda6ccac8b7869f71e77e299c30b09f51ff4a4be446efb8b33d41756d3e52852",
+      "source": "primary"
+    }
+  },
+  "schema": "amail-reviewed-native-rehearsal/v1",
+  "sources": {
+    "arm": {
+      "attempt": 1,
+      "conclusion": "success",
+      "run_id": 46519463553,
+      "source_sha": "9558c659c5a4f1163a2b312790767ea84cf340a1"
+    },
+    "primary": {
+      "attempt": 1,
+      "conclusion": "failure",
+      "run_id": 46513786676,
+      "source_sha": "58fbf5480445f15ef98cc794eb864ff98004dfec"
+    }
+  },
+  "version": "0.4.1"
+}

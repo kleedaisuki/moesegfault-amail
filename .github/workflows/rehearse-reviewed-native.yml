@@ -1,0 +1,210 @@
+name: Rehearse reviewed Native AOT release archives
+
+on:
+  workflow_call:
+    inputs:
+      confirm:
+        description: REHEARSE_REVIEWED_NATIVE_ARCHIVES
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: reviewed-native-rehearsal-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  admit:
+    name: Admit the ten original checked native archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.native.outputs.version }}
+      primary_run: ${{ steps.native.outputs.primary_run }}
+      arm_run: ${{ steps.native.outputs.arm_run }}
+      primary_artifacts: ${{ steps.native.outputs.primary_artifacts }}
+      arm_artifacts: ${{ steps.native.outputs.arm_artifacts }}
+      windows_artifacts: ${{ steps.native.outputs.windows_artifacts }}
+      worker_run: ${{ steps.worker.outputs.run }}
+      worker_source: ${{ steps.worker.outputs.source }}
+    steps:
+      - name: Require the first explicit rehearsal attempt on the rewrite branch
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          test "$GITHUB_REPOSITORY" = kleedaisuki/moesegfault-amail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/codex/runtime-rewrite
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$CONFIRM" = REHEARSE_REVIEWED_NATIVE_ARCHIVES
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify original job conclusions, source closure and artifact IDs
+        id: native
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python infra/release/reviewed_native_rehearsal.py admit
+      - name: Resolve the pinned staging Worker and serving journal
+        id: worker
+        env:
+          AMAIL_REWRITE_STAGING_CONFIRM: WITNESS_AMAIL_TYPESCRIPT_MAIL
+        run: python -m infra.rewrite.staging --witness-coordinates
+
+  device-staging:
+    name: Rehearse both original Windows release layouts on staging
+    needs: admit
+    runs-on: windows-latest
+    timeout-minutes: 25
+    environment: staging
+    concurrency:
+      group: amail-staging-graph-writer
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.admit.outputs.windows_artifacts }}
+          run-id: ${{ needs.admit.outputs.primary_run }}
+          github-token: ${{ github.token }}
+          path: .temp/rehearsal/windows
+          merge-multiple: true
+      - name: Verify ZIP hashes and extract the three release executables
+        run: >-
+          python infra/release/reviewed_native_rehearsal.py install-windows
+          .temp/rehearsal/windows .temp/rehearsal/standalone .temp/rehearsal/split
+      - uses: actions/download-artifact@v4
+        with:
+          name: amail-workers-typescript-${{ needs.admit.outputs.worker_source }}
+          run-id: ${{ needs.admit.outputs.worker_run }}
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/workers
+      - uses: actions/download-artifact@v4
+        with:
+          name: amail-typescript-staging-receipt-${{ needs.admit.outputs.worker_source }}
+          run-id: ${{ needs.admit.outputs.worker_run }}
+          github-token: ${{ github.token }}
+          path: .temp/rehearsal/staged
+      - name: Install only the isolated browser adapter
+        shell: bash
+        run: |
+          npm install --prefix .temp/rehearsal/browser --ignore-scripts --no-audit --no-fund --package-lock=false playwright@1.51.1
+          node .temp/rehearsal/browser/node_modules/playwright/cli.js install chromium
+      - name: Require the original staging module hashes and serving versions
+        id: mail-before
+        shell: bash
+        env:
+          WORKER_RUN: ${{ needs.admit.outputs.worker_run }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python infra/rewrite/staging.py --witness-mail ".temp/rehearsal/staged/staging-mail-apply-$WORKER_RUN.jsonl"
+      - name: Verify device login, denial, Billing cancel and cleanup in both layouts
+        shell: bash
+        env:
+          STAGING_E2E_USERNAME: ${{ secrets.STAGING_E2E_USERNAME }}
+          STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
+        run: |
+          browser=.temp/rehearsal/browser/node_modules/playwright/index.mjs
+          node scripts/staging_device_journey.mjs --binary .temp/rehearsal/standalone/amail.exe \
+            --browser-module "$browser" --output .temp/rehearsal/device-standalone
+          node scripts/staging_device_journey.mjs --binary .temp/rehearsal/split/amail.exe \
+            --daemon .temp/rehearsal/split/amaild.exe --browser-module "$browser" \
+            --output .temp/rehearsal/device-split
+      - name: Require unchanged staging readback after the device journeys
+        if: always() && !cancelled() && steps.mail-before.outcome == 'success'
+        shell: bash
+        env:
+          WORKER_RUN: ${{ needs.admit.outputs.worker_run }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python infra/rewrite/staging.py --witness-mail ".temp/rehearsal/staged/staging-mail-apply-$WORKER_RUN.jsonl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reviewed-native-windows-acceptance
+          path: |
+            .temp/rehearsal/device-standalone/acceptance.json
+            .temp/rehearsal/device-split/acceptance.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+      - name: Retain redacted device fixture failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reviewed-native-windows-diagnostic
+          path: |
+            .temp/rehearsal/device-standalone/failure.json
+            .temp/rehearsal/device-split/failure.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  assemble:
+    name: Assemble and verify the unpublished reviewed preview
+    needs: [admit, device-staging]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.admit.outputs.primary_artifacts }}
+          run-id: ${{ needs.admit.outputs.primary_run }}
+          github-token: ${{ github.token }}
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.admit.outputs.arm_artifacts }}
+          run-id: ${{ needs.admit.outputs.arm_run }}
+          github-token: ${{ github.token }}
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: reviewed-native-windows-acceptance
+          path: .temp/rehearsal/acceptance
+      - name: Package Agent Skill and verify the exact bundle and device receipts
+        env:
+          RELEASE_VERSION: ${{ needs.admit.outputs.version }}
+        run: |
+          (cd skills && zip -q -r "../dist/amail-agent-skill-v${RELEASE_VERSION}.zip" amail)
+          (cd dist && sha256sum -- *.tar.gz *.zip >SHA256SUMS)
+          python infra/release/reviewed_native_rehearsal.py verify-bundle dist \
+            .temp/rehearsal/acceptance/device-standalone/acceptance.json \
+            .temp/rehearsal/acceptance/device-split/acceptance.json \
+            .temp/rehearsal/REVIEWED-PROVENANCE.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reviewed-native-preview-v${{ needs.admit.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reviewed-native-provenance-v${{ needs.admit.outputs.version }}
+          path: .temp/rehearsal/REVIEWED-PROVENANCE.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30

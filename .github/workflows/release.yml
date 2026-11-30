@@ -22,6 +22,9 @@ on:
         description: Check only both Apple Silicon layouts on macOS 15; no assembly or staging login
         type: boolean
         default: false
+      rehearse_reviewed_native:
+        description: REHEARSE_REVIEWED_NATIVE_ARCHIVES to replay the pinned checked archives without rebuilding
+        type: string
 
 env:
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -34,8 +37,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  rehearse-reviewed-native:
+    name: Rehearse the reviewed native release archives
+    if: github.event_name == 'workflow_dispatch' && inputs.rehearse_reviewed_native != ''
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/rehearse-reviewed-native.yml
+    with:
+      confirm: ${{ inputs.rehearse_reviewed_native }}
+    secrets: inherit
+
   preflight:
     name: Verify release source
+    if: github.event_name != 'workflow_dispatch' || inputs.rehearse_reviewed_native == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
