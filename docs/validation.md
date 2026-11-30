@@ -615,7 +615,7 @@ checksums, compared all ten native archives byte for byte with their originals,
 and matched the two receipt hashes to
 [the provenance record](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46521530587/artifacts/15427237508).
 Compared with the standalone archives, the split archives are 25–29% larger
-compressed (1.58–1.87 MiB more across these five targets); these figures measure
+compressed (1.6–1.9 MiB more across these five targets); these figures measure
 download size, not process latency or memory. This was an unpublished preview,
 not the original run retroactively passing or tagged publication. The release,
 production and site jobs were skipped. macOS 12–14 still lack live execution
