@@ -107,7 +107,7 @@ permissions:
 # Checks can supersede obsolete checks; shared-state manual operations never cancel each other.
 # Keep the existing manual group so in-flight acceptance remains mutually exclusive.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && (inputs.target == 'semantic-reuse-production' || inputs.target == 'production-inspect' || inputs.target == 'production' || inputs.target == 'production-complete' || inputs.target == 'production-api-only-maintenance' || inputs.target == 'production-fresh-bootstrap' || inputs.target == 'production-fresh-online') && 'amail-production-graph-writer' || (github.event_name == 'workflow_dispatch' && (inputs.target == 'semantic-reuse-staging-restore-ingress' || inputs.target == 'semantic-reuse-staging-resume' || inputs.target == 'semantic-reuse-staging' || inputs.target == 'staging' || inputs.target == 'staging-e2e' || inputs.target == 'staging-inspect' || inputs.target == 'staging-billing-diagnose' || inputs.target == 'staging-maintenance-repair' || inputs.target == 'staging-semantic-inspect' || inputs.target == 'staging-semantic-recovery' || inputs.target == 'staging-semantic-e2e' || inputs.target == 'staging-semantic-diagnose')) && 'amail-staging-graph-writer' || format('ci-{0}{1}', (github.event_name != 'workflow_dispatch' || inputs.target == 'checks') && 'checks-' || '', github.ref) }}
+  group: ${{ github.event_name == 'workflow_dispatch' && (inputs.target == 'semantic-reuse-production' || inputs.target == 'production-inspect' || inputs.target == 'production' || inputs.target == 'production-complete' || inputs.target == 'production-api-only-maintenance' || inputs.target == 'production-fresh-bootstrap' || inputs.target == 'production-fresh-online') && 'amail-production-graph-writer' || (github.event_name == 'workflow_dispatch' && (inputs.target == 'semantic-reuse-staging-restore-ingress' || inputs.target == 'semantic-reuse-staging-resume' || inputs.target == 'semantic-reuse-staging' || inputs.target == 'staging' || inputs.target == 'staging-e2e' || inputs.target == 'staging-inspect' || inputs.target == 'staging-billing-diagnose' || inputs.target == 'staging-maintenance-repair' || inputs.target == 'staging-semantic-inspect' || inputs.target == 'staging-semantic-recovery' || inputs.target == 'staging-semantic-e2e' || inputs.target == 'staging-semantic-diagnose')) && 'amail-staging-graph-writer' || (github.event_name == 'workflow_dispatch' && inputs.target == 'rewrite-staging' && format('rewrite-dispatch-{0}-{1}', inputs.confirm, github.ref)) || format('ci-{0}{1}', (github.event_name != 'workflow_dispatch' || inputs.target == 'checks') && 'checks-' || '', github.ref) }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'checks' }}
 
 jobs:
@@ -116,14 +116,15 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.target == 'rewrite-staging' &&
       (inputs.confirm == 'INSPECT_AMAIL_TYPESCRIPT_STAGING' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' ||
-       inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316') &&
+       inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316' ||
+       inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_MAIL_46447704811') &&
       (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main')
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/rewrite-candidate.yml
     with:
-      staging: ${{ inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316' && 'resume' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' && 'replace' || 'inspect' }}
+      staging: ${{ inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_MAIL_46447704811' && 'witness' || inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316' && 'resume' || inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING' && 'replace' || 'inspect' }}
       confirm: ${{ inputs.confirm }}
       scope: ${{ inputs.rewrite_scope }}
     secrets: inherit

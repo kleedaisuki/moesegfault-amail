@@ -43,6 +43,14 @@ RECOVERY_PRODUCER = {
 }
 RECOVERY_MANIFEST_SHA256 = "f9205025f7dea2f1086a68256cf8f975b96a3d7fbeeff5d78d742d5fca34d7b8"
 RECOVERY_JOURNAL_SHA256 = "cea832a64bad19d4f493c8b0281b047d99f6e148419fc33115243a43b56ec0c5"
+# Successful Worker/Windows producers and verified staging deployment. This
+# read-only witness does not depend on a different native runner's availability.
+WITNESS_PRODUCER = {
+    "kind": "hosted", "run_id": "46447704811", "run_attempt": "1",
+    "source_sha": "aed02245626fb6e266400497f87c49aeb1e887bf",
+}
+WITNESS_MANIFEST_SHA256 = "7399c098f1381a9fc5ba87a6629403b80b94c6d65ace2f1420d4d548bf4f49f9"
+WITNESS_RECEIPT_SHA256 = "2568b3f413993e464c9881de60331f6b975254df424fd44ecc6ebef45977b4b9"
 DOMAIN = "mail-staging.moesegfault.dev"
 SCOPES = {
     "mail": ("trace-sink", "events", "api", "ingress", "maintenance"),
@@ -475,8 +483,13 @@ def staged_api(
     if args.resume_mail and os.getenv("AMAIL_REWRITE_STAGING_CONFIRM") != RECOVERY_CONFIRM:
         raise StageError("staging_recovery_confirmation_required")
     source = provenance()
-    verify(OUTPUT, producer=RECOVERY_PRODUCER if recovery else None)
+    producer = WITNESS_PRODUCER if args.witness_mail else RECOVERY_PRODUCER if recovery else None
+    verify(OUTPUT, producer=producer)
     source["manifest_sha256"] = hashlib.sha256(safe_read(OUTPUT / "manifest.json")).hexdigest()
+    if args.witness_mail:
+        if source["manifest_sha256"] != WITNESS_MANIFEST_SHA256:
+            raise StageError("staging_witness_artifact_unverified")
+        source = WITNESS_PRODUCER | {"manifest_sha256": WITNESS_MANIFEST_SHA256}
     if recovery:
         if source["manifest_sha256"] != RECOVERY_MANIFEST_SHA256 or source["run_id"] == RECOVERY_PRODUCER["run_id"]:
             raise StageError("staging_recovery_artifact_unverified")
@@ -656,6 +669,12 @@ def check_receipt(api: Cloudflare, source: dict[str, str], scope: str, path: Pat
     print(f"PASS staging serving versions match the checked artifact for {scope}")
 
 
+def witness_mail(api: Cloudflare, source: dict[str, str], path: Path) -> None:
+    if hashlib.sha256(safe_read(path)).hexdigest() != WITNESS_RECEIPT_SHA256:
+        raise StageError("staging_witness_receipt_unverified")
+    check_receipt(api, source, "mail", path)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -663,18 +682,21 @@ def main() -> int:
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--resume-mail", type=Path, metavar="ORIGINAL_JOURNAL")
     mode.add_argument("--check-receipt", type=Path)
+    mode.add_argument("--witness-mail", type=Path, metavar="VERIFIED_RECEIPT")
     parser.add_argument("--recovery-source", type=Path, metavar="ORIGINAL_JOURNAL")
     parser.add_argument("--scope", choices=tuple(SCOPES), default="mail")
     args = parser.parse_args()
-    if (args.resume_mail or args.recovery_source) and args.scope != "mail":
-        parser.error("the named recovery only covers the mail scope")
+    if (args.resume_mail or args.recovery_source or args.witness_mail) and args.scope != "mail":
+        parser.error("the named recovery and witness only cover the mail scope")
     if args.recovery_source and not args.check_receipt:
         parser.error("--recovery-source requires --check-receipt")
     try:
         original = args.resume_mail or args.recovery_source
         recovery = recovery_receipt(original) if original else None
         api, source = staged_api(args, recovery=recovery is not None)
-        if args.check_receipt is not None:
+        if args.witness_mail is not None:
+            witness_mail(api, source, args.witness_mail)
+        elif args.check_receipt is not None:
             check_receipt(api, source, args.scope, args.check_receipt)
         elif recovery is not None:
             resume_mail(api, source, recovery)

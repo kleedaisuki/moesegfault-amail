@@ -31,7 +31,7 @@ on:
       staging:
         description: Existing staging Workers only
         type: choice
-        options: [none, inspect, replace, resume]
+        options: [none, inspect, replace, resume, witness]
         default: none
       confirm:
         description: Confirmation for replacing or recovering the checked staging bundle
@@ -63,7 +63,7 @@ concurrency:
 jobs:
   native:
     name: Native AOT ${{ matrix.rid }}
-    if: inputs.staging != 'inspect' && inputs.staging != 'resume'
+    if: inputs.staging != 'inspect' && inputs.staging != 'resume' && inputs.staging != 'witness'
     strategy:
       fail-fast: false
       matrix:
@@ -168,7 +168,7 @@ jobs:
 
   cloudflare:
     name: TypeScript Worker roles and binding contracts
-    if: inputs.staging != 'resume'
+    if: inputs.staging != 'resume' && inputs.staging != 'witness'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -348,9 +348,13 @@ jobs:
     name: Exercise the shipped Windows executable on the new staging runtime
     needs: [native, cloudflare, staging]
     if: >-
-      always() && !cancelled() && needs.staging.result == 'success' && inputs.scope == 'mail' &&
-      ((inputs.staging == 'replace' && needs.native.result == 'success' && needs.cloudflare.result == 'success') ||
-       inputs.staging == 'resume')
+      always() && !cancelled() && inputs.scope == 'mail' &&
+      ((needs.staging.result == 'success' &&
+        ((inputs.staging == 'replace' && needs.native.result == 'success' && needs.cloudflare.result == 'success') ||
+         inputs.staging == 'resume')) ||
+       (inputs.staging == 'witness' && inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_MAIL_46447704811' &&
+        github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+        (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main')))
     runs-on: windows-latest
     environment: staging
     concurrency:
@@ -374,12 +378,12 @@ jobs:
         with:
           node-version: '24'
       - uses: actions/download-artifact@v4
-        if: inputs.staging != 'resume'
+        if: inputs.staging != 'resume' && inputs.staging != 'witness'
         with:
           name: amail-native-aot-candidate-win-x64-${{ github.sha }}
           path: .temp/ci/rewrite/installation
       - uses: actions/download-artifact@v4
-        if: inputs.staging != 'resume'
+        if: inputs.staging != 'resume' && inputs.staging != 'witness'
         with:
           artifact-ids: ${{ needs.cloudflare.outputs.artifact-id }}
           path: .temp/ci/rewrite/workers/
@@ -409,9 +413,34 @@ jobs:
           path: .temp/ci/rewrite/original/
           merge-multiple: true
       - uses: actions/download-artifact@v4
+        if: inputs.staging != 'witness'
         with:
           name: amail-typescript-staging-receipt-${{ github.sha }}
           path: .temp/ci/rewrite/witness
+      - uses: actions/download-artifact@v4
+        if: inputs.staging == 'witness'
+        with:
+          artifact-ids: '15393830266'
+          run-id: '46447704811'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/installation/
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.staging == 'witness'
+        with:
+          artifact-ids: '15393415259'
+          run-id: '46447704811'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/workers/
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.staging == 'witness'
+        with:
+          artifact-ids: '15391947065'
+          run-id: '46447704811'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/witness/
+          merge-multiple: true
       - name: Install the exact Windows package and browser fixture
         shell: bash
         run: |
@@ -429,6 +458,7 @@ jobs:
             replace) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-apply-$GITHUB_RUN_ID.jsonl" ;;
             resume) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-resume-$GITHUB_RUN_ID.jsonl" \
               --recovery-source .temp/ci/rewrite/original/staging-mail-apply-46444908316.jsonl ;;
+            witness) python infra/rewrite/staging.py --witness-mail .temp/ci/rewrite/witness/staging-mail-apply-46447704811.jsonl ;;
             *) exit 2 ;;
           esac
       - name: Exercise real staging Identity and subscription navigation without authorization to spend
@@ -450,6 +480,7 @@ jobs:
             replace) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-apply-$GITHUB_RUN_ID.jsonl" ;;
             resume) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-resume-$GITHUB_RUN_ID.jsonl" \
               --recovery-source .temp/ci/rewrite/original/staging-mail-apply-46444908316.jsonl ;;
+            witness) python infra/rewrite/staging.py --witness-mail .temp/ci/rewrite/witness/staging-mail-apply-46447704811.jsonl ;;
             *) exit 2 ;;
           esac
       - uses: actions/upload-artifact@v4
