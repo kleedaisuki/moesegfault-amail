@@ -247,7 +247,7 @@ jobs:
           artifact-ids: ${{ needs.cloudflare.outputs.artifact-id }}
           path: .temp/ci/rewrite/workers/
           merge-multiple: true
-      - name: Prove PKCE, protected storage, profile lease and archive semantics over HTTPS
+      - name: Prove login, mail archives and safe send recovery over HTTPS
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gnome-keyring
@@ -257,8 +257,10 @@ jobs:
           read -r version native <<< "$selected"
           test "$native" = true
           python infra/rewrite/native_artifact.py install linux-x64 "$version" .temp/ci/rewrite/linux-candidate .temp/ci/rewrite/installed-linux
+          reference=$(python infra/rewrite/reference.py linux-x64)
           python infra/rewrite/combined.py --binary .temp/ci/rewrite/installed-linux/amail \
-            --worker .temp/ci/rewrite/workers/api.mjs --migrations .temp/ci/rewrite/workers/mail-migrations
+            --worker .temp/ci/rewrite/workers/api.mjs --migrations .temp/ci/rewrite/workers/mail-migrations \
+            --outbound --rollback-binary "$reference"
       - name: Show bounded synthetic fixture diagnostics
         if: failure()
         run: |

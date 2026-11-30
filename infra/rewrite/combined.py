@@ -18,7 +18,7 @@ import tempfile
 import tomllib
 from typing import Any, TextIO
 from urllib.parse import quote
-from urllib.request import build_opener, HTTPSHandler, ProxyHandler
+from urllib.request import build_opener, HTTPSHandler, ProxyHandler, Request
 from zipfile import ZipFile
 
 from tls_fixture import generate
@@ -32,6 +32,31 @@ SUBJECT = "Runtime parity 測試"
 TEXT = b"first line\r\nsecond line\n"
 BINARY_BYTES = bytes(range(256))
 TOKEN = "amail-cli-staging"
+SEND_RECIPIENT = "parity@outbound.example.test"
+
+PROVIDER_ADAPTER: str = r'''
+import MailApi from "./checked-api.mjs";
+export default class EmailFixture extends MailApi {
+  constructor(ctx, env) {
+    super(ctx, {...env, EMAIL: {
+      async send(message) {
+        const attachment = message.attachments?.[0];
+        const response = await env.TEST_PROVIDER.fetch("https://fixture.invalid/send", {
+          method: "POST",
+          body: JSON.stringify({
+            from: message.from, to: message.to, subject: message.subject, text: message.text,
+            attachment: attachment && {
+              filename: attachment.filename, type: attachment.type, bytes: Array.from(attachment.content),
+            },
+          }),
+        });
+        if (!response.ok) throw new Error("fixture provider response unavailable");
+        return await response.json();
+      },
+    }});
+  }
+}
+'''
 
 BRIDGE: str = r'''
 import assert from "node:assert/strict";
@@ -51,6 +76,11 @@ const user = "runtime-parity-fixture";
 const ownId = "a0000000-0000-4000-8000-000000000001";
 const foreignId = "a0000000-0000-4000-8000-000000000002";
 const mailbox = "runtime-parity@mail-staging.moesegfault.dev";
+const recipient = "parity@outbound.example.test";
+const outbound = process.env.FIXTURE_OUTBOUND === "1";
+const providerCalls = [];
+let dropAccepted = false;
+let droppedAccepted = 0;
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwks = { keys: [{ ...publicKey.export({ format: "jwk" }), kid: "fixture", alg: "RS256", use: "sig" }] };
 const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -63,7 +93,23 @@ function token(issuer, use, nonce) {
 }
 let egress = 0;
 const runtime = new Miniflare(convertV4MiniflareOptions({ cf: false, workers: [{
-  name: "native-two-runtime-fixture", modules: true, scriptPath: process.env.FIXTURE_WORKER,
+  name: "native-two-runtime-fixture",
+  ...(outbound ? {
+    modulesRoot: root,
+    modules: [
+      {type: "ESModule", path: join(root, "provider-adapter.mjs"), contents: process.env.FIXTURE_PROVIDER_ADAPTER},
+      {type: "ESModule", path: join(root, "checked-api.mjs"), contents: readFileSync(process.env.FIXTURE_WORKER, "utf8")},
+    ],
+    serviceBindings: {
+      async TEST_PROVIDER(request) {
+        assert.equal(request.url, "https://fixture.invalid/send");
+        const data = await request.json();
+        providerCalls.push(data);
+        return data.subject === "Runtime outbound accepted" ?
+          Response.json({messageId: "fixture-provider-id"}) : new Response(null, {status: 502});
+      },
+    },
+  } : {modules: true, scriptPath: process.env.FIXTURE_WORKER}),
   compatibilityDate: process.env.FIXTURE_COMPAT_DATE,
   d1Databases: ["MAIL_DB"], r2Buckets: ["MAIL_BODIES"],
   bindings: {
@@ -149,7 +195,22 @@ const server = createServer({
     }
     if (url.pathname === "/fixture/evidence") {
       const row = await db.prepare("SELECT is_read, deleted_at FROM messages WHERE id=?").bind(ownId).first();
-      return respond(res, 200, {egress, exchanges, revoked, row});
+      const send = outbound ? {
+        calls: providerCalls, dropped: droppedAccepted,
+        journals: (await db.prepare("SELECT idem_key, state, provider_id FROM send_requests ORDER BY idem_key").all()).results,
+      } : null;
+      return respond(res, 200, {egress, exchanges, revoked, row, send});
+    }
+    if (outbound && url.pathname === "/fixture/arm-send" && req.method === "POST") {
+      const mode = data.toString();
+      assert.ok(mode === "drop-accepted" || mode === "ambiguous");
+      assert.equal(providerCalls.length, mode === "drop-accepted" ? 0 : 1);
+      await db.prepare(`UPDATE send_release_gates SET canary_owner_iss=?1,canary_owner_sub=?2,
+        canary_recipient_sha256=?3,canary_expires_at=unixepoch()+600,canary_used_by=NULL
+        WHERE id=1 AND EXISTS(SELECT 1 FROM send_policy WHERE scope='global' AND state='held')`)
+        .bind(workerIssuer, user, createHash("sha256").update(recipient).digest("hex")).run();
+      dropAccepted = mode === "drop-accepted";
+      return respond(res, 200, {ready: true});
     }
     assert.ok(url.pathname.startsWith("/v1/"), url.pathname);
     const headers = new Headers();
@@ -161,8 +222,18 @@ const server = createServer({
     });
     const reply = Object.fromEntries(response.headers);
     for (const key of ["connection", "transfer-encoding", "content-encoding", "content-length"]) delete reply[key];
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (dropAccepted && url.pathname === "/v1/messages/send" && response.status === 202) {
+      dropAccepted = false;
+      droppedAccepted++;
+      assert.ok(bytes.length > 5);
+      res.writeHead(response.status, {...reply, "content-length": bytes.length});
+      res.write(bytes.subarray(0, 5));
+      setTimeout(() => res.destroy(), 20);
+      return;
+    }
     res.writeHead(response.status, reply);
-    res.end(Buffer.from(await response.arrayBuffer()));
+    res.end(bytes);
   } catch (error) {
     console.error(error);
     respond(res, 500, {code: "fixture_failure"});
@@ -206,7 +277,7 @@ def digest(path: Path) -> str:
 
 
 def native_journey(binary: Path, origin: str, certificate: Path, home: Path,
-                   archive: Path, keyring: dict[str, str]) -> list[str]:
+                   archive: Path, keyring: dict[str, str], *, outbound: bool, rollback: Path | None) -> list[str]:
     tls = ssl.create_default_context(cafile=str(certificate))
     local = build_opener(ProxyHandler({}), HTTPSHandler(context=tls))
     (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
@@ -220,12 +291,12 @@ def native_journey(binary: Path, origin: str, certificate: Path, home: Path,
         env.pop(name.upper(), None)
     outcomes: list[str] = []
 
-    def command(*args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([binary, *args], cwd=home, env=env, timeout=30,
+    def command(*args: str, using: Path = binary) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([using, *args], cwd=home, env=env, timeout=30,
                               capture_output=True, text=True, encoding="utf-8")
 
-    def request(*args: str, status: int = 0) -> list[Any]:
-        result = command(*args)
+    def request(*args: str, status: int = 0, using: Path = binary) -> list[Any]:
+        result = command(*args, using=using)
         assert result.returncode == status, (args, result.returncode, result.stderr, result.stdout)
         payload = result.stdout if status == 0 else result.stderr
         return [json.loads(line) for line in payload.splitlines()]
@@ -233,6 +304,86 @@ def native_journey(binary: Path, origin: str, certificate: Path, home: Path,
     def evidence() -> dict[str, Any]:
         with local.open(origin + "/fixture/evidence", timeout=20) as response:
             return json.load(response)
+
+    def outbound_checks() -> list[str]:
+        def draft(name: str, title: str) -> Path:
+            source = home / name
+            (source / "assets").mkdir(parents=True)
+            (source / "manifest.toml").write_text(
+                f"version=1\nfrom='{MAILBOX}'\nto=['{SEND_RECIPIENT}']\nsubject='{title}'\n"
+                "[[assets]]\npath='assets/vector.bin'\nfilename='vector.bin'\n"
+                "content_type='application/octet-stream'\ndisposition='attachment'\n",
+                encoding="utf-8",
+            )
+            (source / "body.txt").write_text("Synthetic outbound boundary.\n", encoding="utf-8")
+            (source / "assets" / "vector.bin").write_bytes(BINARY_BYTES)
+            target = home / (name + ".zip")
+            assert request("pack", str(source), "-o", str(target))[0]["packed"]
+            return target
+
+        def failure(payload: Path, code: str, next_action: str, *args: str) -> str:
+            records = request("--machine", "send", str(payload), *args, status=1)
+            fields = {row["event"]: row["data"] for row in records}
+            assert fields["error"]["code"] == code and fields["error"]["next_action"] == next_action, fields
+            return str(fields["send_intent"]["idempotency_key"])
+
+        def arm(mode: str) -> None:
+            with local.open(Request(origin + "/fixture/arm-send", data=mode.encode("ascii")), timeout=20) as response:
+                assert json.load(response) == {"ready": True}
+
+        accepted = draft("first-send", "Runtime outbound accepted")
+        uncertain = draft("second-send", "Runtime outbound ambiguous")
+        key = failure(accepted, "send_held", "stop")
+        assert evidence()["send"] == {"calls": [], "dropped": 0, "journals": []}
+        arm("drop-accepted")
+        assert failure(accepted, "response_incomplete", "query_send_status") == key
+        assert request("--machine", "send-status", key, "--local", status=1)[-1]["data"]["code"] == "local_error"
+
+        assert request("daemon", "stop")[0]["stopped"]
+        recovery_binary = rollback or binary
+        receipt = request("send-status", key, using=recovery_binary)[0]
+        assert receipt["state"] == "accepted" and receipt["projection_state"] == "archived"
+        assert receipt["interpretation"] == "provider_acceptance_not_delivery_confirmation"
+        target = receipt["id"]
+        replay = request("send", str(accepted), using=recovery_binary)[0]
+        assert replay["id"] == target and replay["state"] == "accepted"
+        if rollback is not None:
+            assert request("daemon", "stop", using=rollback)[0]["stopped"]
+        local_receipt = request("send-status", key, "--local")[0]
+        assert local_receipt["id"] == target and local_receipt["source"] == "local"
+        assert local_receipt["idempotency_key"] == key
+        assert request("get", target)[0]["metadata"]["provider_id"] == "fixture-provider-id"
+        retained = home / "retained-send.zip"
+        assert request("read", target, "-o", str(retained))[0]["path"] == str(retained)
+        assert retained.read_bytes() == accepted.read_bytes()
+        assert failure(uncertain, "idempotency_payload_mismatch", "fix_input", "--idempotency-key", key) == key
+
+        arm("ambiguous")
+        unknown_key = failure(uncertain, "send_outcome_unknown", "query_send_status")
+        unknown = request("send-status", unknown_key)[0]
+        assert unknown["state"] == "unknown" and unknown["projection_state"] == "not_applicable"
+        assert failure(uncertain, "send_outcome_unknown", "query_send_status") == unknown_key
+        assert request("--machine", "send-status", unknown_key, "--local", status=1)[-1]["data"]["code"] == "local_error"
+
+        observed = evidence()["send"]
+        assert observed["dropped"] == 1
+        assert [call["subject"] for call in observed["calls"]] == ["Runtime outbound accepted", "Runtime outbound ambiguous"]
+        for call in observed["calls"]:
+            assert call["from"] == MAILBOX and call["to"] == [SEND_RECIPIENT]
+            assert call["text"].rstrip("\r\n") == "Synthetic outbound boundary."
+            assert call["attachment"] == {"filename": "vector.bin", "type": "application/octet-stream",
+                                          "bytes": list(BINARY_BYTES)}
+        assert {row["idem_key"]: (row["state"], row["provider_id"]) for row in observed["journals"]} == {
+            key: ("sent", "fixture-provider-id"), unknown_key: ("unknown", None),
+        }
+        verified = [
+            "held outbound sends do not reach the provider; an armed intent preserves exact draft bytes",
+            "lost acceptance response survives daemon restart, same-key recovery, durable receipt and projection",
+            "changed payload and ambiguous provider responses never cause a second provider submission",
+        ]
+        if rollback is not None:
+            verified.append("Rust rollback recovers the C#-created pending intent and C# reads the Rust-written receipt")
+        return verified
 
     try:
         with running([str(binary), "auth", "login", "--no-browser"], env, cwd=home) as cli:
@@ -297,6 +448,9 @@ def native_journey(binary: Path, origin: str, certificate: Path, home: Path,
         assert request("--machine", "get", OWN_ID, status=1)[-1]["data"]["code"] == "not_found"
         outcomes.append("explicit mark and delete mutate D1, tombstone remains invisible")
 
+        if outbound:
+            outcomes.extend(outbound_checks())
+
         assert not request("auth", "logout")[0]["authenticated"]
         assert not request("auth", "status")[0]["authenticated"]
         final = evidence()
@@ -358,13 +512,19 @@ def main() -> None:
     parser.add_argument("--worker", type=Path, required=True)
     parser.add_argument("--migrations", type=Path, default=ROOT / "workers/deployment/mail-migrations")
     parser.add_argument("--receipt", type=Path, default=SCRATCH / "combined-result.json")
+    parser.add_argument("--outbound", action="store_true", help="exercise native send recovery with the checked TypeScript API")
+    parser.add_argument("--rollback-binary", type=Path, help="recover the outbound intent with the published Rust release")
     parser.add_argument("--keyring-daemon", default=shutil.which("gnome-keyring-daemon"))
     args = parser.parse_args()
     if not args.keyring_daemon:
         parser.error("install gnome-keyring (for the isolated Linux Secret Service fixture)")
+    if args.rollback_binary and not args.outbound:
+        parser.error("--rollback-binary requires --outbound")
     if not args.receipt.resolve().is_relative_to(ROOT / ".temp"):
         parser.error("the receipt must stay within the repository .temp directory")
     binary: Path = args.binary.resolve(strict=True)
+    rollback: Path | None = args.rollback_binary.resolve(strict=True) if args.rollback_binary else None
+    rollback_hash = digest(rollback) if rollback is not None else None
     worker: Path = args.worker.resolve(strict=True)
     migrations: Path = args.migrations.resolve(strict=True)
     native_hash, worker_hash = digest(binary), digest(worker)
@@ -383,6 +543,7 @@ def main() -> None:
             "FIXTURE_ROOT": str(ROOT), "FIXTURE_CERT": str(tls), "FIXTURE_WORKER": str(worker),
             "FIXTURE_ARCHIVE": str(archive), "FIXTURE_COMPAT_DATE": compat,
             "FIXTURE_MIGRATIONS": str(migrations),
+            "FIXTURE_OUTBOUND": "1" if args.outbound else "0", "FIXTURE_PROVIDER_ADAPTER": PROVIDER_ADAPTER,
         }
         entry = "data:text/javascript;base64," + b64encode(BRIDGE.encode()).decode()
         with (SCRATCH / "combined-fixture.log").open("w", encoding="utf-8") as log:
@@ -391,12 +552,17 @@ def main() -> None:
             ) as process:
                 origin = wait_line(process, 30)
                 assert origin.startswith("https://localhost:"), origin
-                outcomes = native_journey(binary, origin, tls / "ca.pem", home, archive, keyring)
+                outcomes = native_journey(binary, origin, tls / "ca.pem", home, archive, keyring,
+                                          outbound=args.outbound, rollback=rollback)
     if (native_hash, worker_hash) != (digest(binary), digest(worker)):
         raise RuntimeError("candidate bytes changed during the journey")
     receipt = {"native_sha256": native_hash,
                "worker_sha256": worker_hash,
                "compatibility_date": compat, "outcomes": outcomes}
+    if rollback is not None:
+        if rollback_hash != digest(rollback):
+            raise RuntimeError("rollback bytes changed during the journey")
+        receipt["rollback_sha256"] = rollback_hash
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     args.receipt.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     for row in outcomes:
