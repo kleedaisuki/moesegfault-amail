@@ -91,7 +91,7 @@ def unique_auth_home(run_dir: Path) -> Path:
     return homes[0]
 
 
-def recoverable_run_nonce(password: str, run_id: str | None = None, attempt: str | None = None) -> str:
+def recoverable_run_nonce(password: str) -> str:
     """Derive a private alias suffix from the protected synthetic password.
 
     An operator can reconstruct the exact orphaned alias after a runner crash
@@ -99,8 +99,8 @@ def recoverable_run_nonce(password: str, run_id: str | None = None, attempt: str
     guessable from the public Actions run URL alone.
     """
 
-    run_id = os.environ.get("GITHUB_RUN_ID", "") if run_id is None else run_id
-    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "") if attempt is None else attempt
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
     if not re.fullmatch(r"[0-9]{1,20}", run_id) or not re.fullmatch(r"[0-9]{1,3}", attempt):
         raise HostedProbeError("github_run_coordinates_missing")
     message = f"amail-staging-e2e/v1:{run_id}:{attempt}".encode("ascii")
