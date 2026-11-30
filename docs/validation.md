@@ -44,6 +44,21 @@ credential persistence, denial without a native session, billing short-code
 navigation and cancellation without changing entitlements, cloud/local profile
 release, and native/browser revocation. No spending or production changes.
 
+The shared Native AOT build later exposed an early Windows timer wakeup in the
+synthetic local-expiry case. Source `0a82ad4` waits until the monotonic clock
+admits another poll; the existing assertion still requires zero token requests.
+[Run 46453458761](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46453458761)
+passed all seven approval and thirteen device cases for Windows package
+`15395410980` (browser receipts `15394918259`). The archive, simulated browser
+receipts, and [real staging retest 46454177913](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46454177913)
+all identify executable SHA-256
+`58d59d7c6ee01175b1bbe6ddd8477f50daa006b211528aae092239ba64532d39`.
+Real-user receipt `15394754758` passed the same checks and cleanup without
+changing any Worker version. The corrected Linux x64 package also passed the
+isolated HTTPS journey using the same staged API module and a disposable
+Secret Service; a separate Linux expiry probe processed sixteen one-second
+grants with a two-second polling interval and captured zero token requests.
+
 The two independent staging Workers switched to the same checked TypeScript
 artifact `15393415259`. Each run read back the exact module and serving
 version, with private routes closed:
