@@ -16,6 +16,7 @@ from .staging import (
     HANDLERS,
     PERIPHERAL_MANIFEST_SHA256,
     PERIPHERAL_PRODUCER,
+    RUST_WINDOWS_SHA256,
     SCOPES,
     WITNESS_LEGACY_MIME,
     WITNESS_MANIFEST_SHA256,
@@ -50,6 +51,9 @@ MONITOR_BUNDLE = Evidence(PERIPHERAL_PRODUCER["run_id"], "15393415259", PERIPHER
 MONITOR_SOURCE = "44cf9c6035126665a160b18182bdbfeb260aacc0"
 INBOUND = Evidence("46482606879", "15408262786",
                    "319175f9135dde04d61746198b136469a4c2ccad11424381e4014e83ad1c4735")
+RUST_INBOUND = Evidence("46483900875", "15408592770",
+                        "221a6b86a1ba52c217dfd617196c3b94f3238bec69b463803ff30ac64610ea40")
+INBOUND_OUTCOME = "native_pkce_smtp_zip_search_delete_and_cleanup_verified"
 OUTBOUND = Evidence("46479823960", "15406589919",
                     "acbf477d9438382a417a6d61c007bcfb91a2c90a11af2921b1efb4cfa76761ee")
 RUNTIME_PATHS = ("workers/ts", "workers/deployment", ":(exclude)workers/ts/README.md")
@@ -101,9 +105,10 @@ def staging_pins(file: Path, proof: Evidence, *, role_monitor: bool = False) -> 
             for role in roles}
 
 
-def mail_witness(file: Path, proof: Evidence, kind: str, mailbox: str, outcome: str) -> None:
+def mail_witness(file: Path, proof: Evidence, kind: str, mailbox: str, outcome: str,
+                 *, executable: str = WITNESS_WINDOWS_SHA256) -> None:
     expected = {
-        "schema": f"amail-rewrite-staging-{kind}/v1", "run_id": proof.run_id, "binary_sha256": WITNESS_WINDOWS_SHA256,
+        "schema": f"amail-rewrite-staging-{kind}/v1", "run_id": proof.run_id, "binary_sha256": executable,
         "mailbox_kind": mailbox, "outcome": outcome,
     }
     if kind == "inbound" and WITNESS_LEGACY_MIME:
@@ -163,7 +168,7 @@ def monitor_witness(folder: Path, current: dict[str, str]) -> dict[str, str]:
 
 
 def build(candidate: Path, staged: Path, deployment: Path, monitor: Path, inbound: Path, outbound: Path,
-          *, monitor_bundle: Path | None = None) -> dict[str, Any]:
+          *, rust_inbound: Path, monitor_bundle: Path | None = None) -> dict[str, Any]:
     runtime_lineage()
     current = json.loads(CANDIDATE.checked_bytes(candidate / "manifest.json"))
     previous = json.loads(STAGED.checked_bytes(staged / "manifest.json"))
@@ -176,7 +181,8 @@ def build(candidate: Path, staged: Path, deployment: Path, monitor: Path, inboun
         assert monitor_bundle is not None
         independent["role_monitor_bundle"] = monitor_witness(monitor_bundle, current["files"])
     pins = staging_pins(deployment, DEPLOYMENT) | staging_pins(monitor, ROLE_MONITOR, role_monitor=True)
-    mail_witness(inbound, INBOUND, "inbound", "tmpaddr", "native_pkce_smtp_zip_search_delete_and_cleanup_verified")
+    mail_witness(inbound, INBOUND, "inbound", "tmpaddr", INBOUND_OUTCOME)
+    mail_witness(rust_inbound, RUST_INBOUND, "inbound", "tmpaddr", INBOUND_OUTCOME, executable=RUST_WINDOWS_SHA256)
     mail_witness(outbound, OUTBOUND, "outbound", "managed_permanent",
                  "native_pkce_one_provider_acceptance_idempotent_replay_feedback_self_delivery_and_cleanup_verified")
     roles, migrations = deployment_plan(candidate, current["files"])
@@ -186,6 +192,7 @@ def build(candidate: Path, staged: Path, deployment: Path, monitor: Path, inboun
         "staging": {"bundle": bundle(STAGED, WITNESS_PRODUCER), "mail_deployment": asdict(DEPLOYMENT),
                     "role_monitor_deployment": asdict(ROLE_MONITOR), "verified_serving": pins,
                     "inbound": asdict(INBOUND), "outbound": asdict(OUTBOUND), "windows_sha256": WITNESS_WINDOWS_SHA256,
+                    "rust_reference": {"inbound": asdict(RUST_INBOUND), "windows_sha256": RUST_WINDOWS_SHA256},
                     **independent},
         "workers": roles, "migration_history": migrations,
         "mail_activation_order": list(SCOPES["mail"]), "independent_production": ["role-monitor"],
@@ -196,13 +203,13 @@ def build(candidate: Path, staged: Path, deployment: Path, monitor: Path, inboun
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("candidate", "staged", "deployment", "monitor", "inbound", "outbound"):
+    for name in ("candidate", "staged", "deployment", "monitor", "inbound", "outbound", "rust-inbound"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--monitor-bundle", type=Path)
     args = parser.parse_args()
     try:
         result = build(args.candidate, args.staged, args.deployment, args.monitor, args.inbound, args.outbound,
-                       monitor_bundle=args.monitor_bundle)
+                       rust_inbound=args.rust_inbound, monitor_bundle=args.monitor_bundle)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Production plan not prepared: {error}", file=sys.stderr)
         return 1

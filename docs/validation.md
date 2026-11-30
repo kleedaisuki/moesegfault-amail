@@ -314,6 +314,15 @@ acceptance. Stage serving versions matched the checked artifact before and
 after both live mail runs. The refreshed offline production candidate plan
 incorporates the two receipts; production was not contacted or changed.
 
+The [public Rust compatibility run 46483900875](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46483900875)
+used the exact Windows executable extracted from the published v0.4.0 archive,
+not the Native AOT candidate. It passed the same real staging native login,
+two-message SMTP, MIME, ZIP, relation search and temporary-route cleanup
+journey. The five TypeScript serving versions matched the checked bundle
+before and after. The [distinct receipt](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46483900875/artifacts/15408592770)
+is pinned separately in the offline production plan: it proves existing
+clients need not upgrade for the tested inbound contract.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)

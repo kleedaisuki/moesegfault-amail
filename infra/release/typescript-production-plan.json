@@ -80,6 +80,14 @@
       "run_id": "46451952622",
       "sha256": "b5363a0ade5229bbb42e6806160fe80374ffc092e81d8fc8a30a4da524619e16"
     },
+    "rust_reference": {
+      "inbound": {
+        "artifact_id": "15408592770",
+        "run_id": "46483900875",
+        "sha256": "221a6b86a1ba52c217dfd617196c3b94f3238bec69b463803ff30ac64610ea40"
+      },
+      "windows_sha256": "0f0f69da31fd7e6f5dcea3d4cab681793108a7eec59da3a3ece8dcc7b019b956"
+    },
     "verified_serving": {
       "api": {
         "deployment_id": "449d75ec-b4d6-41c8-ab15-82e6f8ea45fc",

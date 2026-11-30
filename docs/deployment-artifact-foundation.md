@@ -166,6 +166,9 @@ To reproduce it, restore the same-run checked and staged Worker bundle (run
 (artifacts `15408262786`, `15406589919`) to the repository's `.temp` directory.
 The inbound receipt attests the archived Rust header values; the two witness
 runs reference the same Windows executable that passed device acceptance.
+Restore the distinct public Rust v0.4.0 inbound receipt (run `46483900875`,
+artifact `15408592770`) as well. It proves old-client compatibility, not
+Native AOT acceptance; the executable digests must not match.
 The independent monitor proof is retained only if its module, configuration
 and migrations are byte-identical to the new artifact.
 
@@ -174,7 +177,8 @@ python -m infra.rewrite.production_plan \
   --candidate "$mail_bundle" --staged "$mail_bundle" \
   --deployment "$mail_staging_journal" --monitor "$role_monitor_staging_journal" \
   --monitor-bundle "$role_monitor_bundle" \
-  --inbound "$inbound_witness" --outbound "$outbound_witness"
+  --inbound "$inbound_witness" --outbound "$outbound_witness" \
+  --rust-inbound "$rust_inbound_witness"
 ```
 
 The trusted live predecessor is still needed: verify serving versions,
