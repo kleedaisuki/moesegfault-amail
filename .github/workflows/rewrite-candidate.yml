@@ -366,8 +366,8 @@ jobs:
         ((inputs.staging == 'replace' && needs.native.result == 'success' && needs.cloudflare.result == 'success') ||
          inputs.staging == 'resume')) ||
        (inputs.staging == 'witness' &&
-        (contains(fromJSON('["WITNESS_AMAIL_TYPESCRIPT_MAIL_46447704811","WITNESS_AMAIL_TYPESCRIPT_INBOUND_46447704811"]'), inputs.confirm) ||
-         (inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_SEND_46447704811' && github.ref == 'refs/heads/codex/runtime-rewrite')) &&
+        (contains(fromJSON('["WITNESS_AMAIL_TYPESCRIPT_MAIL_46474069588","WITNESS_AMAIL_TYPESCRIPT_INBOUND_46474069588"]'), inputs.confirm) ||
+         (inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_SEND_46474069588' && github.ref == 'refs/heads/codex/runtime-rewrite')) &&
         github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
         (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main')))
     runs-on: windows-latest
@@ -375,13 +375,13 @@ jobs:
     concurrency:
       group: amail-staging-graph-writer
       cancel-in-progress: false
-    timeout-minutes: ${{ inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_SEND_46447704811' && 25 || 20 }}
+    timeout-minutes: ${{ inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_SEND_46474069588' && 25 || 20 }}
     permissions:
       contents: read
       actions: read
     env:
       AMAIL_REWRITE_STAGING_MODE: ${{ inputs.staging }}
-      AMAIL_REWRITE_MAIL_JOURNEY: ${{ inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_SEND_46447704811' && 'outbound' || inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_INBOUND_46447704811' && 'inbound' || 'device' }}
+      AMAIL_REWRITE_MAIL_JOURNEY: ${{ inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_SEND_46474069588' && 'outbound' || inputs.confirm == 'WITNESS_AMAIL_TYPESCRIPT_INBOUND_46474069588' && 'inbound' || 'device' }}
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.temp/ci/rewrite/chromium
     steps:
       - uses: actions/checkout@v4
@@ -437,17 +437,17 @@ jobs:
       - uses: actions/download-artifact@v4
         if: inputs.staging == 'witness'
         with:
-          # Mail receipts keep their original binary; the device witness admits the current preview.
-          artifact-ids: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'device' && '15403032202' || '15399880186' }}
-          run-id: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'device' && '46471147864' || '46460473098' }}
+          # Reuse the exact Windows package built with the admitted Worker artifact.
+          artifact-ids: '15403329512'
+          run-id: '46474069588'
           github-token: ${{ github.token }}
           path: .temp/ci/rewrite/installation/
           merge-multiple: true
       - uses: actions/download-artifact@v4
         if: inputs.staging == 'witness'
         with:
-          artifact-ids: '15393415259'
-          run-id: '46447704811'
+          artifact-ids: '15403623704'
+          run-id: '46474069588'
           github-token: ${{ github.token }}
           path: .temp/ci/rewrite/workers/
           merge-multiple: true
@@ -455,7 +455,7 @@ jobs:
         if: inputs.staging == 'witness'
         with:
           artifact-ids: '15391947065'
-          run-id: '46447704811'
+          run-id: '46474069588'
           github-token: ${{ github.token }}
           path: .temp/ci/rewrite/witness/
           merge-multiple: true
@@ -490,7 +490,7 @@ jobs:
             replace) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-apply-$GITHUB_RUN_ID.jsonl" ;;
             resume) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-resume-$GITHUB_RUN_ID.jsonl" \
               --recovery-source .temp/ci/rewrite/original/staging-mail-apply-46444908316.jsonl ;;
-            witness) python infra/rewrite/staging.py --witness-mail .temp/ci/rewrite/witness/staging-mail-apply-46447704811.jsonl ;;
+            witness) python infra/rewrite/staging.py --witness-mail .temp/ci/rewrite/witness/staging-mail-apply-46474069588.jsonl ;;
             *) exit 2 ;;
           esac
       - name: Exercise real staging Identity and subscription navigation without authorization to spend
@@ -508,8 +508,8 @@ jobs:
         env:
           AMAIL_STAGING_E2E_CONFIRM: RUN_STAGING_E2E
           AMAIL_STAGING_TEST_BINARY: ${{ github.workspace }}/.temp/staging-cli/amail.exe
-          AMAIL_REWRITE_INBOUND_SHA256: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'inbound' && 'b2342029fd02d56b99ef2cd2fb3bd7649f4764fe25186901aef47f9a43cd39af' || '' }}
-          AMAIL_REWRITE_OUTBOUND_SHA256: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'outbound' && 'b2342029fd02d56b99ef2cd2fb3bd7649f4764fe25186901aef47f9a43cd39af' || '' }}
+          AMAIL_REWRITE_INBOUND_SHA256: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'inbound' && '8130bcc2d11443f13ec6e218f2a3c0815f419dff480325d5ca420a0a0d504fbd' || '' }}
+          AMAIL_REWRITE_OUTBOUND_SHA256: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'outbound' && '8130bcc2d11443f13ec6e218f2a3c0815f419dff480325d5ca420a0a0d504fbd' || '' }}
           AMAIL_STAGING_CANARY_CONFIRM: ${{ env.AMAIL_REWRITE_MAIL_JOURNEY == 'outbound' && 'RUN_STAGING_REWRITE_OWNED_SEND' || '' }}
           STAGING_E2E_USERNAME: ${{ secrets.STAGING_E2E_USERNAME }}
           STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
@@ -529,7 +529,7 @@ jobs:
             replace) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-apply-$GITHUB_RUN_ID.jsonl" ;;
             resume) python infra/rewrite/staging.py --check-receipt ".temp/ci/rewrite/witness/staging-mail-resume-$GITHUB_RUN_ID.jsonl" \
               --recovery-source .temp/ci/rewrite/original/staging-mail-apply-46444908316.jsonl ;;
-            witness) python infra/rewrite/staging.py --witness-mail .temp/ci/rewrite/witness/staging-mail-apply-46447704811.jsonl ;;
+            witness) python infra/rewrite/staging.py --witness-mail .temp/ci/rewrite/witness/staging-mail-apply-46474069588.jsonl ;;
             *) exit 2 ;;
           esac
       - uses: actions/upload-artifact@v4

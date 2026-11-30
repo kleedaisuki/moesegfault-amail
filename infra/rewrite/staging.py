@@ -48,12 +48,17 @@ RECOVERY_JOURNAL_SHA256 = "cea832a64bad19d4f493c8b0281b047d99f6e148419fc33115243
 # Successful Worker/Windows producers and verified staging deployment. This
 # read-only witness does not depend on a different native runner's availability.
 WITNESS_PRODUCER = {
+    "kind": "hosted", "run_id": "46474069588", "run_attempt": "1",
+    "source_sha": "fddbaeba15dbd4a5365098c053b1ff9d98a9ee83",
+}
+WITNESS_MANIFEST_SHA256 = "95e9bc2bd5b5544d652d8e48e55898ba36127e63d8847699c62558f31aebb4f7"
+WITNESS_RECEIPT_SHA256 = "c5d204b91538809a4960d0baf7ef76774b75e789b1ff385c02ee058bfeb27fcb"
+PERIPHERAL_CONFIRM = "RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811"
+PERIPHERAL_PRODUCER = {
     "kind": "hosted", "run_id": "46447704811", "run_attempt": "1",
     "source_sha": "aed02245626fb6e266400497f87c49aeb1e887bf",
 }
-WITNESS_MANIFEST_SHA256 = "7399c098f1381a9fc5ba87a6629403b80b94c6d65ace2f1420d4d548bf4f49f9"
-WITNESS_RECEIPT_SHA256 = "2568b3f413993e464c9881de60331f6b975254df424fd44ecc6ebef45977b4b9"
-PERIPHERAL_CONFIRM = "RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811"
+PERIPHERAL_MANIFEST_SHA256 = "7399c098f1381a9fc5ba87a6629403b80b94c6d65ace2f1420d4d548bf4f49f9"
 PERIPHERAL_PREDECESSORS = {
     "identity-test-inbox": "021f734f-2ade-4e51-b6fc-ea40a042f5ff",
     "role-monitor": "a7d93892-9e09-4676-a57e-af6c4809b1fc",
@@ -567,20 +572,22 @@ def staged_api(
         raise StageError("staging_peripheral_confirmation_required")
     source = provenance()
     checked_producer = args.witness_mail or args.apply_peripherals
-    producer = WITNESS_PRODUCER if checked_producer else RECOVERY_PRODUCER if recovery else None
+    producer = (PERIPHERAL_PRODUCER if args.apply_peripherals else WITNESS_PRODUCER if args.witness_mail
+                else RECOVERY_PRODUCER if recovery else None)
     try:
         verify(OUTPUT, producer=producer)
     except ValueError as error:
         raise StageError(f"staging_worker_artifact_invalid: {error}") from error
     source["manifest_sha256"] = hashlib.sha256(safe_read(OUTPUT / "manifest.json")).hexdigest()
     if checked_producer:
-        if source["manifest_sha256"] != WITNESS_MANIFEST_SHA256:
+        expected = PERIPHERAL_MANIFEST_SHA256 if args.apply_peripherals else WITNESS_MANIFEST_SHA256
+        if source["manifest_sha256"] != expected:
             raise StageError("staging_witness_artifact_unverified")
         if args.witness_mail:
             source = WITNESS_PRODUCER | {"manifest_sha256": WITNESS_MANIFEST_SHA256}
         else:
-            source.update({"artifact_run_id": WITNESS_PRODUCER["run_id"],
-                           "artifact_source_sha": WITNESS_PRODUCER["source_sha"]})
+            source.update({"artifact_run_id": PERIPHERAL_PRODUCER["run_id"],
+                           "artifact_source_sha": PERIPHERAL_PRODUCER["source_sha"]})
     if recovery:
         if source["manifest_sha256"] != RECOVERY_MANIFEST_SHA256 or source["run_id"] == RECOVERY_PRODUCER["run_id"]:
             raise StageError("staging_recovery_artifact_unverified")
