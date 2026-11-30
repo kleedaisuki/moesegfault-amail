@@ -31,8 +31,18 @@ later activated the corrected HTML renderer in API `d3c994b5-c109-4714-8a20-e60e
 and maintenance `e4623740-6896-4e8e-a769-1cde5d4beb19`. The same tested bundle
 contained byte-identical events, ingress and trace-sink modules; readback
 retained their existing deployments. All five roles and their topology were
-verified again. The update receipt is artifact `15391947065`. The Windows
-real-user journey is separate from the completed Worker deployment.
+verified again. The update receipt is artifact `15391947065`.
+
+The deployed versions were read back before and after real Windows acceptance
+in [run 46450094776](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46450094776).
+That workflow used original Windows package artifact `15393830266`, not a
+rebuild. Its executable SHA-256 is
+`3004250f3d99bca15a40dafc4ecc66e2116fb9e6501e0e3278aa33780bffa9a6`, the same
+binary that passed the producer's isolated Chromium approval and device journeys.
+Receipt `15394096547` records real staging Identity approval and protected local
+credential persistence, denial without a native session, billing short-code
+navigation and cancellation without changing entitlements, cloud/local profile
+release, and native/browser revocation. No spending or production changes.
 
 ## v0.4.0 device login — published
 
