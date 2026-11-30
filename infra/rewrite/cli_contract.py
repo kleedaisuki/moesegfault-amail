@@ -29,7 +29,8 @@ class Cli:
     exe: Path
     home: Path
 
-    def run(self, *args: str, code: int = 0, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    def run(self, *args: str, code: int = 0, cwd: Path | None = None,
+            settings: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         env = os.environ | {
             "AMAIL_HOME": str(self.home), "AMAIL_TELEMETRY": "off", "NO_COLOR": "1",
             "AMAIL_TERMINAL_ID": "rewrite cafe\u0301 ✳\ufe0f ｶﾞ",
@@ -37,6 +38,7 @@ class Cli:
             "AMAIL_ISSUER": "https://identity.example.test",
             "AMAIL_CLIENT_ID": "synthetic", "AMAIL_REDIRECT_URI": "http://127.0.0.1/callback",
         }
+        env.update(settings or {})
         result = subprocess.run([str(self.exe), *args], cwd=cwd or self.home, env=env,
                                 capture_output=True, text=True, encoding="utf-8",
                                 timeout=30, check=False)
@@ -109,6 +111,30 @@ def compare_config_read(old: Cli, new: Cli) -> None:
         finally:
             config.rmdir()
     print("PASS missing config uses defaults; directory at config path fails before daemon startup")
+
+
+def compare_origin_config(old: Cli, new: Cli) -> None:
+    accepted = ("https:mail.example.test", "https:////mail.example.test", "https://mail.example.test\\",
+                "https://mail%2eexample.test/", "https://%E4%BE%8B%E5%AD%90.example.test",
+                "https://ma\til.example.test", "https://[::1]:443/")
+    rejected = ("https://ma%2fil.example.test", "https://ma%40il.example.test", "https://mail.example.test:65536",
+                "https://alice@mail.example.test", "https://mail.example.test/a", "https://mail.example.test?",
+                "http://mail.example.test")
+    for cli in (old, new):
+        for value in accepted:
+            settings = {"AMAIL_API_BASE": value, "AMAIL_ISSUER": value}
+            result = cli.run("daemon", "status", settings=settings)
+            assert json.loads(result.stdout) == {"running": False}, value
+        for value in rejected:
+            result = cli.run("daemon", "status", code=1, settings={"AMAIL_API_BASE": value})
+            assert not result.stdout and result.stderr.startswith("amail: "), value
+        settings = {"AMAIL_API_BASE": accepted[3], "AMAIL_ISSUER": accepted[4]}
+        try:
+            result = json.loads(cli.run("config", settings=settings).stdout)
+            assert result["api_base"] == accepted[3].rstrip("/") and result["issuer"] == accepted[4], result
+        finally:
+            cli.run("daemon", "stop", settings=settings)
+    print("PASS HTTP URL variants preserve offline status and raw configuration identity")
 
 
 def seed_send_state(cli: Cli) -> tuple[str, dict[str, str]]:
@@ -445,6 +471,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="config-", dir=scratch) as directory:
         home = Path(directory)
         compare_config_read(Cli(old_exe, home), Cli(new_exe, home))
+        (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+        compare_origin_config(Cli(old_exe, home), Cli(new_exe, home))
     with tempfile.TemporaryDirectory(prefix="state-", dir=scratch) as directory:
         home = Path(directory)
         (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")

@@ -221,7 +221,7 @@ internal sealed class MailApi(
         var span = ActivitySpanId.CreateRandom().ToHexString();
         var authorization = await AuthorizeAsync((phase, kind) => Record(0, 0, null, phase, kind, null, null), ct);
         var session = profileSession is null ? null : await profileSession(ct);
-        using var request = new HttpRequestMessage(method, origin + path);
+        using var request = new HttpRequestMessage(method, HttpAddress.Parse(origin + path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authorization);
         request.Headers.Add("x-amail-api-version", "2");
         request.Headers.Add("traceparent", $"00-{trace}-{span}-01");

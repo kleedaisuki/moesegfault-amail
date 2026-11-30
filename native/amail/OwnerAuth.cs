@@ -244,7 +244,7 @@ internal sealed class OwnerAuth(RuntimeConfig config, Action<string>? rawOutput 
         if (!discovery.IssuerBinding)
             throw new IOException("Identity must advertise authorization-response issuer");
 
-        var redirect = new UriBuilder(config.RedirectUri);
+        var redirect = new UriBuilder(HttpAddress.Parse(config.RedirectUri));
         var listener = new TcpListener(IPAddress.Loopback, redirect.Port < 0 ? 0 : redirect.Port == 80 ? 0 : redirect.Port);
         try
         {
@@ -401,7 +401,7 @@ internal sealed class OwnerAuth(RuntimeConfig config, Action<string>? rawOutput 
         Discovery discovery;
         try
         {
-            discovery = await JsonAsync(http, new(HttpMethod.Get, $"{config.Issuer}/.well-known/openid-configuration"),
+            discovery = await JsonAsync(http, new(HttpMethod.Get, HttpAddress.Parse($"{config.Issuer}/.well-known/openid-configuration")),
                 AuthHttpJson.Default.Discovery, JournalPhase.Discovery, cancellation);
         }
         catch (Exception error) when (error is HttpRequestException or JsonException)

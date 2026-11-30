@@ -161,7 +161,7 @@ internal sealed class Telemetry(
         foreach (var item in selected)
             events.Add((JsonNode)item.ToWire(attempts));
         var path = attempts ? "/v1/telemetry/attempts" : "/v1/telemetry";
-        using var message = new HttpRequestMessage(HttpMethod.Post, config.ApiBase + path);
+        using var message = new HttpRequestMessage(HttpMethod.Post, HttpAddress.Parse(config.ApiBase + path));
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         attempt.Phase(db, "transport");
@@ -294,7 +294,7 @@ internal sealed class Telemetry(
         }
     }
 
-    private string Origin => new Uri(config.ApiBase).GetLeftPart(UriPartial.Authority);
+    private string Origin => HttpAddress.Origin(HttpAddress.Parse(config.ApiBase));
 
     private bool LoadCapability(DiagnosticDatabase db)
     {
@@ -312,7 +312,7 @@ internal sealed class Telemetry(
         string[]? capabilities, long? observed)
     {
         bool supported = status != 401 && capabilities is [AttemptsCapability]
-            && responseUrl.GetLeftPart(UriPartial.Authority) == Origin;
+            && HttpAddress.Origin(responseUrl) == Origin;
         UpdateCapability(db, supported, observed);
     }
 

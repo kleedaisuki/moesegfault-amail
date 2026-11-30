@@ -118,9 +118,8 @@ internal sealed record RuntimeConfig(
 
     private static Uri ParseUri(string name, string value)
     {
-        if (!Uri.TryCreate(value, UriKind.Absolute, out Uri? uri))
-            throw new InvalidDataException($"invalid {name}");
-        return uri;
+        try { return HttpAddress.Parse(value); }
+        catch (UriFormatException error) { throw new InvalidDataException($"invalid {name}", error); }
     }
 
     private static string HttpsOrigin(string name, string value)

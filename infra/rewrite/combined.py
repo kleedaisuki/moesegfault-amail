@@ -281,9 +281,12 @@ def native_journey(binary: Path, origin: str, certificate: Path, home: Path,
     tls = ssl.create_default_context(cafile=str(certificate))
     local = build_opener(ProxyHandler({}), HTTPSHandler(context=tls))
     (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+    # Exercise the legacy configured spelling at the real Mail HTTPS boundary;
+    # the fixture's published Identity issuer remains canonical for OIDC binding.
+    api_base = origin.replace("https://localhost:", "https:loc%61lhost:", 1)
     env = keyring | {
-        "AMAIL_HOME": str(home), "AMAIL_API_BASE": origin, "AMAIL_ISSUER": origin,
-        "AMAIL_CLIENT_ID": TOKEN, "AMAIL_REDIRECT_URI": "http://127.0.0.1/callback",
+        "AMAIL_HOME": str(home), "AMAIL_API_BASE": api_base, "AMAIL_ISSUER": origin,
+        "AMAIL_CLIENT_ID": TOKEN, "AMAIL_REDIRECT_URI": "http:127.0.0.1/callback",
         "AMAIL_TELEMETRY": "off", "AMAIL_TERMINAL_ID": "two-candidate", "SSL_CERT_FILE": str(certificate),
     }
     for name in ("http_proxy", "https_proxy", "all_proxy"):

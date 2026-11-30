@@ -199,7 +199,7 @@ internal sealed class ProfileSession(
         string? session, CancellationToken ct)
     {
         var bearer = await accessToken(ct).ConfigureAwait(false);
-        using var request = new HttpRequestMessage(method, apiBase + path);
+        using var request = new HttpRequestMessage(method, HttpAddress.Parse(apiBase + path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         request.Headers.Add("x-amail-api-version", "2");
         if (session is not null) request.Headers.Add("x-amail-profile-session", session);
