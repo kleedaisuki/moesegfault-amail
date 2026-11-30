@@ -18,6 +18,7 @@ from typing import Any
 import uuid
 
 ROOT: Path = Path(__file__).resolve().parents[1]
+BUSY_BEFORE_EXECUTION = "amail: amail daemon is busy; command was not executed"
 
 
 class Journey:
@@ -34,10 +35,14 @@ class Journey:
                    AMAIL_ISSUER="https://identity.example.test", AMAIL_CLIENT_ID="synthetic")
         return env
 
-    def command(self, terminal: str, *args: str, success: bool = True) -> dict[str, Any]:
-        completed: subprocess.CompletedProcess[str] = subprocess.run(
+    def launch(self, terminal: str, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             [str(self.binary), *args], cwd=ROOT, env=self.environment(terminal), capture_output=True,
             text=True, timeout=35, check=False)
+
+    @staticmethod
+    def result(completed: subprocess.CompletedProcess[str], args: tuple[str, ...],
+               success: bool = True) -> dict[str, Any]:
         if (completed.returncode == 0) != success:
             # The fixture has no real credential, service origin, alias or mail.
             detail = completed.stderr.strip()[:1024]
@@ -48,6 +53,16 @@ class Journey:
         if not isinstance(value, dict):
             raise AssertionError("CLI command must return one JSON object")
         return value
+
+    def command(self, terminal: str, *args: str, success: bool = True) -> dict[str, Any]:
+        return self.result(self.launch(terminal, *args), args, success)
+
+    def cold_list(self) -> dict[str, Any] | None:
+        args = ("profile", "list")
+        completed = self.launch("a", *args)
+        if completed.returncode == 1 and not completed.stdout and completed.stderr.strip() == BUSY_BEFORE_EXECUTION:
+            return None
+        return self.result(completed, args)
 
     def profiles(self, terminal: str) -> dict[str, dict[str, Any]]:
         value: dict[str, Any] = self.command(terminal, "profile", "list")
@@ -65,14 +80,21 @@ class Journey:
     def run(self) -> None:
         # Race first-use clients, not merely repeated requests to an existing daemon.
         with ThreadPoolExecutor(max_workers=6) as pool:
-            starts: list[dict[str, Any]] = list(pool.map(
-                lambda _: self.command("a", "profile", "list"), range(6)))
-        assert all("profiles" in result for result in starts)
+            calls = [pool.submit(self.cold_list) for _ in range(6)]
+            starts = [call.result() for call in calls]
+        admitted = [result for result in starts if result is not None]
+        assert admitted and all("profiles" in result for result in admitted)
         daemon: dict[str, Any] = self.command("a", "daemon", "status")
         assert daemon["running"] is True
         first_pid: int = int(daemon["pid"])
         assert first_pid > 0
-        print("PASS concurrent-first-use")
+        # A busy ACK rejects before execution in both native implementations.
+        # Only the rejected reads may be retried, after the burst has drained.
+        rejected = len(starts) - len(admitted)
+        for _ in range(rejected):
+            self.profiles("a")
+        assert self.command("a", "daemon", "status")["pid"] == first_pid
+        print(f"PASS concurrent-first-use (busy before execution: {rejected})")
 
         self.command("a", "profile", "activate", "user")
         user: dict[str, Any] | None = self.profile("a")
