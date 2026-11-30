@@ -560,6 +560,23 @@ multipart container. The predecessor rejects that fixture. In 40 alternating
 pairs of 20 local inbound-archive calls, a short memo cost `+0.002 ms` per
 message and a 70 KB Base64 memo `+0.085 ms` per message (paired medians).
 
+The first hosted attempt stopped before staging after the telemetry fixture's
+external uploader hit `EPIPE` while Workerd rejected a still-streaming oversized
+body. The replacement fixture constructs the same no-Content-Length stream
+inside Workerd and asserts the exact rejection and exact-limit positive
+control; it passed on archived Rust and bundled TypeScript before dispatch.
+The [focused Mail rollout](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46515439009)
+passed that gate and changed only `api.mjs` out of 35 artifact members. The
+[deployment journal](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46515439009/artifacts/15425481081)
+verifies API `438fafcc-ebbe-46e7-8192-f1125d73f607`; the other four Mail roles
+were reused. The focused run's separate Windows device job failed during
+approval-phase assertions after initial authentication and completed its logged
+cleanup; the detailed diagnostic was not retained, so the exact assertion
+is unknown. The [independent device replay](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46516559435)
+passed with the same exact Windows executable and Worker readback before
+and after. The checked Linux x64 split release pair also passed all eleven
+isolated HTTPS checks with the exact deployed API module.
+
 ## v0.4.0 device login — published
 
 Formal [v0.4.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.0)
