@@ -19,7 +19,7 @@ NATIVE_PLATFORMS = (
     ("ubuntu-24.04", "x86_64-unknown-linux-gnu", "linux-x64"),
     ("ubuntu-24.04-arm", "aarch64-unknown-linux-gnu", "linux-arm64"),
     ("windows-latest", "x86_64-pc-windows-msvc", "win-x64"),
-    ("macos-latest", "aarch64-apple-darwin", "osx-arm64"),
+    ("macos-15", "aarch64-apple-darwin", "osx-arm64"),
     ("macos-15-intel", "x86_64-apple-darwin", "osx-x64"),
 )
 
@@ -58,7 +58,7 @@ def native_matrix(*, macos_arm64_only: bool = False) -> dict[str, list[dict[str,
     if len(rows) != len(TARGETS) or {row["target"] for row in rows} != {name for name, _ in TARGETS}:
         raise ValueError("native release matrix differs from the public download contract")
     if macos_arm64_only:
-        rows = [row | {"os": "macos-15"} for row in rows if row["rid"] == "osx-arm64"]
+        rows = [row for row in rows if row["rid"] == "osx-arm64"]
     return {"include": rows}
 
 
