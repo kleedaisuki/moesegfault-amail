@@ -26,7 +26,12 @@ def validate(run: dict, jobs: list[dict], artifacts: list[dict], repository: str
         or run.get("head_sha") != source or run.get("status") != "completed"
         or run.get("conclusion") != "failure"):
         raise ValueError("untrusted recovery run")
-    required = {"Verify release source", "Assemble and verify release bundle"} | {f"Build {target}" for target, _ in TARGETS}
+    macos_reuse = [job for job in jobs if job.get("name") == "Restore reviewed macOS release archives"]
+    reused_macos = tag == "v0.4.1" and len(macos_reuse) == 1 and macos_reuse[0].get("conclusion") == "success"
+    required = {"Verify release source", "Assemble and verify release bundle"} | {
+        f"Build {target}" for target, _ in TARGETS if not reused_macos or not target.endswith("-apple-darwin")}
+    if reused_macos:
+        required.add("Restore reviewed macOS release archives")
     if tag == "v0.3.2":
         required.add("Verify permanent mailbox acquire on staging")
     if tag == "v0.3.3":

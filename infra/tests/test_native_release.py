@@ -139,6 +139,23 @@ class NativeReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "module differs"):
                 production.require_planned_bytes(production.PLAN, candidate, scripts, workers)
 
+    def test_v041_recovery_keeps_tagged_run_identity_when_macos_originals_were_promoted(self) -> None:
+        tag, repo = "v0.4.1", "owner/repo"
+        run = {"id": 7, "repository": {"full_name": repo}, "head_repository": {"full_name": repo},
+               "path": ".github/workflows/release.yml", "event": "push", "head_branch": tag,
+               "head_sha": SOURCE, "status": "completed", "conclusion": "failure"}
+        names = ["Verify release source", "Assemble and verify release bundle", DEVICE_JOB,
+                 "Restore reviewed macOS release archives",
+                 *(f"Build {target}" for target, _ in TARGETS if not target.endswith("-apple-darwin"))]
+        jobs = [{"name": name, "status": "completed", "conclusion": "success"} for name in names]
+        artifacts = [{"name": f"release-bundle-{tag}", "expired": False, "id": 9}]
+        self.assertEqual(validate(run, jobs, artifacts, repo, tag, SOURCE, 7), 9)
+        failed = [job | {"conclusion": "failure"} if job["name"] == names[3] else job for job in jobs]
+        with self.assertRaisesRegex(ValueError, "bundle incomplete"):
+            validate(run, failed, artifacts, repo, tag, SOURCE, 7)
+        with self.assertRaisesRegex(ValueError, "untrusted recovery run"):
+            validate(run | {"event": "workflow_dispatch", "conclusion": "success"}, jobs, artifacts, repo, tag, SOURCE, 7)
+
     def test_production_rejects_staging_receipt_split_traffic_or_changed_bytes(self) -> None:
         scripts = production.script_names(ROOT)
         self.assertEqual(set(scripts), {"api", "maintenance", "ingress", "events", "trace-sink"})

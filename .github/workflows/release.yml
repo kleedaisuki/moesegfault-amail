@@ -65,7 +65,8 @@ jobs:
       rehearse_macos_arm64_only: ${{ steps.version.outputs.rehearse_macos_arm64_only }}
       split_assets: ${{ steps.version.outputs.split_assets }}
       reuse_candidate: ${{ steps.candidate.outputs.reuse_candidate }}
-      build_matrix: ${{ steps.native.outputs.build_matrix || steps.candidate.outputs.build_matrix }}
+      build_matrix: ${{ steps.macos.outputs.build_matrix || steps.native.outputs.build_matrix || steps.candidate.outputs.build_matrix }}
+      reuse_macos: ${{ steps.macos.outputs.reuse_macos }}
       focused_native: ${{ steps.patch.outputs.focused_native }}
       runtime_tag: ${{ steps.native.outputs.runtime_tag || steps.patch.outputs.runtime_tag }}
       api_version: ${{ steps.native.outputs.api_version }}
@@ -169,6 +170,14 @@ jobs:
           read -r runtime_tag api_version <<< "$worker"
           printf 'build_matrix=%s\nruntime_tag=%s\napi_version=%s\nacceptance_kind=native-aot\n' \
             "$matrix" "$runtime_tag" "$api_version" >> "$GITHUB_OUTPUT"
+      - name: Admit the original checked macOS archives for v0.4.1
+        id: macos
+        if: >-
+          steps.version.outputs.native_aot == 'true' && steps.version.outputs.publish == 'true' &&
+          steps.version.outputs.recover != 'true' && steps.version.outputs.tag == 'v0.4.1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python infra/release/reuse_macos_release.py admit
 
   build:
     name: Build ${{ matrix.target }}
@@ -310,6 +319,51 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
+
+  reuse-macos:
+    name: Restore reviewed macOS release archives
+    needs: preflight
+    if: needs.preflight.outputs.reuse_macos == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore and verify the four exact original macOS archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python infra/release/reuse_macos_release.py restore
+          .temp/release-macos .temp/release-macos-provenance.json
+      - name: Attest promotion of the unchanged checked macOS archives
+        uses: actions/attest@v4
+        with:
+          subject-path: .temp/release-macos/*.tar.gz
+          predicate-type: https://github.com/kleedaisuki/moesegfault-amail/attestations/macos-release-promotion/v1
+          predicate-path: .temp/release-macos-provenance.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amail-reviewed-macos
+          path: .temp/release-macos/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-macos-reuse-provenance-v0.4.1
+          path: .temp/release-macos-provenance.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
 
   permanent-acquire:
     name: Verify permanent mailbox acquire on staging
@@ -580,12 +634,13 @@ jobs:
 
   assemble:
     name: Assemble and verify release bundle
-    needs: [preflight, build, reuse-candidate]
+    needs: [preflight, build, reuse-candidate, reuse-macos]
     if: >-
       always() && !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.recover != 'true' &&
       needs.preflight.outputs.rehearse_macos_arm64_only != 'true' &&
       (needs.preflight.outputs.preview_reuse == 'true' ||
         (needs.build.result == 'success' &&
+         (needs.preflight.outputs.reuse_macos != 'true' || needs.reuse-macos.result == 'success') &&
          (needs.preflight.outputs.reuse_candidate != 'true' || needs.reuse-candidate.result == 'success')))
     runs-on: ubuntu-latest
     timeout-minutes: 15

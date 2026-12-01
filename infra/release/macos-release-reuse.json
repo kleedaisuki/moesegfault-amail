@@ -1,0 +1,49 @@
+{
+  "schema": "amail-macos-release-reuse/v1",
+  "version": "0.4.1",
+  "producer": {
+    "run_id": 46527331263,
+    "attempt": 1,
+    "source_sha": "6a01a63ad58f30b686571d3f49f7ead3ae09155f"
+  },
+  "archives": {
+    "amail-v0.4.1-aarch64-apple-darwin.tar.gz": {
+      "artifact_id": 15430094078,
+      "artifact_name": "amail-aarch64-apple-darwin",
+      "artifact_digest": "sha256:5ef2d2886451ca8dc26df45e07a1c1dd61779530c6da002452bf089caf85c001",
+      "sha256": "4e75ad0b1623811c5e178271c680be6c286bab0dfc4528496411b615f113f38b",
+      "executables": {
+        "amail": "448a202b3c66c6b0b86c870ea11175e47068b793b8b4d2ca7061c2d2f125f105"
+      }
+    },
+    "amail-v0.4.1-split-aarch64-apple-darwin.tar.gz": {
+      "artifact_id": 15431090284,
+      "artifact_name": "amail-split-aarch64-apple-darwin",
+      "artifact_digest": "sha256:6419e84d7ef1130da4d95e6a0c4bff9ee58ce070252593c82ed033fb29bc68b5",
+      "sha256": "f691cb99e38af7dada1a40e35145b4283536b3ec5f50129aeb5e41f9382b10fc",
+      "executables": {
+        "amail": "3809289d2315a679d7e05968939f4445d27f17274d3c92f0620bf5191394d5c5",
+        "amaild": "fff01dc7362f18fc4f60577fa3e2045d66af2208355a7b0027d23e4e2745c5f6"
+      }
+    },
+    "amail-v0.4.1-split-x86_64-apple-darwin.tar.gz": {
+      "artifact_id": 15428564659,
+      "artifact_name": "amail-split-x86_64-apple-darwin",
+      "artifact_digest": "sha256:0ffdde2b20b3990b8e4a602680f3a646f87011edd2edbd7d8fdf78713520d619",
+      "sha256": "32fe135fd694e6618eef2edcd8a7d5b8104a62aed1fe68ad9eec139e0cea0333",
+      "executables": {
+        "amail": "d022684c99a13680c604e565e05be6063dacd5d11c6ee250f438948676a7ce62",
+        "amaild": "b04a2c2aa2b89f83c8b8a2f1ecab485e4054896818a3c7c3e0a134513f92de78"
+      }
+    },
+    "amail-v0.4.1-x86_64-apple-darwin.tar.gz": {
+      "artifact_id": 15428724517,
+      "artifact_name": "amail-x86_64-apple-darwin",
+      "artifact_digest": "sha256:e46625163163e27f47d7f5c565b61d9cd8cb3c698883773830b3fa634b87956e",
+      "sha256": "ee4a0aeeccedd3514471a57469db309c829ea3b83c7cf15dea82b8e7d0613868",
+      "executables": {
+        "amail": "a7bc8dfbd80ecaca243d15372fcba38af48751ecd54c93f5697081147d6149e8"
+      }
+    }
+  }
+}
