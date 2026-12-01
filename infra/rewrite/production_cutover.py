@@ -87,6 +87,21 @@ def public_health() -> None:
         raise StageError("production_public_health_unverified")
 
 
+def sink_capture_facts(view: dict[str, Any]) -> dict[str, Any]:
+    obs = view.get("observability")
+    obs = obs if isinstance(obs, dict) else {}
+    logs = obs.get("logs")
+    logs = logs if isinstance(logs, dict) else {}
+    return capture_switches(view) | {
+        "matches_sink_settings": safe_settings(view, sink=True),
+        "sampling_full": obs.get("head_sampling_rate") == 1.0,
+        "query_redaction_on": obs.get("redact_query_string") is True,
+        "invocation_logs_off": logs.get("invocation_logs") is False,
+        "persist_logs": logs.get("persist") is True,
+        "issues_present": "issues" in obs,
+    }
+
+
 def retained_graph(api: Cloudflare, roles: dict[str, Role], catalog: list[dict[str, Any]]) -> dict[str, Any]:
     scripts = set(api.scripts.values())
     public = api.scripts["api"]
@@ -115,9 +130,15 @@ def retained_graph(api: Cloudflare, roles: dict[str, Role], catalog: list[dict[s
                                and view["observability"].get("issues", {}).get("enabled") is False
                                and not view.get("streaming_tail_consumers")
                                for view in (current, settings, legacy))):
-                raise StageError("production_sink_capture_unverified")
+                facts = {label: sink_capture_facts(view) for label, view in (
+                    ("current", current), ("settings", settings), ("legacy", legacy),
+                )}
+                raise StageError(f"production_sink_capture_unverified {json.dumps(facts, sort_keys=True)}")
         elif not effective_api_settings(current, api.scripts[name], settings, legacy):
-            raise StageError("production_capture_unverified")
+            facts = {label: capture_switches(view) for label, view in (
+                ("current", current), ("settings", settings), ("legacy", legacy),
+            )}
+            raise StageError(f"production_capture_unverified {name} {json.dumps(facts, sort_keys=True)}")
         graph[name] = {"crons": list(expected), "capture": [capture_switches(v) for v in (current, settings, legacy)]}
 
     trace = {}

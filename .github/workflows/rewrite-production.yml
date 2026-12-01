@@ -153,7 +153,7 @@ jobs:
                   if len(lines) > 256 or not all(isinstance(json.loads(line), dict) for line in lines):
                       raise SystemExit("Invalid operation journal")
                   print("journal=true", file=output)
-              elif succeeded or journal.exists():
+              elif succeeded or journal.exists() and journal.stat().st_size != 0:
                   raise SystemExit("Missing or oversized operation journal")
               if succeeded and os.environ["CUTOVER_MODE"] == "apply":
                   if not receipt.is_file() or not 0 < receipt.stat().st_size <= 16_384:
