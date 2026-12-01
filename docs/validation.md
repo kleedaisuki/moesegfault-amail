@@ -4,6 +4,30 @@ This is the single current acceptance ledger. Historical reviews/experiments are
 in Git history, not competing current-state documents. Evidence recorded on
 2026-10-02 is not a fresh inventory or permission to repeat production actions.
 
+## Runtime rewrite — production TypeScript
+
+On 2026-12-01, [production run 46571353788](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46571353788)
+activated and independently read back all five TypeScript Mail Workers on the
+exact module bytes from [checked producer 46515439009](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46515439009),
+artifact `15424222670`, source `a5f114b5e09bedca210d9c6a26e63992c8e9192b`.
+The new graph uses the same D1 schema 0020, D1/R2 binding targets, Queue
+ownership, Cron, direct routing and outbound policy. The two staging-only
+or dormant peripheral roles were not deployed. Public `/health` returned
+`ok`, service `0.3.1`, API `2`; this health check is not a mail-delivery test.
+
+[Inspection 46571165585](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46571165585)
+recorded the five Rust predecessors for rollback in
+[journal 15450602329](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46571165585/artifacts/15450602329).
+The apply consumed that same predecessor checksum. The
+[apply journal 15450587619](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46571353788/artifacts/15450587619)
+and [receipt 15450557668](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46571353788/artifacts/15450557668)
+agree for all five roles. The original receipt is admitted unchanged at
+[`infra/release/typescript-production.json`](../infra/release/typescript-production.json).
+Earlier inspections `46570754575` and `46570995823` made no provider writes:
+three read views omitted opt-in Cloudflare Issues for the trace sink. The
+inspector now recognizes omitted and explicitly disabled Issues without
+changing the deployed capture settings.
+
 ## Runtime rewrite — staging candidate
 
 The five active Mail staging roles switched from Rust/Wasm to the TypeScript
@@ -24,7 +48,7 @@ The producer passed the seven-role Worker contracts, five native Native AOT
 runner jobs, Windows Chromium approval/device credential flows, and the
 isolated combined HTTPS journey. The recovery's actual staging Windows step
 stopped at checksum parsing before invoking the client; it was not a hosted
-real-user acceptance result. Published Rust v0.4.0 remains the public release.
+real-user acceptance result. The public release at that point was Rust v0.4.0.
 
 [Run 46447704811](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46447704811)
 later activated the corrected HTML renderer in API `d3c994b5-c109-4714-8a20-e60e90c127f6`
@@ -648,7 +672,7 @@ and [split receipt](https://github.com/kleedaisuki/moesegfault-amail/actions/run
 match all three executable hashes extracted from the newly assembled bundle.
 Device login, denial, Billing cancel and cleanup passed for both layouts.
 The production, GitHub Release and public site jobs were skipped. The
-published release remains Rust v0.4.0.
+published release at that point was Rust v0.4.0.
 
 Source `73007c0` corrected parent traversal after Unix symbolic links.
 The prior C# preview split reads and writes between the
@@ -705,6 +729,40 @@ On the same base with only `libicu74` added, the split install and rollback
 and the standalone upgrade both retained the old Profile. These tests used
 the original archives, not rebuilt binaries. Both site release states
 rendered and passed the download contract locally; no site was deployed.
+
+## v0.4.1 Native AOT — published
+
+[v0.4.1](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.1)
+went public at 04:03:24 UTC on 2026-12-01, from tag source
+`811f62fa3122e782da89a97eaa6690707dba9287`. It ships five standalone
+archives under the established names, five archives with separate `amail`
+and `amaild`, the Agent Skill and `SHA256SUMS`.
+
+[Tagged run 46571930360](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46571930360)
+built Linux x64 and arm64 and Windows x64, and restored the four original
+macOS archives from rehearsal `46527331263` byte for byte. It signed their
+[promotion provenance](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46571930360/artifacts/15450642967).
+No new macOS runner was used. A Mach-O load floor of macOS 12.0 is not live
+execution evidence for macOS 12–14. The same-run Windows
+[standalone](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46571930360/artifacts/15450808551)
+and [split](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46571930360/artifacts/15450793543)
+archives passed real staging device login, denial, Billing cancellation and
+cleanup; the verified bundle is artifact `15451086806`.
+
+The tag run's production Worker readback passed, but publication stopped on the
+outbound gate. The last scheduled direct-contact health check had aged past its
+six-hour TTL after an observation gap. The existing
+[manual health refresh 46572805293](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46572805293)
+rechecked the four adopted forwarding rules and refreshed only their health
+record, without changing global send policy or human attestations.
+[Recovery run 46572857033](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46572857033)
+reused the original tagged bundle without rebuilding, passed the live Worker
+and send release checks, published the Release, and re-downloaded all assets to
+compare their bytes with the original manifest.
+The [public site](https://amail.moesegfault.dev/) then passed source-revision
+and content readback on the home, manual and changelog routes. An independent
+public GET cycle verified those same routes and all current download links in
+the manual.
 
 ## v0.4.0 device login — published
 

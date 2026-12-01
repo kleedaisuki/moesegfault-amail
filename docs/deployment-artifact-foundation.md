@@ -123,8 +123,8 @@ not success. Duplicate/missing UUID or oversized output supplies no target.
 Serving/binding/privacy readback remains mandatory; version_captured cannot start
 a dependent deploy. Lost logs/watch handles never authorize provider-write replay.
 
-The published Rust release `v0.4.0` and its assets remain immutable. The next
-stable release and later tags select the C# CLI and daemon when the site,
+The published Rust release `v0.4.0` and its assets remain immutable. Starting
+with `v0.4.1`, tags select the C# CLI and daemon when the site,
 Native AOT project, executable version and release notes agree. The five public
 platform names and archive layout stay unchanged. A release dispatch with
 `preview_native_aot` assembles `preview-native-aot-<tag>` without a version bump,
@@ -187,15 +187,28 @@ staging Worker versions before and after the device flow. On success, the
 same run emits the checksummed `reviewed-native-preview-v*` bundle and a
 separate `reviewed-native-provenance-v*` artifact with
 `REVIEWED-PROVENANCE.json`. Use both artifacts from that run when trying the
-unpublished split package. Cross-run archive reuse is a rehearsal path, not
-tagged release or recovery evidence.
+unpublished split package. Rehearsal receipts never substitute for the tagged
+run's assembly, real Windows staging check, or production gate.
+
+The `v0.4.1` tag alone accepts the four original macOS standalone and split
+archives from [rehearsal run 46527331263](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46527331263).
+The [promotion record](../infra/release/macos-release-reuse.json) binds the
+producer attempt, artifact IDs, archive hashes and executable hashes, while the
+restore job checks that the original build inputs still match the tag. A
+custom promotion attestation identifies the original producer without implying
+a rebuild or a new macOS execution test. An independently triggered site
+release check verifies that predicate and the four pinned archive digests;
+the other archives retain standard build provenance. Mach-O declares a macOS
+12.0 load floor; the original hosted runs do not establish execution on macOS
+12–14.
+Linux and Windows are built from the tag as usual.
 
 Recovery can reuse only the original tagged run's assembled and accepted
 assets, with a fresh production check.
 
-Native AOT publication requires a separately admitted production TypeScript
-receipt (`infra/release/typescript-production.json`, deliberately absent until
-such admission). The checked
+Native AOT publication requires a separately admitted
+[production TypeScript receipt](../infra/release/typescript-production.json).
+The checked
 [`typescript-production-plan.json`](../infra/release/typescript-production-plan.json)
 pins the distinct offline candidate: all 35 artifact members match the
 staging bundle, the six production role configurations match the archived

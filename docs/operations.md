@@ -8,11 +8,11 @@ snapshots as present policy or dispatch authority.
 
 | Component | Source/configuration | Boundary |
 | --- | --- | --- |
-| Public API mail.moesegfault.dev | legacy/crates/mail-worker/wrangler.toml + entry/api.mjs | HTTP/RPC, no Cron |
-| Private maintenance | legacy/crates/mail-worker/wrangler-maintenance.toml + entry/maintenance.mjs | Scheduled only, no HTTP/RPC/send binding |
-| Email ingress | legacy/workers/mail-ingress | Bounded MIME to private API binding |
-| Lifecycle consumer | legacy/workers/mail-events | Delivery/bounce/complaint Queue to Mail D1 |
-| Private trace sink | legacy/workers/trace-sink | Queue only; exact API + maintenance producer pair |
+| Public API mail.moesegfault.dev | workers/deployment/api.toml | HTTP/RPC, no Cron |
+| Private maintenance | workers/deployment/maintenance.toml | Scheduled only, no HTTP/RPC/send binding |
+| Email ingress | workers/deployment/ingress.toml | Bounded MIME to private API binding |
+| Lifecycle consumer | workers/deployment/events.toml | Delivery/bounce/complaint Queue to Mail D1 |
+| Private trace sink | workers/deployment/trace-sink.toml | Queue only; exact API + maintenance producer pair |
 | Release site amail.moesegfault.dev | site | Introduction/manual/changelog |
 
 Production API and maintenance share response-owned fresh Mail D1
@@ -20,30 +20,22 @@ Production API and maintenance share response-owned fresh Mail D1
 `moesegfault-mail-production-708b6d6c734779d657f5abb3`, and R2
 `moesegfault-mail-raw-production-708b6d6c734779d657f5abb3`.
 Current checked-in configurations are authoritative for bindings.
-The current completed production backend epoch is device-code rollout
-`42075873075`, source `239a8579b9d46fe3293a2079e1b08b36f9594bff`.
-Schema 0020 is applied; API is `282a8781-ecbb-4ed9-a62c-23cd4bbb87a0`, while
-maintenance remains `57c4d494-ef44-4ee4-ba1a-400e2a29a65b` and the sink remains
-`2bc63288-c987-49f9-bee6-8bc25b35a8be`. API Cron stays empty, maintenance stays
-five-minute scheduled, and secrets/policy/retained infrastructure are unchanged.
-This API uses original tested producer `42070608438` / artifact `13435962042`;
-real staging native acceptance is `42073709631`. Production receipt is artifact
-`13438731472`. Earlier failed runs keep their failed conclusions; staging writes
-and completed journeys were not replayed. See [validation](validation.md).
-The former semantic-reuse epoch `40272801666` is historical. Do not rerun completed
-`device-backend` or completion writers: their schema/version preconditions no
-longer describe an unapplied transition. `infra/release/device-backend.json`
-binds the current read-only native-release check to its successful deployment.
-The prior v0.3.1 backend epoch `40199972693` and
-[original delivery](v0.3.1/production-delivery.md) are historical. Current public
-CLI release is **v0.4.0**, source `9d5b4952ee557ebc4070198f189b98b719c48570`,
-[tagged run42077398389](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/42077398389).
-Five newly built platforms passed the focused device contract; its same-run
-Windows executable passed real staging Identity/Billing authorization and cleanup.
-Published archives, attestations/checksums and public site were verified. The
-published Skill contains device login and subscription-code guidance. This cloud
-release did not replace user-local binaries or global Skills; the v0.3.3 local
-installation receipt in validation is historical, not proof of a v0.4.0 install.
+The current production backend is the five-role TypeScript cutover
+[`46571353788`](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46571353788).
+The [admitted receipt](../infra/release/typescript-production.json) pins its
+serving versions and tested module digests. Schema 0020 remains applied, API
+Cron is empty, maintenance runs every five minutes, and storage, bindings,
+routes, and outbound policy did not change.
+Device-code rollout `42075873075`, semantic-reuse epoch `40272801666`, the prior
+v0.3.1 backend epoch `40199972693`, and the
+[original delivery](v0.3.1/production-delivery.md) are historical. The current public
+client release is [**v0.4.1**](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.1),
+source `811f62fa3122e782da89a97eaa6690707dba9287`. It ships both a matched
+`amail`/`amaild` pair and the original standalone layout. The tagged Windows
+archives passed real staging device acceptance before
+[publication recovery](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46572857033)
+reused that exact bundle. This release did not replace user-local binaries or
+global Skills.
 Credentials, user configuration, profiles, YOLO, sending policy and semantic choices
 remain untouched. Completed promotion/recovery writers are historical: future
 writers must admit their actual predecessor rather than replaying old pins.
@@ -62,9 +54,10 @@ and clients are distinct. HTTP health does not establish message delivery.
 
 The current branch-native source is [`native/amail`](../native/amail/README.md)
 for both CLI and daemon and [`workers/ts`](../workers/ts/README.md) for all seven
-Worker roles. The production topology above continues to describe the published
-Rust epoch. The rewrite's tested staging topology and exact releases in use are
-in the [validation ledger](validation.md). Source pushes never activate either.
+Worker roles. The five Mail roles above serve TypeScript in production. The
+other two Worker roles do not run on the production Mail graph. Tested staging
+and exact serving versions are in the [validation ledger](validation.md).
+Source pushes do not activate Workers.
 
 Use `ci.yml` with `target=rewrite-staging`,
 `confirm=INSPECT_AMAIL_TYPESCRIPT_STAGING` and a `rewrite_scope` of `mail`,
