@@ -5,22 +5,22 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from typing import Any
 import unittest
-
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "infra/release"))
 
 import check_ts_production as production
+import verify_published_assets as published
 from recover_bundle import validate
 from select_runtime import DEVICE_JOB, native_matrix, select
-from verify_published_assets import AssetError, TARGETS, expected_names, verify
-
+from verify_published_assets import TARGETS, AssetError, expected_names, verify
 
 SOURCE = "a" * 40
 DEPLOYMENT = "00000000-0000-0000-0000-000000000001"
@@ -86,7 +86,7 @@ class NativeReleaseTest(unittest.TestCase):
             manifest.write_text("".join(f"{hashlib.sha256(name.encode('ascii')).hexdigest()}  {name}\n"
                                         for name in sorted(standalone | split)), encoding="ascii")
             self.assertEqual(verify(directory, tag, trusted_manifest=manifest), 11)
-            victim = sorted(split)[0]
+            victim = min(split)
             (directory / victim).write_bytes(b"not the checked pair")
             with self.assertRaisesRegex(AssetError, "hash mismatch"):
                 verify(directory, tag, trusted_manifest=manifest)
@@ -97,6 +97,55 @@ class NativeReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(AssetError, "asset names differ"):
                 verify(directory, tag, trusted_manifest=manifest)
             self.assertEqual(verify(directory, tag, trusted_manifest=manifest, standalone_preview=True), 6)
+
+    def test_promoted_macos_requires_exact_original_digest_and_its_own_attestation(self) -> None:
+        tag = "v0.4.1"
+        names = expected_names(tag)
+        mac_names = {name for name in names if name.endswith("-apple-darwin.tar.gz")}
+        with tempfile.TemporaryDirectory(dir=ROOT / ".temp") as folder:
+            root = Path(folder)
+            directory = root / "assets"
+            directory.mkdir()
+            checksums = {}
+            for name in names:
+                body = name.encode("ascii")
+                (directory / name).write_bytes(body)
+                checksums[name] = hashlib.sha256(body).hexdigest()
+            record = root / "promotion.json"
+            record.write_text(json.dumps({
+                "schema": "amail-macos-release-reuse/v1", "version": "0.4.1",
+                "archives": {name: {"sha256": checksums[name]} for name in mac_names},
+            }), encoding="utf-8")
+            manifest = directory / "SHA256SUMS"
+
+            def write_manifest() -> None:
+                manifest.write_text("".join(f"{digest}  {name}\n" for name, digest in checksums.items()),
+                                    encoding="ascii")
+
+            write_manifest()
+            with patch.object(published, "MACOS_PROMOTION_RECORD", record), patch.object(
+                published.subprocess, "run", return_value=subprocess.CompletedProcess([], 0),
+            ) as attestation:
+                self.assertEqual(verify(directory, tag, repository="owner/repo", source_digest=SOURCE), 11)
+                predicate_by_archive = {}
+                for request in attestation.call_args_list:
+                    flags = request.args[0]
+                    name = Path(flags[3]).name
+                    self.assertIn(f"refs/tags/{tag}", flags)
+                    self.assertIn(SOURCE, flags)
+                    if "--predicate-type" in flags:
+                        predicate_by_archive[name] = flags[-1]
+                self.assertEqual(predicate_by_archive,
+                                 dict.fromkeys(mac_names, published.MACOS_PROMOTION_PREDICATE))
+                changed = min(mac_names)
+                (directory / changed).write_bytes(b"replaced")
+                checksums[changed] = hashlib.sha256(b"replaced").hexdigest()
+                write_manifest()
+                attestation.reset_mock()
+                with self.assertRaisesRegex(AssetError, "differs from the reviewed promotion"):
+                    verify(directory, tag, repository="owner/repo", source_digest=SOURCE)
+                attestation.assert_not_called()
+        self.assertEqual(published.promoted_macos_digests("v0.4.2", expected_names("v0.4.2")), {})
 
     def test_native_recovery_requires_original_same_tag_staging_journey(self) -> None:
         tag, repo = "v0.4.1", "owner/repo"
