@@ -202,6 +202,24 @@ class ProductionCutoverTest(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(StageError, "dispatch_unverified"):
             cutover.production_context(apply=True)
 
+    def test_sink_capture_accepts_omitted_issues_but_not_issues_or_export_enabled(self) -> None:
+        view: dict[str, Any] = {
+            "logpush": False, "tail_consumers": [], "observability": {
+                "enabled": True, "head_sampling_rate": 1.0, "redact_query_string": True,
+                "logs": {"enabled": True, "persist": True, "invocation_logs": False},
+                "traces": {"enabled": False},
+            },
+        }
+        self.assertTrue(cutover.sink_view_matches(view))
+        view["observability"]["issues"] = {"enabled": False}
+        self.assertTrue(cutover.sink_view_matches(view))
+        view["streaming_tail_consumers"] = [{}]
+        self.assertFalse(cutover.sink_view_matches(view))
+        del view["streaming_tail_consumers"]
+        for invalid in (None, {}, {"enabled": True}):
+            view["observability"]["issues"] = invalid
+            self.assertFalse(cutover.sink_view_matches(view))
+
     def test_production_custom_domain_rejects_overlapping_routes(self) -> None:
         account = "a" * 32
         route = {"id": "c" * 32, "pattern": "https://*.moesegfault.dev/*", "script": None}

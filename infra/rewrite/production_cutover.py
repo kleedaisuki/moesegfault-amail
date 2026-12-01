@@ -102,6 +102,16 @@ def sink_capture_facts(view: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def sink_view_matches(view: dict[str, Any]) -> bool:
+    if not safe_settings(view, sink=True) or view.get("streaming_tail_consumers", []) != []:
+        return False
+    obs = view["observability"]
+    # Cloudflare Issues is opt-in. An absent section and explicit disabled
+    # state have the same meaning; a present malformed section does not.
+    return ("issues" not in obs or isinstance(issues := obs["issues"], dict)
+            and issues.get("enabled") is False)
+
+
 def retained_graph(api: Cloudflare, roles: dict[str, Role], catalog: list[dict[str, Any]]) -> dict[str, Any]:
     scripts = set(api.scripts.values())
     public = api.scripts["api"]
@@ -126,10 +136,7 @@ def retained_graph(api: Cloudflare, roles: dict[str, Role], catalog: list[dict[s
         if name == "trace-sink":
             if (current.get("name") != api.scripts[name] or not current.get("id")
                     or current.get("logpush") is not False or current.get("tail_consumers") != []
-                    or not all(safe_settings(view, sink=True)
-                               and view["observability"].get("issues", {}).get("enabled") is False
-                               and not view.get("streaming_tail_consumers")
-                               for view in (current, settings, legacy))):
+                    or not all(sink_view_matches(view) for view in (current, settings, legacy))):
                 facts = {label: sink_capture_facts(view) for label, view in (
                     ("current", current), ("settings", settings), ("legacy", legacy),
                 )}
@@ -139,7 +146,11 @@ def retained_graph(api: Cloudflare, roles: dict[str, Role], catalog: list[dict[s
                 ("current", current), ("settings", settings), ("legacy", legacy),
             )}
             raise StageError(f"production_capture_unverified {name} {json.dumps(facts, sort_keys=True)}")
-        graph[name] = {"crons": list(expected), "capture": [capture_switches(v) for v in (current, settings, legacy)]}
+        capture = [capture_switches(v) for v in (current, settings, legacy)]
+        if name == "trace-sink":
+            for view in capture:
+                view["issues"] = False
+        graph[name] = {"crons": list(expected), "capture": capture}
 
     trace = {}
     for queue in ("amail-trace-events", "amail-trace-dlq"):
