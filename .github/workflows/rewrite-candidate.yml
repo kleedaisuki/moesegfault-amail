@@ -101,7 +101,9 @@ jobs:
       fail-fast: false
       matrix:
         include: >-
-          ${{ fromJSON(inputs.staging == 'replace-mail' &&
+          ${{ fromJSON(inputs.staging == 'replace' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING_LEASES_0021' &&
+          '[{"os":"ubuntu-24.04","rid":"linux-x64"}]' ||
+          inputs.staging == 'replace-mail' &&
           '[{"os":"windows-latest","rid":"win-x64"}]' ||
           '[{"os":"ubuntu-24.04","rid":"linux-x64"},
             {"os":"ubuntu-24.04-arm","rid":"linux-arm64"},
