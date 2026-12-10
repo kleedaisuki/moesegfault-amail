@@ -4,15 +4,27 @@ This is the contract for the new native CLI and Mail API. Release and deployment
 evidence belongs in [validation](../validation.md). Existing native binaries and
 their legacy profile protocol are compatibility clients.
 
-## User-facing configuration
+## Configuration and bypass
 
 ```toml
 [policy]
 default = "forbid"
+max_daily_deliveries = 50
 
-[policy.mailboxes."builds@mail.moesegfault.dev"]
-allow = ["read", "send", "mark"]
-forbid = ["delete", "export", "retire"]
+[[mailbox]]
+address = "builds@mail.moesegfault.dev"
+read_from = ["ci@example.org"]
+send_to = ["team@example.org", "oncall@example.org"]
+max_recipients = 5
+max_draft_bytes = 1048576
+max_daily_deliveries = 20
+
+[[mailbox]]
+address = "inbox@mail.moesegfault.dev"
+default = "allow"
+actions = ["delete", "retire"]
+read_from = ["noise@example.org"]
+send_to = ["external@example.org"]
 
 [credentials]
 backend = "file"
@@ -21,23 +33,47 @@ backend = "file"
 # key_file = "/run/secrets/amail-vault-key"
 ```
 
-Policy keys are exact, canonical mailbox addresses. A rule for an action takes
-precedence over the fallback; an explicit forbid on the same mailbox and action
-wins over allow. Default allow preserves installation behavior when no policy
-is configured. Allowlist deployments choose default forbid and grant individual
-actions. This is whole-mailbox authorization; locking a mailbox in read mode
-does not bypass policy and a write lease does not grant every write action.
+A mailbox inherits the global action default or overrides it. Each list gives
+exceptions to the mailbox default: under `forbid` it permits the entries; under
+`allow` it excludes them. The first mailbox can read the specified sender and
+send to the selected addresses. The second can ordinarily read and send, with
+those specific sender and recipient exclusions and without delete or retirement.
+An omitted participant list leaves that dimension unchanged; a present empty
+list matches zero exceptions. Under `forbid`, a nonempty participant list
+grants the corresponding scoped read or send. A scoped read grant does not
+grant export, deletion, or marking by itself. Under `allow`, a whole-action
+exception vetoes that action even when its participant list is present.
+The original nested `policy.mailboxes` syntax remains readable.
 
-Read covers message metadata, search, and mail feedback; retrieving a ZIP
-requires read plus export. The mark command returns message metadata and
-requires both mark and read. Delete, send, and retirement each use their
-respective action. Account-level address discovery and provisioning, send
-receipts, billing, and semantic-indexing consent are separate control surfaces.
-TOML selects behavior for the trusted daemon; Mail still checks the account,
-actual leases, ownership, and service policy. For local policy to have force,
-the service controller owns its config, process, and credentials. An agent
-provisioned with the owner's bearer credential can exercise that credential
-through other clients. Changing TOML takes effect on daemon restart.
+For outgoing mail the sender is already the sending mailbox. Test every
+actual To, Cc, and Bcc destination before sending. The inbound From filter
+applies at Worker read and mutation boundaries, including searches resumed with
+their original scope, direct ID access and archives. From is the claimed
+message address, not proof of sender identity. Outgoing mail is separate
+from the received-sender selector. Search and ZIP export retain their distinct
+authorization actions; mark checks read permission because it returns metadata.
+
+Numeric limits are ceilings: the account and per-mailbox size and recipient
+caps both apply. The limit on draft size is measured on the submitted ZIP.
+Local daily limits count unique envelope recipients per admitted logical send
+on UTC days, across daemon restarts. An exact-key retry reuses its admission.
+The local budget conservatively reserves before dispatch, including attempts
+with an uncertain outcome. Account spending, service quotas, and cross-host
+lease arbitration are independent of this local journal.
+
+`amail --yolo …` skips local policy and approval for one invocation. It leaves
+`config.toml` unchanged. The configured top-level `yolo` setting also selects
+bypass. Login, ownership, cloud leases, service quotas and Billing consent
+keep their contracts. Configured daily meters still record bypassed attempts so
+later non-bypass invocations see the same usage. Normal lease-only commands have no
+local approval dialog; explicit legacy profile mode keeps its legacy
+interactive behavior unless bypass is selected. Account address discovery,
+provisioning, send receipts and consent controls are not mailbox operations.
+
+`amail config path`, `amail config check`, and `amail config show` locate,
+validate and report the policy without starting a daemon or loading OAuth
+credentials. The show output separates the configured YOLO value from effective
+bypass. Restart the daemon to adopt changes to its trusted config file.
 
 The platform credential store remains the default. File mode consumes a
 persistent 32-byte deployment-supplied key, delivered through a mounted secret

@@ -294,12 +294,12 @@ jobs:
           pnpm -C workers/ts install --frozen-lockfile
           pnpm -C workers/ts run build
           python infra/rewrite/combined.py --binary "$RELEASE_BINARY_DIR/amail" \
-            --worker workers/ts/dist/api.mjs --headless-only \
+            --worker workers/ts/dist/api.mjs --headless-only --outbound \
             --receipt .temp/ci/rewrite/release-headless-standalone.json
           if [ "$SPLIT_ASSETS" = true ]; then
             python infra/rewrite/combined.py --binary .temp/ci/rewrite/split/amail \
               --daemon .temp/ci/rewrite/split/amaild \
-              --worker workers/ts/dist/api.mjs --headless-only \
+              --worker workers/ts/dist/api.mjs --headless-only --outbound \
               --receipt .temp/ci/rewrite/release-headless-split.json
           fi
       - uses: actions/upload-artifact@v4

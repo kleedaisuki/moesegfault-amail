@@ -33,6 +33,14 @@ TEXT = b"first line\r\nsecond line\n"
 BINARY_BYTES = bytes(range(256))
 TOKEN = "amail-cli-staging"
 SEND_RECIPIENT = "parity@outbound.example.test"
+BLOCKED_ID = "a0000000-0000-4000-8000-000000000003"
+BLOCKLIST_MAILBOX = "runtime-allow@mail-staging.moesegfault.dev"
+BLOCKLIST_OWN_ID = "a0000000-0000-4000-8000-000000000004"
+BLOCKLIST_HIDDEN_ID = "a0000000-0000-4000-8000-000000000005"
+HEADLESS_SUBJECT = "Headless policy accepted"
+HEADLESS_RECIPIENTS = ("to@outbound.example.test", "cc@outbound.example.test", "bcc@outbound.example.test")
+BLOCKED_RECIPIENT = "blocked@outbound.example.test"
+
 
 PROVIDER_ADAPTER: str = r'''
 import MailApi from "./checked-api.mjs";
@@ -44,7 +52,8 @@ export default class EmailFixture extends MailApi {
         const response = await env.TEST_PROVIDER.fetch("https://fixture.invalid/send", {
           method: "POST",
           body: JSON.stringify({
-            from: message.from, to: message.to, subject: message.subject, text: message.text,
+            from: message.from, to: message.to, cc: message.cc, bcc: message.bcc,
+            subject: message.subject, text: message.text,
             attachment: attachment && {
               filename: attachment.filename, type: attachment.type, bytes: Array.from(attachment.content),
             },
@@ -78,6 +87,12 @@ const foreignId = "a0000000-0000-4000-8000-000000000002";
 const mailbox = "runtime-parity@mail-staging.moesegfault.dev";
 const recipient = "parity@outbound.example.test";
 const outbound = process.env.FIXTURE_OUTBOUND === "1";
+const headless = process.env.FIXTURE_HEADLESS === "1";
+const blocklistMailbox = "runtime-allow@mail-staging.moesegfault.dev";
+const blockedSender = "blocked@example.test";
+const headlessSubject = "Headless policy accepted";
+let sendAttempts = 0;
+
 const providerCalls = [];
 let dropAccepted = false;
 let droppedAccepted = 0;
@@ -105,7 +120,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({ cf: false, workers: [{
         assert.equal(request.url, "https://fixture.invalid/send");
         const data = await request.json();
         providerCalls.push(data);
-        return data.subject === "Runtime outbound accepted" ?
+        return data.subject === "Runtime outbound accepted" || headless && data.subject === headlessSubject ?
           Response.json({messageId: "fixture-provider-id"}) : new Response(null, {status: 502});
       },
     },
@@ -128,15 +143,40 @@ const db = await runtime.getD1Database("MAIL_DB", "native-two-runtime-fixture");
 const bucket = await runtime.getR2Bucket("MAIL_BODIES", "native-two-runtime-fixture");
 await applyMigrations(db, process.env.FIXTURE_MIGRATIONS);
 await seedResourceAccount(db, workerIssuer, user);
-const address = db.prepare("INSERT INTO addresses(address,local_part,owner_iss,owner_sub,slot,state,created_at) VALUES (?, ?, ?, ?, 0, 'active', 1)");
-await address.bind(mailbox, "runtime-parity", workerIssuer, user).run();
+const address = db.prepare("INSERT INTO addresses(address,local_part,owner_iss,owner_sub,slot,state,created_at) VALUES (?, ?, ?, ?, ?, 'active', 1)");
+await address.bind(mailbox, "runtime-parity", workerIssuer, user, 0).run();
 await seedResourceAccount(db, workerIssuer, "foreign");
-await address.bind("foreign@mail-staging.moesegfault.dev", "foreign", workerIssuer, "foreign").run();
+await address.bind("foreign@mail-staging.moesegfault.dev", "foreign", workerIssuer, "foreign", 0).run();
 const zip = readFileSync(process.env.FIXTURE_ARCHIVE);
 await bucket.put("messages/archive.zip", zip);
 const query = db.prepare("INSERT INTO messages(id,address,owner_iss,owner_sub,direction,sender,recipients_json,subject,body_text,metadata_json,received_at,has_html,has_text,attachment_count,r2_key,size_bytes) VALUES(?,?,?,?,'inbound','origin@example.test','[]',?,'integration text','{}',unixepoch(),0,1,1,'messages/archive.zip',?)");
 await query.bind(ownId, mailbox, workerIssuer, user, "Runtime parity 測試", zip.length).run();
 await query.bind(foreignId, "foreign@mail-staging.moesegfault.dev", workerIssuer, "foreign", "Invisible subject", zip.length).run();
+if (headless) {
+  await db.prepare("UPDATE resource_accounts SET grandfathered_addresses=2 WHERE owner_iss=? AND owner_sub=?")
+    .bind(workerIssuer, user).run();
+  await address.bind(blocklistMailbox, "runtime-allow", workerIssuer, user, 1).run();
+  const extra = db.prepare("INSERT INTO messages(id,address,owner_iss,owner_sub,direction,sender,recipients_json,subject,body_text,metadata_json,received_at,has_html,has_text,attachment_count,r2_key,size_bytes) VALUES(?,?,?,?,'inbound',?,'[]',?,'integration text','{}',unixepoch(),0,1,1,'messages/archive.zip',?)");
+  await db.batch([
+    extra.bind("a0000000-0000-4000-8000-000000000003", mailbox, workerIssuer, user, blockedSender, "Runtime parity hidden", zip.length),
+    extra.bind("a0000000-0000-4000-8000-000000000004", blocklistMailbox, workerIssuer, user, "other@example.test", "Blocklist visible", zip.length),
+    extra.bind("a0000000-0000-4000-8000-000000000005", blocklistMailbox, workerIssuer, user, blockedSender, "Blocklist hidden", zip.length),
+  ]);
+  if (outbound) {
+    // All four release checks are simulated only in this isolated fixture.
+    const contract = "1191f210-ec3f-4df1-9521-a8d2dde0356b";
+    await db.batch([
+      db.prepare(`INSERT INTO role_contact_policy VALUES
+        (1,1,?,'fixture','apex-abuse','apex-postmaster','mail-abuse','mail-postmaster','fixture','headless',unixepoch())`).bind(contract),
+      db.prepare(`INSERT INTO role_contact_health VALUES
+        (1,?,'healthy',unixepoch(),unixepoch()+21600,'headless')`).bind(contract),
+      db.prepare(`UPDATE send_release_gates SET feedback_verified=1,delivery_canary_verified=1,preview_reviewed=1,
+        abuse_contact_verified=1,abuse_contact_contract_id=? WHERE id=1`).bind(contract),
+      db.prepare("UPDATE send_policy SET state='allowed' WHERE scope='global'"),
+    ]);
+  }
+}
+
 let grant;
 let issuer;
 let exchanges = 0;
@@ -231,7 +271,7 @@ const server = createServer({
         journals: (await db.prepare("SELECT idem_key, state, provider_id FROM send_requests ORDER BY idem_key").all()).results,
       } : null;
       return respond(res, 200, {egress, exchanges, revoked, row, send, deviceExchanges, deviceRevoked,
-        leaseRenewals, leaseAcquisitions});
+        leaseRenewals, leaseAcquisitions, sendAttempts});
     }
     if (outbound && url.pathname === "/fixture/arm-send" && req.method === "POST") {
       const mode = data.toString();
@@ -249,6 +289,7 @@ const server = createServer({
     for (const [key, value] of Object.entries(req.headers))
       if (!["host", "connection", "transfer-encoding"].includes(key))
         headers.set(key, String(value));
+    if (url.pathname === "/v1/messages/send" && req.method === "POST") sendAttempts++;
     const response = await runtime.dispatchFetch(`https://mail.invalid${url.pathname}${url.search}`, {
       method: req.method, headers, ...(data.length > 0 ? {body: data} : {}),
     });
@@ -318,7 +359,7 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(data, "sha256").hexdigest()
 
 
-def headless_journey(binary: Path, origin: str, certificate: Path, home: Path) -> list[str]:
+def headless_journey(binary: Path, origin: str, certificate: Path, home: Path, *, outbound: bool) -> list[str]:
     tls = ssl.create_default_context(cafile=str(certificate))
     local = build_opener(ProxyHandler({}), HTTPSHandler(context=tls))
     credentials = home / "credentials"
@@ -331,7 +372,12 @@ def headless_journey(binary: Path, origin: str, certificate: Path, home: Path) -
     config = home / "config.toml"
     policy = (
         '[policy]\ndefault = "forbid"\n'
-        f'[policy.mailboxes."{MAILBOX}"]\nallow = ["read", "mark", "delete"]\nforbid = ["send", "delete"]\n'
+        f'[[mailbox]]\naddress = "{MAILBOX}"\nactions = ["mark", "export"]\n'
+        f'read_from = ["origin@example.test"]\nsend_to = {json.dumps(HEADLESS_RECIPIENTS)}\n'
+        'max_daily_deliveries = 3\n'
+        f'[[mailbox]]\naddress = "{BLOCKLIST_MAILBOX}"\ndefault = "allow"\n'
+        'actions = ["delete", "export"]\nread_from = ["blocked@example.test"]\n'
+        f'send_to = ["{BLOCKED_RECIPIENT}"]\n'
     )
     config.write_text(f"[credentials]\nkey_file = {json.dumps(str(key))}\n" + policy, encoding="utf-8")
     env = {
@@ -350,15 +396,48 @@ def headless_journey(binary: Path, origin: str, certificate: Path, home: Path) -
         assert "/authorize/" not in result.stderr, "lease mode unexpectedly asked for local approval"
         return [json.loads(line) for line in (result.stdout if status == 0 else result.stderr).splitlines()]
 
-    def rejected(code: str, *args: str, terminal: str = "headless-fixture") -> None:
-        error = request("--machine", *args, status=1, terminal=terminal)[-1]
-        assert error["data"]["code"] == code, error
+    def rejected(code: str, *args: str, terminal: str = "headless-fixture") -> dict[str, Any]:
+        records = request("--machine", *args, status=1, terminal=terminal)
+        error = records[-1]["data"]
+        assert error["code"] == code, records
+        return error
 
     def evidence() -> dict[str, Any]:
         with local.open(origin + "/fixture/evidence", timeout=15) as result:
             return json.load(result)
 
+    def draft(name: str, recipients: tuple[str, ...]) -> Path:
+        target = home / name
+        to, cc, bcc = recipients
+        with ZipFile(target, "x") as archive:
+            archive.writestr("manifest.toml", (
+                f"version=1\nfrom='{MAILBOX}'\nto=['{to}']\ncc=['{cc}']\nbcc=['{bcc}']\n"
+                f"subject='{HEADLESS_SUBJECT}'\n"
+            ))
+            archive.writestr("body.txt", "Synthetic envelope policy journey.\n")
+        return target
+
     try:
+        initial = digest(config)
+        assert request("config", "path") == [{"path": str(config)}]
+        assert request("config", "check") == [{"path": str(config), "valid": True, "bypass": False}]
+        shown = request("config", "show")[0]
+        assert shown["policy"]["default"] == "forbid" and shown["credential_backend"] == "file"
+        assert not shown["bypass"] and not shown["legacy_profiles"]
+        rules = {rule["address"]: rule for rule in shown["policy"]["mailboxes"]}
+        assert rules[MAILBOX] == {
+            "address": MAILBOX, "default": "forbid", "actions": ["mark", "export"],
+            "read_from": ["origin@example.test"], "send_to": sorted(HEADLESS_RECIPIENTS),
+            "max_daily_deliveries": 3,
+        }, rules
+        assert rules[BLOCKLIST_MAILBOX] == {
+            "address": BLOCKLIST_MAILBOX, "default": "allow", "actions": ["delete", "export"],
+            "read_from": ["blocked@example.test"], "send_to": [BLOCKED_RECIPIENT],
+        }, rules
+        assert request("--yolo", "config", "show")[0]["bypass"]
+        assert digest(config) == initial and not (home / "auth.sqlite3").exists()
+        assert not request("daemon", "status")[0]["running"]
+
         with running([str(binary), "login", "--device-code", "--no-browser"], env, cwd=home) as cli:
             prompt = json.loads(wait_line(cli, 25))
             assert prompt["verification_uri"] == origin + "/fixture/device-review"
@@ -390,15 +469,35 @@ def headless_journey(binary: Path, origin: str, certificate: Path, home: Path) -
         # The daemon's configured origin wins over the launcher IPC context.
         results = request("search", "--title", "Runtime parity",
                           overrides={"AMAIL_API_BASE": "https://127.0.0.1:1"})
-        assert [row["id"] for row in results] == [OWN_ID]
+        assert [row["id"] for row in results] == [OWN_ID], results
         assert evidence()["leaseRenewals"] >= 1, "search did not renew its approaching read lease"
-        archive = home / "forbidden.zip"
-        rejected("not_found", "read", OWN_ID, "--out", str(archive))
-        assert not archive.exists(), "read wrote an archive without export authority"
+        assert [row["id"] for row in request("sync")] == [OWN_ID]
         sync_out = home / "sync-archives"
-        assert not request("sync", "--out-dir", str(sync_out))
-        assert not list(sync_out.iterdir()), "sync wrote mail without export authority"
+        assert [row["id"] for row in request("sync", "--out-dir", str(sync_out))] == [OWN_ID]
+        assert sorted(path.name for path in sync_out.iterdir()) == [f"{OWN_ID}.zip"]
+        with ZipFile(sync_out / f"{OWN_ID}.zip") as fetched:
+            assert fetched.read("body.txt") == TEXT
+        assert request("get", OWN_ID)[0]["id"] == OWN_ID
+        rejected("not_found", "get", BLOCKED_ID)
+        archive = home / "forbidden.zip"
+        rejected("not_found", "read", BLOCKED_ID, "--out", str(archive))
+        assert not archive.exists(), "read wrote an archive from a blocked sender"
+
+        assert request("mailbox", "acquire", BLOCKLIST_MAILBOX)[0]["mode"] == "read"
+        assert {row["id"] for row in request("sync")} == {OWN_ID, BLOCKLIST_OWN_ID}
+        assert request("get", BLOCKLIST_OWN_ID)[0]["id"] == BLOCKLIST_OWN_ID
+        rejected("not_found", "get", BLOCKLIST_HIDDEN_ID)
+        rejected("not_found", "read", BLOCKLIST_OWN_ID, "--out", str(archive))
+        assert not archive.exists(), "read wrote an archive without export authority"
+        assert request("mailbox", "release", BLOCKLIST_MAILBOX)[0]["released"]
         rejected("mailbox_policy_forbidden", "mailbox", "acquire", "foreign@mail-staging.moesegfault.dev")
+
+        saved = digest(config)
+        rejected("not_found", "--yolo", "get", OWN_ID, terminal=writer)
+        rejected("mailbox_in_use", "--yolo", "mailbox", "acquire", MAILBOX, "--mode", "write", terminal=writer)
+        assert request("--yolo", "get", BLOCKED_ID)[0]["id"] == BLOCKED_ID
+        rejected("not_found", "get", BLOCKED_ID)
+        assert digest(config) == saved and not request("config", "show")[0]["bypass"]
 
         assert request("mailbox", "acquire", MAILBOX, terminal=reader)[0]["mode"] == "read"
         rejected("mailbox_in_use", "mailbox", "acquire", MAILBOX, "--mode", "write", terminal=writer)
@@ -411,19 +510,64 @@ def headless_journey(binary: Path, origin: str, certificate: Path, home: Path) -
         rejected("not_found", "delete", OWN_ID, terminal=writer)
         assert request("get", OWN_ID, terminal=writer)[0]["id"] == OWN_ID
         assert not request("mark", OWN_ID, "--unread", terminal=writer)[0]["read"]
+
+        for index, field in enumerate(("to", "cc", "bcc")):
+            envelope = list(HEADLESS_RECIPIENTS)
+            envelope[index] = BLOCKED_RECIPIENT
+            payload = draft(f"forbidden-{field}.zip", tuple(envelope))
+            error = rejected("mailbox_policy_forbidden", "send", str(payload), terminal=writer)
+            assert error["details"]["recipient"] == BLOCKED_RECIPIENT, error
+        assert evidence()["sendAttempts"] == 0, "denied envelope reached the Mail API"
+        payload = draft("accepted-envelope.zip", HEADLESS_RECIPIENTS)
+        if outbound:
+            key_one = "b0000000-0000-4000-8000-000000000001"
+            key_two = "b0000000-0000-4000-8000-000000000002"
+            key_three = "b0000000-0000-4000-8000-000000000003"
+
+            def send(*flags: str, key: str) -> dict[str, Any]:
+                return request(*flags, "send", str(payload), "--idempotency-key", key, terminal=writer)[0]
+
+            def cap(key: str, used: int) -> None:
+                error = rejected("mailbox_policy_daily_limit", "send", str(payload),
+                                 "--idempotency-key", key, terminal=writer)
+                details = error["details"]
+                assert details["scope"] == "mailbox" and details["limit"] == 3 and details["used"] == used, error
+
+            accepted = send(key=key_one)
+            assert accepted["state"] == "accepted", accepted
+            replay = send(key=key_one)
+            assert replay["state"] == "accepted" and replay["id"] == accepted["id"], (accepted, replay)
+            cap(key_two, used=3)
+            bypassed = send("--yolo", key=key_two)
+            assert bypassed["state"] == "accepted" and bypassed["id"] != accepted["id"], bypassed
+            cap(key_three, used=6)
+            calls = evidence()["send"]["calls"]
+            assert len(calls) == 2, calls
+            for call in calls:
+                assert call["subject"] == HEADLESS_SUBJECT and call["from"] == MAILBOX, calls
+                for field, destination in zip(("to", "cc", "bcc"), HEADLESS_RECIPIENTS, strict=True):
+                    assert call[field] == [destination], calls
+            assert evidence()["sendAttempts"] == 3
+        else:
+            rejected("send_held", "send", str(payload), terminal=writer)
+            assert evidence()["sendAttempts"] == 1
         assert request("mailbox", "release", MAILBOX, terminal=writer)[0]["released"]
 
         assert not request("auth", "logout")[0]["authenticated"]
         assert not request("auth", "status")[0]["authenticated"]
         final = evidence()
         assert final["deviceExchanges"] == final["deviceRevoked"] == 1 and final["egress"] == 0, final
-        assert final["leaseAcquisitions"] == 3 and final["leaseRenewals"] >= 1, final
+        assert final["leaseAcquisitions"] == 4 and final["leaseRenewals"] >= 1, final
         assert final["row"] == {"is_read": 0, "deleted_at": None}, final
         return [
+            "config path, check and resolved mailbox rules work offline before login",
             "headless device login supports file and service key provisioning; wrong key preserves the session",
             "two readers share and renew a mailbox lease; a writer waits and then excludes readers",
-            "daemon origin is fixed; search stays available while archive export is forbidden",
-            "explicit policy forbid wins against allow even for a writer; permitted mark still commits",
+            "allowlist and blocklist sender scopes cover sync, search, details and archives",
+            "daemon origin is fixed; a one-shot YOLO leaves config intact and still needs a compatible lease",
+            "forbidden mutations stay unapplied and each To/Cc/Bcc recipient is checked before submission",
+            ("the full envelope reaches the synthetic provider; retries reuse the daily charge and YOLO still records usage"
+             if outbound else "permitted To, Cc and Bcc reach the independent Worker send hold"),
         ]
     finally:
         subprocess.run([binary, "daemon", "stop"], cwd=home, env=env, timeout=15, capture_output=True)
@@ -677,7 +821,7 @@ def main() -> None:
     args = parser.parse_args()
     if not args.headless_only and not args.keyring_daemon:
         parser.error("install gnome-keyring (for the isolated Linux Secret Service fixture)")
-    if args.headless_only and (args.outbound or args.rollback_binary):
+    if args.headless_only and args.rollback_binary:
         parser.error("--headless-only selects the device-and-lease journey instead of the legacy rollback journey")
     if args.rollback_binary and not args.outbound:
         parser.error("--rollback-binary requires --outbound")
@@ -712,18 +856,25 @@ def main() -> None:
         }
         entry = "data:text/javascript;base64," + b64encode(BRIDGE.encode()).decode()
         with (SCRATCH / "combined-fixture.log").open("w", encoding="utf-8") as log:
-            with running(["node", "--eval", f"import('{entry}')"], env, stderr=log) as process:
-                origin = wait_line(process, 30)
-                assert origin.startswith("https://localhost:"), origin
-                outcomes = []
-                if args.headless or args.headless_only:
-                    headless_home = root / "headless"
-                    headless_home.mkdir(mode=0o700)
-                    outcomes.extend(headless_journey(binary, origin, tls / "ca.pem", headless_home))
-                if not args.headless_only:
+            outcomes: list[str] = []
+            if args.headless or args.headless_only:
+                headless_home = root / "headless"
+                headless_home.mkdir(mode=0o700)
+                with running(["node", "--eval", f"import('{entry}')"],
+                             env | {"FIXTURE_HEADLESS": "1"}, stderr=log) as process:
+                    origin = wait_line(process, 30)
+                    assert origin.startswith("https://localhost:"), origin
+                    outcomes.extend(headless_journey(binary, origin, tls / "ca.pem", headless_home,
+                                                     outbound=args.outbound))
+            if not args.headless_only:
+                with running(["node", "--eval", f"import('{entry}')"],
+                             env | {"FIXTURE_HEADLESS": "0"}, stderr=log) as process:
+                    origin = wait_line(process, 30)
+                    assert origin.startswith("https://localhost:"), origin
                     with secret_service(root, args.keyring_daemon, log) as keyring:
                         outcomes.extend(native_journey(binary, origin, tls / "ca.pem", home, archive, keyring,
                                                        outbound=args.outbound, rollback=rollback))
+
     if (native_hash, worker_hash) != (digest(binary), digest(worker)):
         raise RuntimeError("candidate bytes changed during the journey")
     receipt = {"native_sha256": native_hash,

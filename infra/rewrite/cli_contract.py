@@ -90,6 +90,11 @@ def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
         assert "mailbox acquire ADDRESS [--mode read|write]" in leases["capabilities"]["commands"]
         assert "[compat] profiles=true" in leases["capabilities"]["compatibility"]
         assert "Acquire shared read or exclusive write" in new.run("mailbox", "--help").stdout
+        configuration = new.json("discover", "config")
+        assert configuration["schema"] == catalog["schema"] and configuration["topic"] == "config"
+        assert configuration["capabilities"]["commands"] == ["config", "config show", "config path", "config check"]
+        assert "--yolo" in new.run("--help").stdout
+        assert "without OAuth or starting the daemon" in new.run("config", "check", "--help").stdout
     for cli in (old, new):
         assert cli.json("--machine", "discover", "--machine") == cli.json("discover")
         assert json.loads(cli.run("--human", "discover", "--human").stdout) == cli.json("discover")
@@ -140,6 +145,45 @@ def compare_config_read(old: Cli, new: Cli) -> None:
         finally:
             config.rmdir()
     print("PASS missing config uses defaults; directory at config path fails before daemon startup")
+
+
+def config_tools(cli: Cli) -> None:
+    config = cli.home / "config.toml"
+    before = set(cli.home.iterdir())
+    assert cli.json("config", "path") == {"path": str(config)}
+    assert set(cli.home.iterdir()) == before, "config path changed the state directory"
+
+    baseline = (
+        '[policy]\ndefault = "forbid"\nmax_daily_deliveries = 30\n'
+        '[[mailbox]]\naddress = "BUILD@MAIL.EXAMPLE.TEST"\n'
+        'actions = ["mark", "read"]\nread_from = ["ci@example.test"]\nmax_recipients = 2\n'
+    )
+    config.write_text(baseline, encoding="utf-8")
+    initial = cli.json("config", "show")
+    assert initial["path"] == str(config) and initial["bypass"] is False
+    assert initial["policy"] == {
+        "default": "forbid", "max_daily_deliveries": 30,
+        "mailboxes": [{
+            "address": "build@mail.example.test", "default": "forbid", "actions": ["read", "mark"],
+            "read_from": ["ci@example.test"], "max_recipients": 2,
+        }],
+    }
+    assert cli.json("config", "check") == {"path": str(config), "valid": True, "bypass": False}
+    assert cli.json("--yolo", "config", "show") == initial | {"bypass": True}
+    assert cli.json("config", "show") == initial
+    assert config.read_text(encoding="utf-8") == baseline, "transient --yolo rewrote configuration"
+    config.write_text("yolo = true\n" + baseline, encoding="utf-8")
+    persistent = cli.json("config", "show")
+    assert persistent["bypass"] is True and persistent["yolo"] is True and persistent["policy"] == initial["policy"]
+
+    config.write_text(baseline + '[[mailbox]]\naddress = "build@mail.example.test"\n', encoding="utf-8")
+    failed = cli.run("--machine", "config", "check", code=1)
+    assert not failed.stdout
+    assert json.loads(failed.stderr.splitlines()[-1])["event"] == "error"
+    assert not (cli.home / "daemon.json").exists(), "configuration inspection started a daemon"
+    assert not (cli.home / "auth.sqlite3").exists(), "configuration inspection opened OAuth state"
+    config.unlink()
+    print("PASS offline config path, flat validation, normalization and one-invocation bypass")
 
 
 def compare_origin_config(old: Cli, new: Cli) -> None:
@@ -623,6 +667,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="config-", dir=scratch) as directory:
         home = Path(directory)
         compare_config_read(Cli(old_exe, home), Cli(new_exe, home))
+        if tuple(map(int, args.candidate_version.split("."))) >= (0, 5, 0):
+            config_tools(Cli(new_exe, home))
         (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
         compare_origin_config(Cli(old_exe, home), Cli(new_exe, home))
     with tempfile.TemporaryDirectory(prefix="state-", dir=scratch) as directory:

@@ -15,27 +15,77 @@ place task mail in an unprotected shared directory.
 
 ### Mailbox policy
 
-The owner configures exact mailbox addresses and actions on the trusted daemon.
-For example, the following policy permits a build workflow to read, send and
-mark in one mailbox while forbidding everything else:
+The owner configures exact mailbox addresses and actions in the trusted
+daemon's TOML. Each `[[mailbox]]` block inherits the global action default or
+sets its own:
 
 ```toml
 [policy]
 default = "forbid"
+max_daily_deliveries = 50
 
-[policy.mailboxes."builds@mail.moesegfault.dev"]
-allow = ["read", "send", "mark"]
-forbid = ["delete", "export", "retire"]
+[[mailbox]]
+address = "builds@mail.moesegfault.dev"
+actions = ["mark"]
+read_from = ["ci@example.org"]
+send_to = ["team@example.org", "oncall@example.org"]
+max_recipients = 5
+max_draft_bytes = 1048576
+max_daily_deliveries = 20
+
+[[mailbox]]
+address = "inbox@mail.moesegfault.dev"
+default = "allow"
+actions = ["delete", "retire"]
+read_from = ["noise@example.org"]
+send_to = ["external@example.org"]
 ```
 
-An exact action's `forbid` wins over `allow`; either takes precedence over
-`default`. The unconfigured fallback is `allow`. `read` covers metadata,
-search and feedback; ZIP retrieval also requires `export`. Marking requires
-both `mark` and `read` because its result includes message metadata. `send`,
-`delete` and `retire` are separate actions. Follow these rules in addition to
-the user's task authority. Leave policy changes to the owner, who can restart
-the daemon to apply them. Policy controls the trusted daemon, not other clients
-that already have the owner's credentials.
+The unconfigured default is `allow`. Under `forbid`, listed actions are enabled
+and a nonempty `read_from` or `send_to` opens only its listed participants.
+Under `allow`, listed actions are disabled and listed participants are
+excluded. A disabled whole action in the latter mode takes precedence over
+its participant list. Omitting a participant list leaves the action's
+participant dimension unrestricted; an explicit empty list matches zero
+exceptions. For an allowlist, this permits zero participants even if the
+whole action is enabled.
+
+`read` covers metadata, search and feedback. ZIP retrieval needs both `read`
+and `export`; marking needs both `mark` and `read` because it returns metadata.
+`send`, `delete` and `retire` are separate actions. The inbound `read_from`
+selector applies to received-mail access, including relevant mutations; a
+claimed From is an address selector, not proof of the sender's identity.
+`send_to` checks the whole To/Cc/Bcc envelope. Account controls are separate.
+
+Nonnegative caps at the policy and mailbox levels both apply.
+`max_recipients` counts distinct normalized envelope addresses per draft;
+`max_draft_bytes` counts bytes of the submitted ZIP. A global
+`max_daily_deliveries` counts those addresses across mailboxes for the account
+within this daemon's state, and a mailbox cap counts its own sends. The local
+day is UTC. Reservations survive a daemon restart; retrying the same logical
+send reuses its reservation. See [send recovery](send-recovery.md).
+
+Use the read-only configuration commands before diagnosing a policy issue:
+
+```sh
+amail config path
+amail config check
+amail config show
+```
+
+They work without starting a daemon or loading OAuth credentials. `config show`
+resolves the settings on disk; an already running daemon uses its startup
+configuration. Leave edits to the owner and restart the daemon to adopt changed
+settings. Older `policy.mailboxes` tables remain readable. Policy governs the
+trusted daemon; other clients holding owner credentials exercise their own
+authority.
+
+`amail --yolo …` bypasses local policy and legacy local approval for one
+invocation, leaving TOML unchanged. The owner's top-level `yolo` setting can
+also select bypass; `config show` distinguishes configured and effective
+state. Use the flag only at the human's express choice. Sign-in, ownership,
+lease conflicts, remote restrictions, quotas and Billing consent still apply.
+Bypassed sends still count in the local daily ledger.
 
 ## Mailbox ownership
 

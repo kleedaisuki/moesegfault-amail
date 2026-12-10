@@ -8,9 +8,11 @@ verify current availability and sending policy separately.
 
 Semantic indexing is **off by default**, including for upgraded accounts.
 `amail semantic status` is read-only. Enabling or disabling is a separate
-account-wide human decision; the client prompts for browser approval unless
-the human explicitly configured YOLO. Legacy profile clients also require
-`user`. Leave the decision and approval to the human.
+account-wide human decision. In lease mode, `semantic enable` and
+`semantic disable` execute without a local browser dialog. Legacy profile
+mode requires `user` and its normal browser approval unless the owner chose
+local bypass. Obtain the human's explicit decision after disclosing the
+processing below.
 
 After enablement, background indexing sends eligible retained received/sent
 mail only when a usable Voyage embedding is missing. Its subject plus extracted
@@ -23,8 +25,8 @@ no fallbacks, no training (`data_collection: deny`) and response cache off. It i
 **not zero data retention**: the upstream provider may retain transmitted mail,
 queries and outputs for an unspecified period under its terms. Disabling semantic
 processing, deleting mail or clearing amail data does not guarantee upstream
-erasure. Do not describe no-training as no storage. The enable browser discloses
-this boundary; `amail semantic status` identifies the active policy. A stricter
+erasure. Describe retention and training separately before any consent change;
+`amail semantic status` identifies the active policy. A stricter
 OpenRouter account privacy restriction may make the route unavailable; do not
 change it or select a fallback merely to finish a mail task. OpenRouter's own
 content logging/product-use options are independent opt-ins, not controlled by
@@ -52,8 +54,9 @@ new Voyage vector spaces or silently grants consent.
 
 `AMAIL_TELEMETRY=off` stops subsequent diagnostic collection/upload, not semantic
 indexing or server query retention, and does not delete previous local diagnostics.
-`amail config` exposes non-secret resolved settings. Environment overrides are
-setting-specific; mailbox policy and the credentials backend are set by the
+`amail config show` exposes non-secret resolved settings; use `config path`
+and `config check` to locate and validate the TOML. Environment overrides are
+setting-specific; mailbox policy and the credentials backend come from the
 trusted daemon's TOML. Keep OAuth tokens and vault key bytes outside that file.
 Leave privacy and credential settings under the owner's control.
 

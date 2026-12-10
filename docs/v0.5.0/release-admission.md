@@ -42,6 +42,15 @@ variant observes the same schema and serving roles without writing. Review an
 unverified migration request against the live migration history and original
 journal before retrying. These commands do not update production.
 
+The older-source [staging run 48533837205](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48533837205)
+verified schema 0021 and serving deployments. Its subsequent Windows witness
+stopped at the checked artifact's migration-prefix comparison before browser
+login. A checkout with `core.autocrlf=true` reproduced the mismatch: the
+archived Rust SQL was CRLF while the packaged and checked-in TypeScript SQL was
+LF. Attribute rules now pin both paths to LF, preserving the existing byte
+comparison. This is checkout evidence; the fix requires a successful hosted
+witness bound to the final artifact.
+
 ## Production dependency
 
 The initial TypeScript cutover workflow is a predecessor, not a general

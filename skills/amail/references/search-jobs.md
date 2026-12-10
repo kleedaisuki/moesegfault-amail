@@ -3,7 +3,9 @@
 Read when finding mail, continuing pages or handling a search job. Use
 `amail discover search` and installed help for the targeted contract. In v0.5
 lease mode, acquire the authorized mailboxes first. Search and sync see held
-mailboxes that permit `read`; use `--mailbox` to narrow a search to one address.
+mailboxes that permit `read` and apply their configured `read_from` scopes to
+received mail. Use `--mailbox` to narrow a search to one address. An empty
+scoped result describes that query, not all mail in the account.
 
 ## Narrow before retrieving content
 
@@ -79,7 +81,7 @@ can return a normal `next_cursor`; use it for the next filtered page, not with
 | `search_job_quota`, `search_work_quota` | Respect concurrent-work/service protection; finish work or wait rather than retry aggressively. These are not subscription search quotas. |
 | `semantic_index_incomplete` | Eligible mail awaits indexing, not an empty or partial answer; use bounded waiting/retries of the same query, or resume its accepted job. |
 | `semantic_disabled` | Use literal search, or ask the human whether to enable account-wide indexing. |
-| `semantic_state_changed` | Read `amail semantic status` before deciding on a fresh switch/approval; never blindly replay an uncertain mutation. |
+| `semantic_state_changed` | Read `amail semantic status` and take a fresh owner decision before retrying an uncertain mutation. |
 
 Only an initial cursorless `sync` automatically retries `search_job_stale` once;
 other stale pages/jobs require fresh enumeration. None of these failures means

@@ -276,20 +276,52 @@ systemd 服务可改用 `[credentials]` 下的 `backend = "file"`，将同名的
 
 ### 按邮箱设定允许或禁止
 
+`config.toml` 先给全局配置一个默认决策，再按需为每个邮箱写一个 `[[mailbox]]` 区块：
+
 ```toml
 [policy]
 default = "forbid"
+max_daily_deliveries = 40
 
-[policy.mailboxes."build-test@tmpaddr.moesegfault.dev"]
-allow = ["read", "send"]
-forbid = ["delete"]
+[[mailbox]]
+address = "builds@mail.moesegfault.dev"
+actions = ["read", "send"]
+read_from = ["ci@example.org"]
+send_to = ["team@example.org", "oncall@example.org"]
+max_recipients = 2
+max_draft_bytes = 8388608
 
-[daemon]
-max_concurrency = 4
-start_timeout_seconds = 15
+[[mailbox]]
+address = "feedback@mail.moesegfault.dev"
+default = "allow"
+actions = ["delete", "retire"]
+read_from = ["unwanted@example.org"]
+send_to = ["blocked@example.org"]
 ```
 
-`default = "forbid"` 形成白名单，`default = "allow"`（默认）形成黑名单。规则用完整邮箱地址；同一动作同时出现时，`forbid` 优先，然后查 `allow`，最后使用全局默认值。操作包含 `read`、`send`、`mark`、`delete`、`export`、`retire`。检索与查看摘要使用 `read`，获取 ZIP 需要 `read` 和 `export`，标记后会返回摘要，因此需要 `mark` 和 `read`。这是**本机守护进程的执行策略**，服务端仍负责账户归属、额度与邮箱租约。让可信的部署方管理配置和登录凭据；重启守护进程以加载新配置。
+列表是**该邮箱默认决策的例外**。第一只邮箱继承全局 `forbid`，列出的是允许项；第二只邮箱用 `allow`，列出的是禁止项。地址规则按完整邮箱地址匹配。租约是另一层：写租约决定谁可以写，邮箱策略决定本机可以执行哪些写操作。
+
+动作包括 `read`、`send`、`mark`、`delete`、`export`、`retire`。检索与查看摘要使用 `read`，获取 ZIP 需要 `read` 和 `export`，标记后会返回摘要，因此需要 `mark` 和 `read`。`read_from` 按来信的发件地址筛选；`send_to` 检查每一个实际投递地址，包括 To、Cc 和 Bcc。
+
+| 邮箱默认值 | `actions` | `read_from` / `send_to` |
+| --- | --- | --- |
+| `forbid` | 列出允许的动作 | 有列表时，只允许列出的地址，并开放对应的读或发信；空列表表示零地址。 |
+| `allow` | 列出禁止的动作 | 列出排除的地址；空列表表示零排除。动作被整项禁止时，地址列表保留该禁止。 |
+
+省略地址列表时，对应操作按动作规则处理。按发件地址开放读取的规则仍只开放读取；标记、删除和导出使用各自的动作规则。发件地址是筛选条件，可信来源证明由相应验证机制处理。
+
+`max_recipients`、`max_draft_bytes`、`max_daily_deliveries` 可以同时配置在 `[policy]` 和各邮箱区块，两层限制都生效。前两项分别限制单份草稿的收件地址数和 ZIP 字节数。每日上限按 UTC 日，在本机守护进程首次接纳某个发送意图时计算不同的投递地址；全局额度涵盖同一账号在本状态目录下的各邮箱，邮箱也可单独设置额度。同一意图的原样重试沿用原计数。服务端拒绝与结果未知的发送也计入本机上限，绕过时也会记账；投递结果以服务端回执为准。服务端仍负责账户归属、额度与邮箱租约；不同状态目录或机器各有自己的本机策略与计数。
+
+```sh
+amail config path
+amail config check
+amail config show
+amail --yolo config show
+```
+
+`path` 查看正在使用的配置路径，`check` 离线验证配置，`show` 展示生效的邮箱规则和本机绕过状态。原来的 `amail config` 输出形状照旧。更改配置后重启 daemon。
+
+经用户授权，可用全局 `amail --yolo …` 只对这次调用跳过本机策略、上限和操作审批；在配置顶层设置 `yolo = true` 则持续生效。两种方式都保留服务端认证、邮箱归属、租约、额度与订阅确认；临时选项保持配置文件原样。这是受信任运行环境的操作策略：运行环境掌握的账号凭据和可调用的工具共同决定实际权限。
 
 ### 邮箱共享读与独占写
 
