@@ -337,8 +337,17 @@ internal static class Daemon
             await AckAsync(0);
             return Admission.Drop;
         }
-        if (config.StateHome != config.Home)
-            request = request with { Config = request.Config with { StateHome = config.StateHome } };
+        // A launcher can select a holder, but the daemon owns its realm and policy.
+        var admitted = config.LegacyProfiles
+            ? config with
+            {
+                ApiBase = request.Config.ApiBase,
+                Issuer = request.Config.Issuer,
+                ClientId = request.Config.ClientId,
+                RedirectUri = request.Config.RedirectUri,
+            }
+            : config;
+        request = request with { Config = admitted };
         var work = new Invocation(client, request);
         if (!queue.TryWrite(work))
         {

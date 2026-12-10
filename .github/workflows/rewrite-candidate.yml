@@ -6,6 +6,7 @@ on:
     paths:
       - 'global.json'
       - 'native/amail/**'
+      - 'skills/amail/**'
       - 'workers/ts/**'
       - 'workers/deployment/**'
       - 'infra/rewrite/cli_contract.py'
@@ -28,6 +29,7 @@ on:
     paths:
       - 'global.json'
       - 'native/amail/**'
+      - 'skills/amail/**'
       - 'workers/ts/**'
       - 'workers/deployment/**'
       - 'infra/rewrite/cli_contract.py'
@@ -101,7 +103,9 @@ jobs:
       fail-fast: false
       matrix:
         include: >-
-          ${{ fromJSON(inputs.staging == 'replace-mail' &&
+          ${{ fromJSON(inputs.staging == 'replace' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING_LEASES_0021' &&
+          '[{"os":"ubuntu-24.04","rid":"linux-x64"},{"os":"windows-latest","rid":"win-x64"}]' ||
+          inputs.staging == 'replace-mail' &&
           '[{"os":"windows-latest","rid":"win-x64"}]' ||
           '[{"os":"ubuntu-24.04","rid":"linux-x64"},
             {"os":"ubuntu-24.04-arm","rid":"linux-arm64"},
@@ -302,7 +306,7 @@ jobs:
           fi
           python infra/rewrite/combined.py --binary .temp/ci/rewrite/installed-linux/amail \
             --worker .temp/ci/rewrite/workers/api.mjs --migrations .temp/ci/rewrite/workers/mail-migrations \
-            --outbound --rollback-binary "$reference" "${companion[@]}"
+            --headless --outbound --rollback-binary "$reference" "${companion[@]}"
       - name: Show bounded synthetic fixture diagnostics
         if: failure()
         run: |
@@ -316,19 +320,24 @@ jobs:
 
   staging:
     name: Inspect or replace the existing staging Worker versions
-    needs: cloudflare
+    needs: [cloudflare, combined]
     if: >-
       always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
-      (github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main') &&
-      ((needs.cloudflare.result == 'success' &&
+      (((github.ref == 'refs/heads/codex/runtime-rewrite' || github.ref == 'refs/heads/main') &&
+        ((needs.cloudflare.result == 'success' &&
+          (inputs.staging == 'inspect' ||
+           (inputs.staging == 'replace' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING') ||
+           (inputs.staging == 'replace-mail' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING_MAIL' &&
+            inputs.scope == 'mail' && github.ref == 'refs/heads/codex/runtime-rewrite'))) ||
+         (inputs.staging == 'resume' && inputs.scope == 'mail' &&
+          inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316') ||
+         (inputs.staging == 'peripherals' && inputs.scope != 'mail' &&
+          inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811'))) ||
+       ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/mailbox-leases-v0.5.0') &&
+        inputs.scope == 'mail' && needs.cloudflare.result == 'success' &&
         (inputs.staging == 'inspect' ||
-         (inputs.staging == 'replace' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING') ||
-         (inputs.staging == 'replace-mail' && inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING_MAIL' &&
-          inputs.scope == 'mail' && github.ref == 'refs/heads/codex/runtime-rewrite'))) ||
-       (inputs.staging == 'resume' && inputs.scope == 'mail' &&
-        inputs.confirm == 'RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316') ||
-       (inputs.staging == 'peripherals' && inputs.scope != 'mail' &&
-        inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_PERIPHERALS_46447704811'))
+         (inputs.staging == 'replace' && needs.combined.result == 'success' &&
+          inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING_LEASES_0021'))))
     runs-on: ubuntu-24.04
     environment: staging
     concurrency:
@@ -380,6 +389,18 @@ jobs:
           github-token: ${{ github.token }}
           path: .temp/ci/rewrite/workers/
           merge-multiple: true
+      - uses: actions/setup-node@v4
+        if: inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING_LEASES_0021'
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        if: inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING_LEASES_0021'
+        with:
+          version: 12.16.1
+          package_json_file: workers/ts/package.json
+      - name: Restore the locked staging D1 migration client
+        if: inputs.confirm == 'RUN_AMAIL_TYPESCRIPT_STAGING_LEASES_0021'
+        run: pnpm -C workers/ts install --frozen-lockfile
       - name: Apply the checked revision without changing the existing staging topology
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -388,7 +409,13 @@ jobs:
         run: |
           case "$AMAIL_REWRITE_STAGING_MODE" in
             inspect) python infra/rewrite/staging.py --inspect --scope "$AMAIL_REWRITE_STAGING_SCOPE" ;;
-            replace) python infra/rewrite/staging.py --apply --scope "$AMAIL_REWRITE_STAGING_SCOPE" ;;
+            replace)
+              migration=()
+              if [ "$AMAIL_REWRITE_STAGING_CONFIRM" = RUN_AMAIL_TYPESCRIPT_STAGING_LEASES_0021 ]; then
+                migration=(--migrate-leases)
+              fi
+              python infra/rewrite/staging.py --apply --scope "$AMAIL_REWRITE_STAGING_SCOPE" "${migration[@]}"
+              ;;
             resume) python infra/rewrite/staging.py --resume-mail .temp/ci/rewrite/original/staging-mail-apply-46444908316.jsonl ;;
             peripherals) python infra/rewrite/staging.py --apply-peripherals --scope "$AMAIL_REWRITE_STAGING_SCOPE" ;;
             *) exit 2 ;;

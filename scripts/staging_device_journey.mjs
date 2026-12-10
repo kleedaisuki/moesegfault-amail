@@ -3,7 +3,7 @@
  * Uses the existing deployment-owned staging principal; never authorizes spending.
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -18,6 +18,11 @@ for (const name of ['binary', 'browser-module', 'output']) assert.ok(values[name
 const binary = await realpath(values.binary);
 const daemon = values.daemon && await realpath(values.daemon);
 if (daemon) assert.equal(daemon, path.join(path.dirname(binary), `amaild${path.extname(binary)}`), 'Not the installed companion');
+// The previous tagged journeys still use this script with their original binaries.
+const version = execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim()
+  .match(/^amail (\d+)\.(\d+)\.\d+$/);
+assert.ok(version, 'Expected a versioned amail binary');
+const leases = Number(version[1]) > 0 || Number(version[2]) >= 5;
 const binarySha256 = createHash('sha256').update(await readFile(binary)).digest('hex');
 const daemonSha256 = daemon && createHash('sha256').update(await readFile(daemon)).digest('hex');
 const output = path.resolve(values.output);
@@ -101,6 +106,7 @@ async function command(home, args, terminalSuffix = '') {
   await until(() => state.settled || /http:\/\/127\.0\.0\.1:\d+\/authorize\/[0-9a-f-]+/.test(state.stderr), 'native_operation_start_timeout');
   const localApproval = state.stderr.match(/http:\/\/127\.0\.0\.1:\d+\/authorize\/[0-9a-f-]+/)?.[0];
   if (localApproval) {
+    assert.ok(!leases, 'Ordinary lease-mode command unexpectedly opened local approval');
     const page = await context.newPage();
     try {
       await page.goto(localApproval);
@@ -112,7 +118,7 @@ async function command(home, args, terminalSuffix = '') {
 async function home(name) {
   const directory = path.join(workspace, name);
   await mkdir(directory, { mode: 0o700 });
-  await writeFile(path.join(directory, 'config.toml'), 'yolo = false\n', { mode: 0o600 });
+  if (!leases) await writeFile(path.join(directory, 'config.toml'), 'yolo = false\n', { mode: 0o600 });
   homes.push(directory);
   return directory;
 }
@@ -247,8 +253,13 @@ try {
   savedHome = approved.directory;
   assert.ok((await stat(path.join(savedHome, 'auth.sqlite3'))).size > 0);
   if (process.platform !== 'win32') assert.equal((await stat(path.join(savedHome, 'auth.sqlite3'))).mode & 0o777, 0o600);
+  if (leases) await command(savedHome, ['daemon', 'stop']);
   assert.equal((await command(savedHome, ['auth', 'status'])).at(-1).authenticated, true);
   pass('real_native_device_login_manual_code_explicit_approval_and_protected_session');
+  if (leases) {
+    await command(savedHome, ['address', 'list']);
+    pass('daemon_restart_and_mail_read_without_terminal_profile_or_local_approval');
+  }
   phase = 'native_device_denial';
   const denied = await beginLogin('denied');
   await review(page, denied.prompt, false);
@@ -268,7 +279,17 @@ try {
 } finally {
   for (const state of children) state.child.kill();
   await Promise.all([...children].map((state) => state.done.catch(() => {})));
-  if (savedHome) {
+  if (savedHome && leases) {
+    await cleanupStep('revoke_native_refresh_in_lease_mode', async () => {
+      assert.equal((await command(savedHome, ['auth', 'logout'])).at(-1).authenticated, false);
+      loggedOut = true;
+      pass('native_refresh_revoked');
+    });
+    if (loggedOut) await cleanupStep('verify_local_logout_in_lease_mode', async () => {
+      assert.equal((await command(savedHome, ['auth', 'status'])).at(-1).authenticated, false);
+      pass('local_session_removed');
+    });
+  } else if (savedHome) {
     let released = false;
     await cleanupStep('release_owned_cloud_and_local_profile', async () => {
       assert.equal((await command(savedHome, ['profile', 'release'])).at(-1).released, true);

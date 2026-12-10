@@ -23,49 +23,56 @@ internal sealed class CredentialVault(RuntimeConfig config)
     private const string KeyPrefix = "amail:v2:";
     internal string SessionKey => $"{config.Issuer}|{config.ClientId}";
     private byte[] AssociatedData => Encoding.UTF8.GetBytes($"amail-auth-v2\0{config.Issuer}\0{config.ClientId}");
+    private string AuthPath => Path.Combine(config.StateHome, "auth.sqlite3");
+    private bool UsesFileKey => config.CredentialKeyFile is not null || config.UseSystemCredentials;
 
     internal IDisposable Lock() => Platform.Lock(Path.Combine(config.StateHome, "refresh.lock"));
 
+    internal void CheckConfiguredKey()
+    {
+        if (UsesFileKey) _ = WithFileKey(ReadFileSession);
+    }
+
     internal async ValueTask<OwnerTokens?> ReadAsync()
     {
+        if (UsesFileKey) return WithFileKey(ReadFileSession);
         string? stored = await CredentialStore.ReadAsync(SessionKey);
         if (stored is null)
             return null;
         byte[]? key = ParseKey(stored);
         if (key is null)
+        {
+            RequirePlatformCustody();
             return Decode(Encoding.UTF8.GetBytes(stored), "stored OAuth token set is invalid");
+        }
         try
         {
             using var db = AuthDb();
-            using var cmd = Command(db, "SELECT nonce,ciphertext FROM sessions WHERE session_key=$key");
-            using var row = cmd.ExecuteReader();
-            if (!row.Read())
-                throw new IOException("encrypted OAuth session missing; run `amail login`");
-            byte[] nonce = (byte[])row.GetValue(0);
-            byte[] ciphertext = (byte[])row.GetValue(1);
-            return Open(key, nonce, ciphertext);
+            RequirePlatformCustody(db);
+            return ReadSession(db, key) ?? throw new IOException("encrypted OAuth session missing; run `amail login`");
         }
         finally { CryptographicOperations.ZeroMemory(key); }
     }
 
     internal async ValueTask SaveAsync(OwnerTokens tokens, CancellationToken beforeCommit = default)
     {
+        if (UsesFileKey)
+        {
+            WithFileKey(key =>
+            {
+                SaveFileSession(key, tokens, beforeCommit);
+                return true;
+            });
+            return;
+        }
+        RequirePlatformCustody();
         string? stored = await CredentialStore.ReadAsync(SessionKey);
         byte[]? existing = stored is null ? null : ParseKey(stored);
         byte[] key = existing ?? RandomNumberGenerator.GetBytes(32);
         try
         {
-            byte[] nonce = RandomNumberGenerator.GetBytes(12);
-            byte[] ciphertext = Seal(key, nonce, tokens);
             using var db = AuthDb();
-            using var cmd = Command(db, """
-                INSERT INTO sessions(session_key,nonce,ciphertext) VALUES($key,$nonce,$ciphertext)
-                ON CONFLICT(session_key) DO UPDATE SET nonce=excluded.nonce,ciphertext=excluded.ciphertext
-                """);
-            cmd.Parameters.AddWithValue("$nonce", nonce);
-            cmd.Parameters.AddWithValue("$ciphertext", ciphertext);
-            beforeCommit.ThrowIfCancellationRequested();
-            cmd.ExecuteNonQuery();
+            WriteSession(db, null, tokens, key, beforeCommit);
             // Readers of a legacy entry still see the old JSON if its replacement fails.
             if (existing is null)
                 await CredentialStore.SaveAsync(SessionKey, KeyPrefix + OAuthBase64.Encode(key));
@@ -75,6 +82,12 @@ internal sealed class CredentialVault(RuntimeConfig config)
 
     internal async ValueTask ClearAsync()
     {
+        if (UsesFileKey)
+        {
+            WithFileKey(DeleteFileSession);
+            return;
+        }
+        RequirePlatformCustody();
         Exception? storeError = null;
         try { await CredentialStore.DeleteAsync(SessionKey); }
         catch (Exception error) { storeError = error; }
@@ -83,6 +96,144 @@ internal sealed class CredentialVault(RuntimeConfig config)
         cmd.ExecuteNonQuery();
         if (storeError is not null)
             throw new IOException("clearing platform credential", storeError);
+    }
+
+    private string KeyFile()
+    {
+        if (config.CredentialKeyFile is { } path)
+            return path;
+        var directory = Platform.GetPathEnvironment("CREDENTIALS_DIRECTORY");
+        if (directory is null || !Path.IsPathFullyQualified(directory))
+            throw KeyUnavailable("file credential backend requires [credentials] key_file or an absolute CREDENTIALS_DIRECTORY");
+        return Path.Combine(directory, "amail-vault-key");
+    }
+
+    private T WithFileKey<T>(Func<byte[], T> action)
+    {
+        string path = KeyFile();
+        byte[] key = new byte[32];
+        try
+        {
+            try
+            {
+                using var input = UnixPath.OpenRead(path);
+                input.ReadExactly(key);
+                if (input.ReadByte() != -1) throw new IOException("expected exactly 32 raw bytes");
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                throw KeyUnavailable("reading the OAuth vault key file; configure a readable 32-byte raw key");
+            }
+            return action(key);
+        }
+        finally { CryptographicOperations.ZeroMemory(key); }
+    }
+
+    private OwnerTokens? ReadFileSession(byte[] key)
+    {
+        if (!UnixPath.FileExists(AuthPath))
+            return null;
+        using var db = AuthDb();
+        return ReadFileSession(db, key);
+    }
+
+    private OwnerTokens? ReadFileSession(SqliteConnection db, byte[] key)
+    {
+        try { return ReadSession(db, key); }
+        catch (IOException error) when (error.InnerException is CryptographicException
+            or Org.BouncyCastle.Crypto.InvalidCipherTextException)
+        {
+            throw new CommandFailure("credential_key_mismatch", "inspect_local",
+                "configured file key could not open the saved OAuth session; restore the provisioned key or use a separate AMAIL_HOME");
+        }
+    }
+
+    private OwnerTokens? ReadSession(SqliteConnection db, byte[] key)
+    {
+        using var cmd = Command(db, "SELECT nonce,ciphertext FROM sessions WHERE session_key=$key");
+        using var row = cmd.ExecuteReader();
+        return row.Read() ? Open(key, (byte[])row.GetValue(0), (byte[])row.GetValue(1)) : null;
+    }
+
+    private void SaveFileSession(byte[] key, OwnerTokens tokens, CancellationToken beforeCommit)
+    {
+        using var db = AuthDb();
+        _ = ReadFileSession(db, key);
+        using var tx = db.BeginTransaction();
+        using var create = db.CreateCommand();
+        create.Transaction = tx;
+        create.CommandText = "CREATE TABLE IF NOT EXISTS file_key_sessions (session_key TEXT PRIMARY KEY)";
+        create.ExecuteNonQuery();
+        using var mark = Command(db, "INSERT OR IGNORE INTO file_key_sessions(session_key) VALUES($key)");
+        mark.Transaction = tx;
+        mark.ExecuteNonQuery();
+        WriteSession(db, tx, tokens, key, beforeCommit);
+        tx.Commit();
+    }
+
+    private void WriteSession(SqliteConnection db, SqliteTransaction? tx, OwnerTokens tokens, byte[] key,
+        CancellationToken beforeCommit)
+    {
+        byte[] nonce = RandomNumberGenerator.GetBytes(12);
+        byte[] ciphertext = Seal(key, nonce, tokens);
+        using var cmd = Command(db, """
+            INSERT INTO sessions(session_key,nonce,ciphertext) VALUES($key,$nonce,$ciphertext)
+            ON CONFLICT(session_key) DO UPDATE SET nonce=excluded.nonce,ciphertext=excluded.ciphertext
+            """);
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$nonce", nonce);
+        cmd.Parameters.AddWithValue("$ciphertext", ciphertext);
+        beforeCommit.ThrowIfCancellationRequested();
+        cmd.ExecuteNonQuery();
+    }
+
+    private bool DeleteFileSession(byte[] key)
+    {
+        if (!UnixPath.FileExists(AuthPath))
+            return false;
+        using var db = AuthDb();
+        if (ReadFileSession(db, key) is null)
+            return false;
+        using var tx = db.BeginTransaction();
+        using var delete = Command(db, "DELETE FROM sessions WHERE session_key=$key");
+        delete.Transaction = tx;
+        delete.ExecuteNonQuery();
+        if (HasFileCustodyTable(db, tx))
+        {
+            using var unmark = Command(db, "DELETE FROM file_key_sessions WHERE session_key=$key");
+            unmark.Transaction = tx;
+            unmark.ExecuteNonQuery();
+        }
+        tx.Commit();
+        return true;
+    }
+
+    private void RequirePlatformCustody()
+    {
+        if (!UnixPath.FileExists(AuthPath))
+            return;
+        using var db = AuthDb();
+        RequirePlatformCustody(db);
+    }
+
+    private void RequirePlatformCustody(SqliteConnection db)
+    {
+        if (!HasFileCustodyTable(db, null))
+            return;
+        using var mark = Command(db, "SELECT 1 FROM file_key_sessions WHERE session_key=$key");
+        if (mark.ExecuteScalar() is not null)
+            throw KeyUnavailable("this OAuth session uses the file credential backend; restore [credentials] before opening it");
+    }
+
+    private static CommandFailure KeyUnavailable(string message) =>
+        new("credential_key_unavailable", "inspect_local", message);
+
+    private static bool HasFileCustodyTable(SqliteConnection db, SqliteTransaction? tx)
+    {
+        using var query = db.CreateCommand();
+        query.Transaction = tx;
+        query.CommandText = "SELECT 1 FROM sqlite_schema WHERE name='file_key_sessions' AND type='table'";
+        return query.ExecuteScalar() is not null;
     }
 
     internal SqliteConnection RefreshDb()

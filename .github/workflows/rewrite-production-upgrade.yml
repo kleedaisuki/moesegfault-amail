@@ -1,0 +1,128 @@
+name: TypeScript production Mail upgrade
+run-name: TypeScript production Mail upgrade ${{ inputs.mode }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Inspect the production predecessor, or apply reviewed v0.5.0 bytes and schema 0021
+        type: choice
+        options: [inspect, apply]
+        required: true
+      confirm:
+        description: INSPECT_TYPESCRIPT_PRODUCTION_LEASES_0021 or APPLY_TYPESCRIPT_PRODUCTION_LEASES_0021
+        type: string
+        required: true
+      freeze:
+        description: Apply only; FREEZE_PRODUCTION_GRAPH_WRITERS
+        type: string
+      reviewed_predecessor:
+        description: Apply only; SHA-256 from the successful reviewed inspection
+        type: string
+      reviewed_inspection:
+        description: Apply only; original inspection run ID
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  upgrade:
+    name: Verify or upgrade the protected production Mail graph
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      ((inputs.mode == 'inspect' && inputs.confirm == 'INSPECT_TYPESCRIPT_PRODUCTION_LEASES_0021') ||
+       (inputs.mode == 'apply' && inputs.confirm == 'APPLY_TYPESCRIPT_PRODUCTION_LEASES_0021' &&
+        inputs.freeze == 'FREEZE_PRODUCTION_GRAPH_WRITERS'))
+    environment: production
+    concurrency:
+      group: amail-production-graph-writer
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MODE: ${{ inputs.mode }}
+      REVIEWED_PREDECESSOR: ${{ inputs.reviewed_predecessor }}
+      REVIEWED_INSPECTION: ${{ inputs.reviewed_inspection }}
+      EVIDENCE: .temp/ci/production-upgrade-v050
+      PLAN: infra/release/typescript-production-upgrade-v0.5.0.json
+      PYTHONDONTWRITEBYTECODE: '1'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Admit exact staging data, tested Worker bytes, and native witnesses
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$MODE" = inspect ]; then
+            test -z "$REVIEWED_PREDECESSOR" && test -z "$REVIEWED_INSPECTION"
+          fi
+          python -m infra.rewrite.upgrade_evidence check --download --plan "$PLAN" --stage "$EVIDENCE/staged"
+      - name: Rehearse the forward-only upgrade without provider credentials
+        run: python -m unittest infra.rewrite.test_production_upgrade
+      - uses: actions/setup-node@v4
+        if: inputs.mode == 'apply'
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        if: inputs.mode == 'apply'
+        with:
+          version: 12.16.1
+          package_json_file: workers/ts/package.json
+      - name: Restore the locked D1 migration client
+        if: inputs.mode == 'apply'
+        run: pnpm -C workers/ts install --frozen-lockfile
+      - name: Admit the reviewed inspection and prior upgrade writer history
+        if: inputs.mode == 'apply'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m infra.rewrite.upgrade_admit \
+            --inspection "$REVIEWED_INSPECTION" --predecessor "$REVIEWED_PREDECESSOR"
+      - name: Run the protected upgrade or read-only inspection
+        env:
+          AMAIL_PRODUCTION_ENVIRONMENT: production
+          AMAIL_PRODUCTION_CONFIRM: ${{ inputs.confirm }}
+          AMAIL_PRODUCTION_GRAPH_FREEZE: ${{ inputs.freeze }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_EMAIL_ROUTING_TOKEN: ${{ secrets.CF_EMAIL_ROUTING_TOKEN }}
+          ROLE_FORWARD_DESTINATION: ${{ secrets.ROLE_FORWARD_DESTINATION }}
+        run: |
+          arguments=(--bundle "$EVIDENCE/staged/amail-workers-typescript" --plan "$PLAN"
+                     --plan-sha256 "$(sha256sum "$PLAN" | cut -d ' ' -f1)" --journal "$EVIDENCE/journal.jsonl")
+          if [ "$MODE" = inspect ]; then
+            arguments+=(--inspect)
+          else
+            arguments+=(--apply --reviewed-predecessor "$REVIEWED_PREDECESSOR" --receipt "$EVIDENCE/receipt.json")
+          fi
+          python -m infra.rewrite.production_upgrade "${arguments[@]}"
+      - name: Independently smoke-test the public production protocol
+        if: inputs.mode == 'apply'
+        run: python -m infra.rewrite.production_public_probe
+      - name: Keep the exact upgrade journal even when a write response is ambiguous
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: typescript-production-upgrade-journal-${{ github.run_id }}
+          path: ${{ env.EVIDENCE }}/journal.jsonl
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 90
+      - name: Admit the production receipt only after independent live readback and smoke
+        if: success() && inputs.mode == 'apply'
+        uses: actions/upload-artifact@v4
+        with:
+          name: typescript-production-upgrade-receipt-${{ github.run_id }}
+          path: ${{ env.EVIDENCE }}/receipt.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90

@@ -49,9 +49,8 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
-          # Workflow-only edits do not regress an unchanged site; new browser
-          # runtime settings can be exercised with an explicit dispatch.
-          if grep -Eq '^site/' <<< "$changed"; then
+          # A browser harness edit must exercise the harness on the PR.
+          if grep -Eq '^site/|^\.github/workflows/site-browser-acceptance\.yml$' <<< "$changed"; then
             echo 'browser=true' >> "$GITHUB_OUTPUT"
           else
             echo 'browser=false' >> "$GITHUB_OUTPUT"
@@ -61,7 +60,8 @@ jobs:
     name: Four-width site browser acceptance
     needs: changes
     if: needs.changes.outputs.browser == 'true'
-    runs-on: ubuntu-latest
+    # Playwright 1.51.1 supports Noble; pin the runner alongside the harness.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

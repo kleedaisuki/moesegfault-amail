@@ -8,6 +8,7 @@ must independently authorize remote reads and freeze realm writers.
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -68,14 +69,17 @@ def rows(connection: sqlite3.Connection, sql: str) -> list[dict]:
     return [dict(row) for row in connection.execute(sql).fetchall()]
 
 
-def expected_schema(migration_count: int | None = None, *, staging_auxiliary: bool = False) -> SchemaContract:
+def expected_schema(
+    migration_count: int | None = None, *, staging_auxiliary: bool = False,
+    migration_directory: Path = MIGRATIONS,
+) -> SchemaContract:
     """Compile the reviewed migration chain into a disposable in-memory reference.
 
     This is not a Mail runtime/build or provider write. It is performed only by
     the hosted verifier/tests. The reference contains migration defaults and no
     user data; the remote database is never opened through sqlite3.
     """
-    files = sorted(MIGRATIONS.glob("*.sql"))
+    files = sorted(migration_directory.glob("*.sql"))
     names = tuple(file.name for file in files)
     if ("0010_accepted_projection.sql" not in names or len(names) > 100
             or any(not re.fullmatch(r"[0-9]{4}_[a-z_]+\.sql", name) for name in names)
@@ -85,7 +89,7 @@ def expected_schema(migration_count: int | None = None, *, staging_auxiliary: bo
         if type(migration_count) is not int or not 1 <= migration_count <= len(files):
             raise ValueError("migration_prefix_unverified")
         files, names = files[:migration_count], names[:migration_count]
-    with sqlite3.connect(":memory:") as connection:
+    with closing(sqlite3.connect(":memory:")) as connection:
         connection.row_factory = sqlite3.Row
         for file in files:
             connection.executescript(file.read_text(encoding="utf-8"))

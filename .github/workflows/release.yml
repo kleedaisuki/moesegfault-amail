@@ -276,6 +276,39 @@ jobs:
             python -m infra.rewrite.split_install_contract --version "${RELEASE_TAG#v}" \
               --assets .temp/release-split --reference "$reference"
           fi
+      - uses: actions/setup-node@v4
+        if: matrix.rid == 'linux-x64' && needs.preflight.outputs.tag == 'v0.5.0'
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        if: matrix.rid == 'linux-x64' && needs.preflight.outputs.tag == 'v0.5.0'
+        with:
+          version: 12.16.1
+          package_json_file: workers/ts/package.json
+      - name: Verify the exact Linux release executables without a desktop credential session
+        if: matrix.rid == 'linux-x64' && needs.preflight.outputs.tag == 'v0.5.0'
+        shell: bash
+        env:
+          SPLIT_ASSETS: ${{ needs.preflight.outputs.split_assets }}
+        run: |
+          pnpm -C workers/ts install --frozen-lockfile
+          pnpm -C workers/ts run build
+          python infra/rewrite/combined.py --binary "$RELEASE_BINARY_DIR/amail" \
+            --worker workers/ts/dist/api.mjs --headless-only --outbound \
+            --receipt .temp/ci/rewrite/release-headless-standalone.json
+          if [ "$SPLIT_ASSETS" = true ]; then
+            python infra/rewrite/combined.py --binary .temp/ci/rewrite/split/amail \
+              --daemon .temp/ci/rewrite/split/amaild \
+              --worker workers/ts/dist/api.mjs --headless-only --outbound \
+              --receipt .temp/ci/rewrite/release-headless-split.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: matrix.rid == 'linux-x64' && needs.preflight.outputs.tag == 'v0.5.0'
+        with:
+          name: linux-headless-release-acceptance
+          path: .temp/ci/rewrite/release-headless-*.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Check the newly built platform binary version
         shell: bash
         run: test "$("$RELEASE_BINARY_DIR/amail${{ runner.os == 'Windows' && '.exe' || '' }}" --version)" = "amail ${RELEASE_TAG#v}"
@@ -799,7 +832,11 @@ jobs:
         if: needs.preflight.outputs.native_aot == 'true'
         env:
           RELEASE_SOURCE_SHA: ${{ needs.preflight.outputs.source_sha }}
-        run: python infra/release/check_ts_production.py
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          arguments=()
+          if [ "$RELEASE_TAG" = v0.5.0 ]; then arguments+=(--lease-upgrade); fi
+          python infra/release/check_ts_production.py "${arguments[@]}"
       - name: Check production health and read-only D1 send release state
         run: python infra/release/check_send_gate.py
       - name: Bind device release to the deployed backend receipt and migration

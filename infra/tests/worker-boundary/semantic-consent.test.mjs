@@ -1,6 +1,7 @@
 /** Account consent is a persisted egress boundary in the actual Rust/Wasm entries. */
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -8,10 +9,11 @@ import { Miniflare } from "miniflare";
 import { apiVersionHeaders } from "./api-version.mjs";
 import { applyMigrations, seedResourceAccount } from "./migration-fixture.mjs";
 import { workerModuleRules } from "./worker-module-rules.mjs";
-import { runtimeEntry } from "./runtime-entry.mjs";
+import { migrationSource, runtimeEntry } from "./runtime-entry.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const worker = path.join(root, "legacy/crates/mail-worker");
+const migrations = path.join(root, "legacy/crates/mail-worker/migrations");
+const leaseSchema = existsSync(path.join(migrationSource(migrations), "0021_lease_sessions.sql"));
 const issuer = "https://identity-staging.moesegfault.dev";
 const address = "consent@mail-staging.moesegfault.dev";
 const model = "voyageai/voyage-4";
@@ -62,7 +64,14 @@ async function fixture(run, { legacy = false, through } = {}) {
   ] });
   try {
     const db = await mf.getD1Database("MAIL_DB", "consent-api");
-    await applyMigrations(db, path.join(worker, "migrations"), legacy ? { through: 17 } : { through });
+    const initial = legacy ? 17 : through;
+    await applyMigrations(db, migrations, { through: initial });
+    // The historical tests keep the semantic tables at their original cutover
+    // boundary while supplying the current Worker with its independent lease schema.
+    if (leaseSchema && initial !== undefined && initial < 21) {
+      await applyMigrations(db, migrations, { from: 21, through: 21 });
+    }
+    const semanticUpgrade = (from) => applyMigrations(db, migrations, { from, ...(leaseSchema ? { through: 20 } : {}) });
     await seedResourceAccount(db, issuer, "owner");
     await db.prepare("INSERT INTO addresses(address,local_part,owner_iss,owner_sub,slot,state,created_at) VALUES(?1,'consent',?2,'owner',0,'active',0)")
       .bind(address, issuer).run();
@@ -94,7 +103,7 @@ async function fixture(run, { legacy = false, through } = {}) {
     };
     const vectors = async () => (await db.prepare("SELECT id,embedding_json,embedding_model,embedding_dimensions,embedding_consent_generation FROM messages ORDER BY id").all()).results;
     await run({ db, request, activate, message, tick, setting, vectors, calls,
-      hook: (callback) => { providerHook = callback; } });
+      semanticUpgrade, hook: (callback) => { providerHook = callback; } });
   } finally { await mf.dispose(); }
 }
 
@@ -193,7 +202,7 @@ test("re-enable reuses retained Voyage vectors and indexes only mail received wh
   assert.deepEqual(await vectors(), completed);
 }));
 
-test("0019 preserves approved settings and compatible vectors while converting Qwen only once", async () => fixture(async ({ db, request, activate, message, tick, setting, vectors, calls }) => {
+test("0019 preserves approved settings and compatible vectors while converting Qwen only once", async () => fixture(async ({ db, request, activate, message, tick, setting, vectors, calls, semanticUpgrade }) => {
   const user = await activate("user");
   for (const id of ["voyage", "qwen", "missing"]) await message(id);
   await db.prepare("INSERT INTO semantic_preferences(owner_iss,owner_sub,enabled,generation) VALUES(?1,'owner',1,1)")
@@ -208,7 +217,7 @@ test("0019 preserves approved settings and compatible vectors while converting Q
     .bind(issuer, Date.now(), enabledGeneration).run();
   const preferences = await db.prepare("SELECT enabled,generation FROM semantic_preferences WHERE owner_iss=?1 AND owner_sub='owner'").bind(issuer).first();
   const before = await vectors();
-  await applyMigrations(db, path.join(worker, "migrations"), { from: 19 });
+  await semanticUpgrade(19);
   assert.deepEqual(await vectors(), before, "the migration preserves all stored vector bytes and metadata");
   assert.deepEqual(await db.prepare("SELECT enabled,generation FROM semantic_preferences WHERE owner_iss=?1 AND owner_sub='owner'").bind(issuer).first(), preferences,
     "a backend-only upgrade must not grant, revoke, or replace existing consent");
@@ -280,7 +289,7 @@ test("disable during provider await cannot publish an old generation or process 
   assert.ok((await vectors()).every((row) => row.embedding_json !== null));
 }));
 
-test("0018 preserves old Qwen vectors without remote migration and rebuilds only after user consent", async () => fixture(async ({ db, request, activate, message, tick, setting, vectors, calls }) => {
+test("0018 preserves old Qwen vectors without remote migration and rebuilds only after user consent", async () => fixture(async ({ db, request, activate, message, tick, setting, vectors, calls, semanticUpgrade }) => {
   await message("legacy");
   const old = JSON.stringify([1, ...Array(255).fill(0)]);
   await db.prepare("UPDATE messages SET embedding_json=?1,embedding_model='qwen/qwen3-embedding-8b',embedding_dimensions=256,embedding_input_version=1,embedding_truncated=0 WHERE id='legacy'")
@@ -295,7 +304,7 @@ test("0018 preserves old Qwen vectors without remote migration and rebuilds only
   const listed = await request("GET", "/v1/messages");
   assert.equal(listed.status, 200);
   assert.ok(listed.body.messages.some((row) => row.id === "legacy"));
-  await applyMigrations(db, path.join(worker, "migrations"), { from: 18 });
+  await semanticUpgrade(18);
   const preserved = (await vectors())[0];
   assert.equal(preserved.embedding_json, old);
   assert.equal(preserved.embedding_model, "qwen/qwen3-embedding-8b");

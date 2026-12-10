@@ -158,7 +158,7 @@ class Journey:
 def nested_capture_eof(binary: Path, scratch: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="capture-", dir=scratch) as directory:
         home: Path = Path(directory)
-        (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+        (home / "config.toml").write_text("yolo = true\n[compat]\nprofiles = true\n", encoding="utf-8")
         journey: Journey = Journey(binary, home)
         intermediate: str = (
             "import subprocess, sys\n"
@@ -209,7 +209,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="native-", dir=scratch) as directory:
         home: Path = Path(directory)
         (home / "config.toml").write_text(
-            "yolo = true\n[daemon]\nmax_concurrency = 4\nstart_timeout_seconds = 15\n",
+            "yolo = true\n[compat]\nprofiles = true\n[daemon]\nmax_concurrency = 4\nstart_timeout_seconds = 15\n",
             encoding="utf-8")
         journey: Journey = Journey(binary, home)
         try:

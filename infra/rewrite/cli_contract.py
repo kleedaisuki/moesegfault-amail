@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 PENDING_KEY = "45641426-7f6b-4be5-a6a6-76e22213eb90"
 ACCEPTED_KEY = "c48defbf-7a98-4f58-8987-c073a60cf681"
+LEGACY_PROFILE_CONFIG = "yolo = true\n[compat]\nprofiles = true\n"
 TOPICS = ("auth", "billing", "mail", "send", "send.schema", "events", "events.schema",
           "search", "semantic", "draft", "trust", "recipes", "machine")
 
@@ -64,8 +66,41 @@ class Cli:
 def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
     assert old.run("--version").stdout == "amail 0.4.0\n"
     assert new.run("--version").stdout == f"amail {candidate_version}\n"
+    lease_mode = tuple(map(int, candidate_version.split("."))) >= (0, 5, 0)
+    lease_documentation = {
+        "index": {"topics"}, "auth": {"contract"}, "mail": {"children", "contract"}, "send": {"contract"},
+        "search": {"privacy"}, "semantic": {"contract", "privacy"}, "trust": {"privacy"}, "machine": {"next_actions"},
+    }
     for topic in ((), *((topic,) for topic in TOPICS)):
-        assert old.json("discover", *topic) == new.json("discover", *topic), topic
+        previous = old.json("discover", *topic)
+        current = new.json("discover", *topic)
+        for key in lease_documentation.get(current["topic"], ()) if lease_mode else ():
+            updated = current["capabilities"].pop(key)
+            former = previous["capabilities"].pop(key)
+            if isinstance(former, list):
+                assert updated[:len(former)] == former, (topic, key)
+            else:
+                assert isinstance(updated, str) and updated, (topic, key)
+        assert current == previous, topic
+    if lease_mode:
+        catalog = new.json("discover")
+        assert "mailbox" in catalog["capabilities"]["topics"]
+        assert "skill" in catalog["capabilities"]["topics"]
+        skill = new.json("discover", "skill")
+        assert skill["schema"] == catalog["schema"] and skill["topic"] == "skill"
+        skill_schema = new.json("discover", "skill.schema")
+        assert skill_schema["capabilities"]["result_schema"] == "amail.skill.v1"
+        leases = new.json("discover", "mailbox")
+        assert leases["schema"] == catalog["schema"] and leases["topic"] == "mailbox"
+        assert leases["capabilities"]["actions"] == ["read", "send", "mark", "delete", "export", "retire"]
+        assert "mailbox acquire ADDRESS [--mode read|write]" in leases["capabilities"]["commands"]
+        assert "[compat] profiles=true" in leases["capabilities"]["compatibility"]
+        assert "Acquire shared read or exclusive write" in new.run("mailbox", "--help").stdout
+        configuration = new.json("discover", "config")
+        assert configuration["schema"] == catalog["schema"] and configuration["topic"] == "config"
+        assert configuration["capabilities"]["commands"] == ["config", "config show", "config path", "config check"]
+        assert "--yolo" in new.run("--help").stdout
+        assert "without OAuth or starting the daemon" in new.run("config", "check", "--help").stdout
     for cli in (old, new):
         assert cli.json("--machine", "discover", "--machine") == cli.json("discover")
         assert json.loads(cli.run("--human", "discover", "--human").stdout) == cli.json("discover")
@@ -103,6 +138,101 @@ def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
     print("PASS offline discovery and machine error envelope")
 
 
+
+def skill_tools(executable: Path, candidate_version: str, fixture: Path) -> None:
+    sources = ROOT / "skills" / "amail"
+    documents = {
+        "overview": sources / "SKILL.md",
+        "session": sources / "references/session-addresses.md",
+        "mailbox": sources / "references/profiles.md",
+        "search": sources / "references/search-jobs.md",
+        "archive": sources / "references/archive.md",
+        "send": sources / "references/send-recovery.md",
+        "reply": sources / "references/replies.md",
+        "feedback": sources / "references/feedback.md",
+        "billing": sources / "references/billing.md",
+        "privacy": sources / "references/privacy.md",
+        "workflows": sources / "references/workflows.md",
+    }
+    expected_sources = {sources / "SKILL.md", *(sources / "references").glob("*.md")}
+    assert set(documents.values()) == expected_sources, "register every shipped skill reference"
+    aliases = {
+        "session-addresses": "session", "profiles": "mailbox", "search-jobs": "search",
+        "send-recovery": "send", "replies": "reply",
+    }
+    # The copied split frontend has neither its companion nor docs next to it.
+    app = fixture / executable.name
+    shutil.copy2(executable, app)
+    cwd = fixture / "cwd without docs"
+    cwd.mkdir()
+    home = fixture / "unused home"
+    env = os.environ | {
+        "HOME": str(fixture), "USERPROFILE": str(fixture),
+        "AMAIL_HOME": str(home), "AMAIL_TELEMETRY": "off",
+        "AMAIL_API_BASE": "http://127.0.0.1:1", "AMAIL_CLIENT_ID": "",
+    }
+
+    def run(*args: str, code: int = 0) -> subprocess.CompletedProcess[bytes]:
+        result = subprocess.run([app, *args], cwd=cwd, env=env, capture_output=True, timeout=15, check=False)
+        assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)
+        if code == 0:
+            assert not result.stderr, (args, result.stderr)
+        return result
+
+    index = run("skill").stdout
+    assert 0 < len(index) < 2048 and b"amail skill" in index, index
+    assert all(topic.encode("ascii") in index for topic in documents), index
+    assert run("--machine", "skill").stdout == index
+    assert not home.exists(), "skill catalog created the application home"
+    assert b"skill" in run("--help").stdout
+    skill_help = run("skill", "--help").stdout
+    assert b"amail skill" in skill_help and b"--json" in skill_help, skill_help
+
+    home.mkdir()
+    config = home / "config.toml"
+    invalid_config = b"[malformed fixture"
+    config.write_bytes(invalid_config)
+    decoy = cwd / "skills" / "amail" / "SKILL.md"
+    decoy.parent.mkdir(parents=True)
+    decoy.write_text("# Unrelated working-directory document", encoding="utf-8")
+    config_before = sorted(home.iterdir())
+
+    schema = {"schema": "amail.skill.v1", "version": candidate_version}
+    catalog = json.loads(run("skill", "--json").stdout)
+    assert catalog["schema"] == schema["schema"] and catalog["version"] == schema["version"], catalog
+    assert isinstance(catalog["topics"], list), catalog
+    metadata = {entry["topic"]: entry for entry in catalog["topics"]}
+    assert len(metadata) == len(catalog["topics"]) and set(metadata) == set(documents), catalog
+    for topic, doc in documents.items():
+        entry = metadata[topic]
+        assert isinstance(entry["title"], str) and entry["title"], entry
+        assert isinstance(entry["summary"], str) and entry["summary"], entry
+        assert entry["command"] == f"amail skill {topic}", entry
+        assert set(entry["aliases"]) == {alias for alias, target in aliases.items() if target == topic}, entry
+        raw = doc.read_bytes()
+        assert run("skill", topic).stdout == raw, topic
+        assert run("--machine", "skill", topic).stdout == raw, topic
+        structured = json.loads(run("skill", topic, "--json").stdout)
+        assert structured == schema | {"topic": topic, "title": entry["title"], "markdown": raw.decode("utf-8")}, topic
+
+    for alias, topic in aliases.items():
+        raw = documents[topic].read_bytes()
+        assert run("skill", alias).stdout == raw, alias
+        assert json.loads(run("--machine", "skill", alias, "--json").stdout) == schema | {
+            "topic": topic, "title": metadata[topic]["title"], "markdown": raw.decode("utf-8"),
+        }, alias
+
+    for unknown in ("missing-topic", "../overview", "references/privacy.md", str(config)):
+        failure = run("--machine", "skill", unknown, code=1)
+        assert not failure.stdout, (unknown, failure.stdout)
+        event, = (json.loads(row) for row in failure.stderr.splitlines())
+        assert event["schema"] == "amail.machine.v1" and event["event"] == "error", event
+        assert event["data"]["code"] == "unknown_skill_topic", event
+        assert event["data"]["next_action"] == "list_skill_topics", event
+    assert sorted(home.iterdir()) == config_before and config.read_bytes() == invalid_config
+    print("PASS offline embedded skill catalog, raw topics, JSON, aliases and typed lookup")
+
+
 def compare_config_read(old: Cli, new: Cli) -> None:
     config = old.home / "config.toml"
     for cli in (old, new):
@@ -116,6 +246,45 @@ def compare_config_read(old: Cli, new: Cli) -> None:
         finally:
             config.rmdir()
     print("PASS missing config uses defaults; directory at config path fails before daemon startup")
+
+
+def config_tools(cli: Cli) -> None:
+    config = cli.home / "config.toml"
+    before = set(cli.home.iterdir())
+    assert cli.json("config", "path") == {"path": str(config)}
+    assert set(cli.home.iterdir()) == before, "config path changed the state directory"
+
+    baseline = (
+        '[policy]\ndefault = "forbid"\nmax_daily_deliveries = 30\n'
+        '[[mailbox]]\naddress = "BUILD@MAIL.EXAMPLE.TEST"\n'
+        'actions = ["mark", "read"]\nread_from = ["ci@example.test"]\nmax_recipients = 2\n'
+    )
+    config.write_text(baseline, encoding="utf-8")
+    initial = cli.json("config", "show")
+    assert initial["path"] == str(config) and initial["bypass"] is False
+    assert initial["policy"] == {
+        "default": "forbid", "max_daily_deliveries": 30,
+        "mailboxes": [{
+            "address": "build@mail.example.test", "default": "forbid", "actions": ["read", "mark"],
+            "read_from": ["ci@example.test"], "max_recipients": 2,
+        }],
+    }
+    assert cli.json("config", "check") == {"path": str(config), "valid": True, "bypass": False}
+    assert cli.json("--yolo", "config", "show") == initial | {"bypass": True}
+    assert cli.json("config", "show") == initial
+    assert config.read_text(encoding="utf-8") == baseline, "transient --yolo rewrote configuration"
+    config.write_text("yolo = true\n" + baseline, encoding="utf-8")
+    persistent = cli.json("config", "show")
+    assert persistent["bypass"] is True and persistent["yolo"] is True and persistent["policy"] == initial["policy"]
+
+    config.write_text(baseline + '[[mailbox]]\naddress = "build@mail.example.test"\n', encoding="utf-8")
+    failed = cli.run("--machine", "config", "check", code=1)
+    assert not failed.stdout
+    assert json.loads(failed.stderr.splitlines()[-1])["event"] == "error"
+    assert not (cli.home / "daemon.json").exists(), "configuration inspection started a daemon"
+    assert not (cli.home / "auth.sqlite3").exists(), "configuration inspection opened OAuth state"
+    config.unlink()
+    print("PASS offline config path, flat validation, normalization and one-invocation bypass")
 
 
 def compare_origin_config(old: Cli, new: Cli) -> None:
@@ -479,7 +648,7 @@ def compare_unix_home(old: Path, new: Path, scratch: Path) -> None:
         shadow = scratch / f"{mode}-\ufffd?#%"
         home, shadow_home = (raw, shadow) if mode == "explicit" else (raw / ".amail", shadow / ".amail")
         shadow_home.mkdir(parents=True)
-        (shadow_home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+        (shadow_home / "config.toml").write_text(LEGACY_PROFILE_CONFIG, encoding="utf-8")
         settings = ({"AMAIL_HOME": raw.name} if mode == "explicit"
                     else {"AMAIL_HOME": None, "HOME": str(raw), "XDG_DATA_HOME": None})
         baseline, replacement = Cli(old, scratch), Cli(new, scratch)
@@ -528,7 +697,7 @@ def compare_home_traversal(old: Path, new: Path, scratch: Path) -> None:
         state.mkdir()
         (lexical / "link").symlink_to(target, target_is_directory=True)
         (shadow / "config.toml").write_text("yolo = false\n", encoding="utf-8")
-        (state / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+        (state / "config.toml").write_text(LEGACY_PROFILE_CONFIG, encoding="utf-8")
         create_draft(lexical)
         draft = create_draft(physical)
         body = b"physical draft\n"
@@ -596,14 +765,19 @@ def main() -> None:
         else:
             from split_contract import verify
         verify(new_exe, args.candidate_version, scratch)
+    if tuple(map(int, args.candidate_version.split("."))) >= (0, 5, 0):
+        with tempfile.TemporaryDirectory(prefix="embedded-skill-", dir=scratch) as directory:
+            skill_tools(new_exe, args.candidate_version, Path(directory))
     with tempfile.TemporaryDirectory(prefix="config-", dir=scratch) as directory:
         home = Path(directory)
         compare_config_read(Cli(old_exe, home), Cli(new_exe, home))
+        if tuple(map(int, args.candidate_version.split("."))) >= (0, 5, 0):
+            config_tools(Cli(new_exe, home))
         (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
         compare_origin_config(Cli(old_exe, home), Cli(new_exe, home))
     with tempfile.TemporaryDirectory(prefix="state-", dir=scratch) as directory:
         home = Path(directory)
-        (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+        (home / "config.toml").write_text(LEGACY_PROFILE_CONFIG, encoding="utf-8")
         old, new = Cli(old_exe, home), Cli(new_exe, home)
         compare_offline(old, new, args.candidate_version)
         compare_handoff(old, new)

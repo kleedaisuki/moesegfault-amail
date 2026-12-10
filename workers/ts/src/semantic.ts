@@ -1,4 +1,5 @@
 import { AppError, type Env, type MailDatabase, type Principal } from "./common";
+import { ownerSession } from "./profiles";
 import { temporaryMessageFilter } from "./tmpaddr";
 import { stringifySearch, utf8Length, utf8Prefix, VECTOR_DIMENSIONS } from "./vector";
 
@@ -23,7 +24,7 @@ export function isSemanticRoute(method: string, path: string): boolean {
 
 const UPDATE = `INSERT INTO semantic_preferences(owner_iss,owner_sub,enabled,generation)
  SELECT ?1,?2,?3,?3 WHERE EXISTS(SELECT 1 FROM mail_profiles p
-     WHERE p.id=?5 AND p.owner_iss=?1 AND p.owner_sub=?2 AND p.is_user=1
+     WHERE p.id=?5 AND p.owner_iss=?1 AND p.owner_sub=?2 AND (p.is_user=1 OR p.kind='lease')
      AND p.session_token=?6 AND p.session_expires_at>?7)
  AND (EXISTS(SELECT 1 FROM semantic_preferences s WHERE s.owner_iss=?1 AND s.owner_sub=?2
      AND (s.generation=?4 OR s.enabled=?3))
@@ -35,7 +36,7 @@ const UPDATE = `INSERT INTO semantic_preferences(owner_iss,owner_sub,enabled,gen
 
 async function update(request: Request, database: MailDatabase, user: Principal): Promise<void> {
   const profile = user.profile;
-  if (!profile?.is_user) throw new AppError(403, "user_profile_required");
+  if (!profile || !ownerSession(user)) throw new AppError(403, "user_profile_required");
   let input: Record<string, unknown>;
   try {
     const body: unknown = await request.json();

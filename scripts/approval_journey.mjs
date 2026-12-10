@@ -32,7 +32,7 @@ Object.assign(env, {
   AMAIL_API_BASE: 'https://mail.example.test', AMAIL_ISSUER: 'https://identity.example.test',
   AMAIL_CLIENT_ID: 'synthetic',
 });
-await writeFile(path.join(home, 'config.toml'), 'yolo = false\n', { mode: 0o600 });
+await writeFile(path.join(home, 'config.toml'), 'yolo = false\n[compat]\nprofiles = true\n', { mode: 0o600 });
 const { chromium } = await import(pathToFileURL(modulePath).href);
 let browser;
 let context;

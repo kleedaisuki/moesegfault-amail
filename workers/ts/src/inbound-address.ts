@@ -1,3 +1,7 @@
+import { asciiLowerCase, validRoutingAddress } from "./address-format";
+
+export const STORED_SENDER_ADDRESS = "_amail_sender_address";
+
 type State = "initial" | "bare" | "quotedName" | "afterQuote" | "afterAngle";
 type Addresses = {mailboxes: string[]; hasGroup: boolean};
 const whitespace = /\p{White_Space}/u;
@@ -108,4 +112,10 @@ export function inboundRecipients(value: string): string[] {
 export function singleInboundMailbox(value: string): string | undefined {
   const result = parseAddresses(value);
   return result?.hasGroup === false && result.mailboxes.length === 1 ? result.mailboxes[0] : undefined;
+}
+
+
+export function canonicalSenderAddress(value: string): string | null {
+  const address = singleInboundMailbox(value)?.trim();
+  return address && validRoutingAddress(address) ? asciiLowerCase(address) : null;
 }

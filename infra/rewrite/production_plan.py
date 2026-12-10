@@ -134,7 +134,9 @@ def root_configuration(plan: dict[str, Any], migration_dir: str | None = None) -
     return result
 
 
-def deployment_plan(folder: Path, sums: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
+def deployment_plan(
+    folder: Path, sums: dict[str, str], *, mail_tail: tuple[str, ...] = (),
+) -> tuple[dict[str, Any], dict[str, str]]:
     roles: dict[str, Any] = {}
     for role, path in LEGACY_CONFIG.items():
         manifest = json.loads(safe_read(folder / f"{role}.json"))
@@ -152,8 +154,13 @@ def deployment_plan(folder: Path, sums: dict[str, str]) -> tuple[dict[str, Any],
     for scope, directory in LEGACY_MIGRATIONS.items():
         original = {f"{scope}/{path.name}": hashlib.sha256(safe_read(path)).hexdigest()
                     for path in sorted(directory.glob("*.sql"))}
+        if scope == "mail-migrations":
+            for name in mail_tail:
+                key = f"{scope}/{name}"
+                require(key not in original, f"{scope}: migration tail overlaps historical prefix")
+                original[key] = hashlib.sha256(safe_read(ROOT / "workers/deployment" / key)).hexdigest()
         require(bool(original) and original == {k: v for k, v in sums.items() if k.startswith(scope + "/")},
-                f"{scope}: migration history differs from the archived runtime")
+                f"{scope}: migration history differs from the reviewed prefix and tail")
         migrations.update(original)
     return roles, migrations
 

@@ -232,11 +232,14 @@ try {
           }
         } else {
           assert.ok(text.includes(`这是 ${releaseVersion} staging 候选版本说明，尚未发布，不表示邮件服务或发送已开放。`));
+          assert.ok(!text.includes(`${releaseVersion} 已发布`) && !text.includes(`${releaseVersion} 已正式发布`),
+            'candidate page claims publication');
           for (const asset of releaseDownloads) assert.equal(await page.locator(`a[href="${asset.href}"]`).count(), 0);
         }
         if (route === '/manual/') {
-          for (const command of ['amail discover', 'amail send-status', 'amail events']) {
-            assert.ok(text.includes(command), `candidate exploration missing: ${command}`);
+          for (const command of ['amail discover', 'amail skill overview', 'amail skill search --json',
+            'amail send-status', 'amail events']) {
+            assert.ok(text.includes(command), `manual workflow missing: ${command}`);
           }
         }
         if (route === '/changelog/') {

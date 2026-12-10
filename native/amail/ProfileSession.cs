@@ -40,15 +40,11 @@ internal sealed class ProfileSession(
     internal void SetAccount(string? subject) =>
         AccountScope = subject is null ? null : AccountIdentity(subject);
 
-    private string AccountIdentity(string subject) => Convert.ToHexStringLower(
-        SHA256.HashData(Encoding.UTF8.GetBytes(ProfileIdentity.Tuple(apiBase, issuer, clientId, subject))));
+    private string AccountIdentity(string subject) => AccountIdentity(apiBase, issuer, clientId, subject);
 
-    internal void ValidateAccount(string subject)
-    {
-        if (AccountScope is { } expected && expected != AccountIdentity(subject))
-            throw new CommandFailure("account_changed", "activate_profile",
-                "the authenticated account changed during this operation; activate the intended profile and retry");
-    }
+    internal static string AccountIdentity(string apiBase, string issuer, string clientId, string subject) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+            ProfileIdentity.Tuple(apiBase, issuer, clientId, subject))));
 
     private (string Terminal, ActiveProfile Profile) Current() => profile is { } local && terminal is { } sessionTerminal
         ? (sessionTerminal, local) : throw new InvalidOperationException("no active daemon profile");

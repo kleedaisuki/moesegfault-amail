@@ -1,0 +1,155 @@
+{
+  "candidate": {
+    "artifact_id": "16401459139",
+    "kind": "hosted",
+    "manifest_sha256": "7b8be0e36db2264a3c1e641b29a611595f2c6b40e7cdd1637557075aebea9b30",
+    "run_attempt": "1",
+    "run_id": "48539795949",
+    "source_sha": "2496ff865c9d8cd6ba9101ae83a8156af363a719"
+  },
+  "mail_activation_order": [
+    "trace-sink",
+    "events",
+    "api",
+    "ingress",
+    "maintenance"
+  ],
+  "migration_history": {
+    "mail-migrations/0001_initial.sql": "4f3f12b3e12090dac1901c46c0c6ec32a9af92d22d57a9c675b1f953bbbcabe4",
+    "mail-migrations/0002_reservation_lease.sql": "45f64fa362b243e13d9ee72e644b1096c01803b22c62c06a1373322b9c3f7d26",
+    "mail-migrations/0003_storage_budget.sql": "635d77904eb7cace58ab3b89be49f455d9aa6e1f840366cbd046466d71082a58",
+    "mail-migrations/0004_storage_ledger.sql": "1d193e83b157622ecb698654f92be59638a45cecc402fb1d71de0a910e6a221b",
+    "mail-migrations/0005_search_jobs.sql": "2330d4d684c2842f025066ff65171487dc2a0388bd5d7e49695a3cb8731de57e",
+    "mail-migrations/0006_outbound_abuse.sql": "5aaf0c431239990a68cee90aca8cf8d66fda19b595793fbe2e8a5d38f2e18748",
+    "mail-migrations/0007_embedding_work.sql": "7a3d3365ae2eac02a4a1981b16fbfa0dffd806ece45b345651b2d117ab8b917e",
+    "mail-migrations/0008_address_reconcile_schedule.sql": "168d372d3ed0f3a3c0926b8c234a40f34725d75991aa87ea36b54be2eb1984fc",
+    "mail-migrations/0009_direct_role_contact.sql": "eab7b3631fef81b0365d1615258adc243bbeb8f9db9cd4cd13d661e534983987",
+    "mail-migrations/0010_accepted_projection.sql": "d463bba43366f30e932ba59ce0c171a3c6f1e9351369842d0f63f70fad0edbbb",
+    "mail-migrations/0011_accepted_projection_due.sql": "c10eb2a73f721013a651ee789355fc4b363e279ef9e0fbde245bb145474b4735",
+    "mail-migrations/0012_owner_event_discovery.sql": "7158e00363dacf2ad9f80f6a7d42aa9ba8c60e88d06744d0e73e7b2995d91dae",
+    "mail-migrations/0013_resource_billing.sql": "0d4a5142de6a15187f01cb8a74f8e958151ee672195961dd704d9720093da1cd",
+    "mail-migrations/0014_billing_sessions.sql": "44cde9c48f19b6cca55ca784df386b494f865ffc0db07810e377de4d50c43cee",
+    "mail-migrations/0015_usd_resource_billing.sql": "49e090d501a764846754541f7d96abb2c4fd381d89929044b5f3d94d4db67fb7",
+    "mail-migrations/0016_profiles.sql": "258c0bcbfaa49ab3003239eb0f09545c2c9065051323fdde36486ef3d60544b5",
+    "mail-migrations/0017_tmpaddr.sql": "168f2189684fa424fe7c23a25b49d43304139cae24e83a145faa67ca159b14b5",
+    "mail-migrations/0018_semantic_consent.sql": "3d86b6c03ca90c6becca5390a380f6dbd115170593ccbda0523aa21d17871d45",
+    "mail-migrations/0019_incremental_embeddings.sql": "75e7074c769a0925636a89096e643f45bb6f2deee6b22847dadf52fec4b5f0c7",
+    "mail-migrations/0020_billing_device_navigation.sql": "a977f1cf09a1aa1919909dfea9cc38cc313ee88da36ab34ac477cd7c147d8a3f",
+    "mail-migrations/0021_lease_sessions.sql": "9742ff5848e7d65ee67ea9370c0747a4944af5d305913bf1c0d9bed8485f00ac",
+    "role-monitor-migrations/0001_role_monitor.sql": "155bd8ee64ca7ea506aafcc03c45fed757361f5bc706b407e84f3d4217afc15b"
+  },
+  "realm": "production",
+  "requires_fresh_production_observation": true,
+  "schema": "amail-typescript-production-plan/v1",
+  "staging": {
+    "artifacts": {
+      "amail-combined-runtime-journey": "16402693171",
+      "amail-native-aot-candidate-linux-x64": "16401633740",
+      "amail-native-aot-candidate-win-x64": "16402917738",
+      "amail-native-aot-staging-acceptance": "16404250603",
+      "amail-typescript-staging-receipt": "16403590353",
+      "amail-workers-typescript": "16401459139"
+    },
+    "combined_sha256": "244a3dd57c76125544a15586ac2b77748134bb101966578eb7732f3986786136",
+    "device_sha256": "b64643f624dc5a9c1c0ebd4a52979ded52d50bb08a3a9d92650a60571444ef2a",
+    "journal_sha256": "dcd0ffa281a2778cf1463d3b618822d8367b2180d1af54dd302e13c91232ed2d",
+    "linux_sha256": "9bc1dbc105dc1da05fd866271121dc162c1566f9f7d829945363c9588482ba12",
+    "roles": {
+      "api": {
+        "deployment_id": "4efa5a6e-74ca-4071-9b95-385ef0fb8b60",
+        "version_id": "3ee56469-82d0-4abe-82db-1a3f68c1c63a"
+      },
+      "events": {
+        "deployment_id": "eade388d-ca1f-446a-824d-4474bef96622",
+        "version_id": "95460af7-04b1-4662-ba00-7fa30c529718"
+      },
+      "ingress": {
+        "deployment_id": "746cd26d-7a69-4e12-8fa7-48f963078a73",
+        "version_id": "c82e0934-7a38-41de-a033-c0a92eb97b74"
+      },
+      "maintenance": {
+        "deployment_id": "fd9af754-5e89-4fa8-99ca-68625434c797",
+        "version_id": "e864491e-bbcf-4472-94cc-170fd2a70ae0"
+      },
+      "trace-sink": {
+        "deployment_id": "a44802f6-679f-44c6-92a8-8731bfee1d34",
+        "version_id": "9cc88964-38a9-45a6-a08a-fb7f7b78fa3f"
+      }
+    },
+    "windows_sha256": "6cfd2ea386ff60f0ea537eba46304fcb3af4f380b5925354cfa15ee647555ee4"
+  },
+  "workers": {
+    "api": {
+      "compatibility_date": "2026-09-25",
+      "config_sha256": "8354466be31bd40c3548966f0dc852e929359fcf2c442271da97f584d42e2bde",
+      "crons": [],
+      "event_handlers": [
+        "fetch"
+      ],
+      "module": "api.mjs",
+      "module_sha256": "46f1b115fc80699ed1321de25b208663e099929ce75c335468264468cb3652c2",
+      "script": "amail-mail"
+    },
+    "events": {
+      "compatibility_date": "2026-09-25",
+      "config_sha256": "107affb917ba2dd5560a551caf0286b346e405538de18c8fcb1d46f8659a6c81",
+      "crons": [],
+      "event_handlers": [
+        "queue"
+      ],
+      "module": "events.mjs",
+      "module_sha256": "64d3ee4e393ad64b706e9996407f935c4d73ae0cb64a0ac36a626d7be20e12dc",
+      "script": "amail-events"
+    },
+    "ingress": {
+      "compatibility_date": "2026-09-25",
+      "config_sha256": "03455d301e37a369a0fb2632f9a160b45588de3c91643dadc499512c3043fd3f",
+      "crons": [],
+      "event_handlers": [
+        "email"
+      ],
+      "module": "ingress.mjs",
+      "module_sha256": "bb456461e1709359329487c5e7089c607037ae2c01571b81c69d605b3cd1867e",
+      "script": "amail-inbound"
+    },
+    "maintenance": {
+      "compatibility_date": "2026-09-25",
+      "config_sha256": "c0a46cd9b1cbc33a03687d056d431de7da445dfc3fd50c7b1310bb414ee79c3f",
+      "crons": [
+        "*/5 * * * *"
+      ],
+      "event_handlers": [
+        "scheduled"
+      ],
+      "module": "maintenance.mjs",
+      "module_sha256": "37599cf1608194df9b6451ac0a123865a22cfdc03206a5433e6957ce33f41c45",
+      "script": "amail-mail-maintenance"
+    },
+    "role-monitor": {
+      "compatibility_date": "2026-09-29",
+      "config_sha256": "84f53b853564d70750a85a3a1f90865e64a4115faa59790bcc6220d4b575a424",
+      "crons": [
+        "*/5 * * * *"
+      ],
+      "event_handlers": [
+        "email",
+        "scheduled"
+      ],
+      "module": "role-monitor.mjs",
+      "module_sha256": "9db055c8b96d6060892dbcc2e6f35c1347de4a82802e3791142890c51360e1a2",
+      "script": "amail-role-monitor"
+    },
+    "trace-sink": {
+      "compatibility_date": "2026-09-30",
+      "config_sha256": "40afe16992b7b97dbd0910941c4e9e9f3f3d4c1d082606fb68d964def64f8cb7",
+      "crons": [],
+      "event_handlers": [
+        "queue"
+      ],
+      "module": "trace-sink.mjs",
+      "module_sha256": "8ba7f32a1f5a6f534d3580d6abb5c5202d97220ecf0453070785d09cd89ce124",
+      "script": "amail-trace-sink"
+    }
+  },
+  "writes": false
+}

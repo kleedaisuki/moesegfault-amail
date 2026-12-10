@@ -48,6 +48,7 @@ internal sealed record CommandLine(
     private static readonly Dictionary<string, Shape> Commands = new(StringComparer.Ordinal)
     {
         ["discover"] = new([], ["TOPIC"], []),
+        ["skill"] = new([], ["TOPIC"], [Flag("json")]),
         ["daemon status"] = Empty(),
         ["daemon stop"] = Empty(),
         ["_daemon"] = Empty(),
@@ -93,6 +94,9 @@ internal sealed record CommandLine(
         ["unpack"] = PathArgs("ARCHIVE", FilePath("out", "o")),
         ["send"] = PathArgs("ARCHIVE", Text("idempotency-key", "intent")),
         ["config"] = Empty(),
+        ["config show"] = Empty(),
+        ["config path"] = Empty(),
+        ["config check"] = Empty(),
     };
 
     internal static CommandLine Parse(string[] args)
@@ -119,6 +123,10 @@ internal sealed record CommandLine(
                         if (machineAtLevel) throw new CommandSyntax("the argument '--machine' cannot be used multiple times");
                         conflictingModes |= humanAtLevel;
                         machine = machineAtLevel = true; continue;
+                    case "--yolo":
+                        if (!options.TryAdd("yolo", [""]))
+                            throw new CommandSyntax("the argument '--yolo' cannot be used multiple times");
+                        continue;
                     case "--": positional = true; continue;
                     case "-h": case "--help":
                         throw new DisplayText(HelpText.Read(name is null ? [] : action is null ? [name] : [name, action]));
@@ -138,7 +146,8 @@ internal sealed record CommandLine(
                 humanAtLevel = machineAtLevel = false;
                 if (name == "help")
                     throw new DisplayText(HelpText.Read(args[(i + 1)..]));
-                Commands.TryGetValue(name, out shape);
+                if (name != "config")
+                    Commands.TryGetValue(name, out shape);
                 if (shape is null && !HasActions(name))
                     throw new CommandSyntax($"unrecognized subcommand '{name}'");
                 continue;
@@ -161,6 +170,8 @@ internal sealed record CommandLine(
             throw new CommandSyntax("a subcommand is required");
         if (conflictingModes)
             throw new CommandSyntax("the argument '--human' cannot be used with '--machine'");
+        if (name == "config" && action is null)
+            shape = Commands["config"];
         if (shape is null)
         {
             if (!machine)

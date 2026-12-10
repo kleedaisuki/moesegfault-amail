@@ -1,6 +1,6 @@
 import { AppError, fromBase64Url, hex, iso, parseDate, utf8, validUuid, type Env, type MailDatabase, type Principal } from "./common";
 import { messageLinks, messageVisibility } from "./messages";
-import { messageFilter, profileScope, sendScope } from "./profiles";
+import { messageFilter, profileScope, sendScopes } from "./profiles";
 import { accountSendingAllowance, GLOBAL_OUTBOUND_RECIPIENTS_PER_DAY, resourceStatus, SENDS_PER_MINUTE } from "./resource";
 
 const kinds = new Set(["deferred", "delivered", "bounced", "failed", "rejected", "complained"]);
@@ -42,10 +42,11 @@ interface SendRow {
 export async function sendReceipt(env: Env, user: Principal, key: string, requestId: string): Promise<Response> {
   if (!validUuid(key)) throw AppError.bad("invalid_idempotency_key");
   const db = env.MAIL_DB;
+  const scopes = await sendScopes(db, user);
   const row = await db.prepare(`SELECT message_id,state,created_at,rejection_code FROM send_requests
     WHERE owner_iss=?1 AND owner_sub=?2 AND idem_key=?3 AND content_purged_at IS NULL
-      AND (profile_scope=?4 OR (?5=1 AND profile_scope=''))`)
-    .bind(user.iss, user.sub, key, await sendScope(user), Number(user.profile?.is_user ?? false))
+      AND profile_scope IN (?4,?5)`)
+    .bind(user.iss, user.sub, key, ...scopes)
     .first<SendRow>();
   if (!row) throw AppError.notFound();
   const code = storedRejection(row.rejection_code)?.code;
@@ -158,7 +159,7 @@ interface EventCursor {
 async function eventScope(filters: EventFilters, user: Principal): Promise<string> {
   // Preserve the serialized Rust struct field order; the scope continues across runtimes.
   const fields = [filters, user.iss, user.sub];
-  if (user.profile) fields.push(await profileScope(user));
+  if (user.profile) fields.push(await profileScope(user, false));
   return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8.encode(JSON.stringify(fields)))));
 }
 

@@ -12,20 +12,30 @@ internal sealed record CommandContext(
     string Cwd,
     string Terminal,
     OwnerAuth Auth,
-    ProfileSession Session,
-    ProfileStore Profiles,
+    string? AccountScope,
+    ProfileSession? LegacySession,
+    ProfileStore? ProfileStorage,
+    LeaseSession? Leases,
     ActiveProfile? Active,
     Guid? CommandId,
     Telemetry Telemetry,
     CancellationToken Cancellation,
     OutboundDraft? PreparedDraft)
 {
+    internal bool BypassPolicy => Config.Yolo || Line.Has("yolo");
+    internal MailboxPolicy Policy => BypassPolicy ? MailboxPolicy.Permissive : Config.Policy;
+    internal ProfileSession Session => LegacySession ?? throw new InvalidOperationException("legacy profile mode is disabled");
+    internal ProfileStore Profiles => ProfileStorage ?? throw new InvalidOperationException("legacy profile mode is disabled");
+
+    internal LeaseSession RequireLeases() => Leases ??
+        throw new CommandFailure("credential_unavailable", "login", "not logged in; run amail login");
+
     internal string Resolve(string path) => Path.IsPathFullyQualified(path) ? path : Path.Combine(Cwd, path);
 }
 
 internal static class App
 {
-    internal const string Version = "0.4.1";
+    internal const string Version = "0.5.0";
 
 #if AMAIL_CLIENT
     public static int Main(string[] args)
@@ -77,6 +87,18 @@ internal static class App
                 HelpText.Discover(output, parsed.Positionals.FirstOrDefault());
                 return 0;
             }
+#if !AMAIL_DAEMON
+            if (parsed.Name == "skill")
+            {
+                SkillCommands.Run(output, parsed.Positionals.FirstOrDefault(), parsed.Has("json"));
+                return 0;
+            }
+#endif
+            if (parsed.Name == "config" && parsed.Action is not null)
+            {
+                InspectConfig(parsed, output);
+                return 0;
+            }
 #if AMAIL_CLIENT
             if (parsed.Name is "_daemon" or "_telemetry-flush")
                 return Platform.ExecuteCompanion(args);
@@ -90,7 +112,8 @@ internal static class App
 #if !AMAIL_CLIENT
                 case ("_daemon", _):
                     await Daemon.ServeAsync(config, RunDaemonAsync,
-                        () => InitializeProfiles(config), () => SweepProfiles(config));
+                        () => { if (config.LegacyProfiles) InitializeProfiles(config); },
+                        () => { if (config.LegacyProfiles) SweepProfiles(config); });
                     break;
 #endif
                 case ("daemon", "status"):
@@ -139,6 +162,50 @@ internal static class App
         }
     }
 
+    private static void InspectConfig(CommandLine line, CommandOutput output)
+    {
+        string path = RuntimeConfig.ConfigPath();
+        if (line.Action == "path")
+        {
+            output.Emit(new JsonObject { ["path"] = CommandOutput.PathValue(path) });
+            return;
+        }
+
+        var cfg = RuntimeConfig.Load(line.Machine, inspect: true);
+        bool bypass = cfg.Yolo || line.Has("yolo");
+        if (line.Action == "check")
+        {
+            CheckPolicyMode(cfg, bypass);
+            output.Emit(new JsonObject
+            {
+                ["valid"] = true, ["path"] = CommandOutput.PathValue(path), ["bypass"] = bypass,
+            });
+            return;
+        }
+
+        var report = Configuration(cfg, Environment.GetEnvironmentVariable("AMAIL_TELEMETRY") != "off");
+        report["path"] = CommandOutput.PathValue(path);
+        report["bypass"] = bypass;
+        report["policy"] = cfg.Policy.ToJson();
+        report["legacy_profiles"] = cfg.LegacyProfiles;
+        report["credential_backend"] = cfg.UseSystemCredentials || cfg.CredentialKeyFile is not null ? "file" : "platform";
+        output.Emit(report);
+    }
+
+    private static void CheckPolicyMode(RuntimeConfig config, bool bypass)
+    {
+        if (config.LegacyProfiles && config.Policy.HasRestrictions && !bypass)
+            throw new CommandFailure("policy_requires_leases", "check_config",
+                "mailbox policy requires the lease protocol; set compat.profiles=false");
+    }
+
+    private static JsonObject Configuration(RuntimeConfig config, bool telemetry)
+    {
+        var value = (JsonObject)JsonSerializer.SerializeToNode(config, DaemonJson.Default.RuntimeConfig)!;
+        value["telemetry_enabled"] = telemetry;
+        return value;
+    }
+
     private static ProfileStore OpenProfiles(RuntimeConfig config) =>
         new(config.StateHome, config.ApiBase, config.Issuer, config.ClientId, null);
 
@@ -182,37 +249,66 @@ internal static class App
         CancellationToken disconnected)
     {
         var config = request.Config;
+        bool bypass = config.Yolo || line.Has("yolo");
+        if (line.Name != "config")
+            CheckPolicyMode(config, bypass);
         string terminal = request.Terminal;
         string cwd = request.Cwd;
         var draft = line.Name == "send" ? MailCommands.Prepare(Resolve(cwd, line.Positionals[0])) : null;
-        ProfileSession? scope = null;
+        string? account = null;
         var auth = new OwnerAuth(config, output.Raw, output.MachineMode ? output.Event : null,
-            disconnected, output.RawError, subject => scope?.ValidateAccount(subject));
-        var session = scope = new ProfileSession(config.StateHome, config.ApiBase, config.Issuer, config.ClientId,
-            auth.AccessTokenAsync);
-        if (UnixPath.FileExists(Path.Combine(config.StateHome, "auth.sqlite3")))
+            disconnected, output.RawError, subject =>
+            {
+                if (account is not null && account != AccountIdentity(subject))
+                    throw new CommandFailure("account_changed", "inspect_state",
+                        "the authenticated account changed; retry with the intended account");
+            });
+        string? owner = UnixPath.FileExists(Path.Combine(config.StateHome, "auth.sqlite3"))
+            ? (await auth.StatusAsync())?.Subject
+            : null;
+        if (owner is not null)
         {
-            session.SetAccount((await auth.StatusAsync())?.Subject);
-            new SendState(config.StateHome, session.AccountScope).BindAccount();
+            account = AccountIdentity(owner);
+            new SendState(config.StateHome, account).BindAccount();
         }
 
-        using var profiles = session.OpenStore();
-        ActiveProfile? active = await PrepareProfileAsync(config, line, output, profiles, session, terminal, cwd, draft);
+        var legacy = config.LegacyProfiles
+            ? new ProfileSession(config.StateHome, config.ApiBase, config.Issuer, config.ClientId, auth.AccessTokenAsync)
+            : null;
+        legacy?.SetAccount(owner);
+        using var profiles = legacy?.OpenStore();
+        ActiveProfile? active = legacy is null ? null
+            : await PrepareProfileAsync(config, line, output, profiles!, legacy, terminal, cwd, draft);
+        var leases = legacy is null && account is not null
+            ? new LeaseSession(config, account, terminal, auth.AccessTokenAsync)
+            : null;
+
+        string AccountIdentity(string subject) => ProfileSession.AccountIdentity(
+            config.ApiBase, config.Issuer, config.ClientId, subject);
+
         var telemetry = new Telemetry(config, request.TelemetryEnabled, output.MachineMode, output.Stderr,
             new OwnerAuth(config).AccessTokenAsync);
         // Device login observes IPC disconnect. Other admitted operations must settle without replay.
-        var ctx = new CommandContext(config, line, output, cwd, terminal, auth, session, profiles, active, null,
-            telemetry, CancellationToken.None, draft);
-        if (line.Name is "mailbox" or "profile")
+        var ctx = new CommandContext(config, line, output, cwd, terminal, auth, account, legacy, profiles, leases,
+            active, null, telemetry, CancellationToken.None, draft);
+
+        if (config.LegacyProfiles && line.Name is ("mailbox" or "profile"))
         {
             await ProfileCommands.RunAsync(ctx);
             return;
         }
+        if (line.Name == "profile")
+            throw new CommandFailure("legacy_profile_disabled", "acquire_mailbox",
+                "use amail mailbox acquire, or set compat.profiles=true and restart the daemon for older scripts");
+
+        await using var activity = leases?.BeginActivity(MailCommands.LeaseSelection(ctx));
+        if (line.Name == "mailbox")
+        {
+            await MailCommands.MailboxAsync(ctx);
+            return;
+        }
         if (line.Name == "semantic")
         {
-            if (SemanticMutation(line) && active?.Name != "user")
-                throw new CommandFailure("user_profile_required", "activate_profile",
-                    "only the active user profile can change semantic search consent");
             await MailCommands.RunAsync(ctx);
             return;
         }
@@ -232,12 +328,12 @@ internal static class App
         bool hosted = line.Name == "billing" || IsLogin(line) && line.Has("device-code");
         if (active is null && (line.Name, line.Action) != ("profile", "activate") && !profiles.TerminalInitialized(terminal))
         {
-            if (!config.Yolo && !hosted)
+            if (!config.Yolo && !line.Has("yolo") && !hosted)
                 await BrowserApproval.AuthorizeAsync("profile.activate",
                     "Activate the initial user profile; " + ApprovalSummary(line, cwd, draft), rawError: output.RawError);
             active = profiles.Activate(terminal, "user");
         }
-        else if (!config.Yolo && !SemanticMutation(line) && !hosted)
+        else if (!config.Yolo && !line.Has("yolo") && !SemanticMutation(line) && !hosted)
         {
             bool requestedUser = line.Name == "profile" && line.Action is ("activate" or "release")
                 && line.Positionals.FirstOrDefault() == "user";
@@ -286,9 +382,7 @@ internal static class App
         switch (line.Name, line.Action)
         {
             case ("config", _):
-                var cfg = (JsonObject)JsonSerializer.SerializeToNode(ctx.Config, DaemonJson.Default.RuntimeConfig)!;
-                cfg["telemetry_enabled"] = enabled;
-                output.Emit(cfg);
+                output.Emit(Configuration(ctx.Config, enabled));
                 return;
             case ("send-receipts", _):
                 output.EmitItems(SendHistory(ctx).Receipts(line.Number("limit", 20)), "receipts");
@@ -301,6 +395,8 @@ internal static class App
                 output.Emit(new JsonObject { ["authenticated"] = true });
                 return;
             case ("logout", _) or ("auth", "logout"):
+                if (ctx.Leases is { } leases)
+                    await leases.ReleaseAllAsync();
                 await ctx.Auth.LogoutAsync();
                 output.Emit(new JsonObject { ["authenticated"] = false });
                 return;
@@ -333,7 +429,7 @@ internal static class App
     }
 
     private static SendState SendHistory(CommandContext ctx) =>
-        new(ctx.Config.StateHome, ctx.Session.AccountScope, ctx.Active?.Id, ctx.Active?.Name);
+        new(ctx.Config.StateHome, ctx.AccountScope, ctx.Active?.Id, ctx.Active?.Name);
 
     private static CommandKind? Kind(CommandLine line) => (line.Name, line.Action) switch
     {

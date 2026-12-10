@@ -1,4 +1,5 @@
 import { AppError, jsonBody, type Env, type MailDatabase, type Principal } from "./common";
+import { STORED_SENDER_ADDRESS } from "./inbound-address";
 import { authorizedAddress, messageFilter, messageWriteFilter } from "./profiles";
 
 export interface SummaryRow {
@@ -87,6 +88,9 @@ export async function getMessage(env: Env, user: Principal, id: string, requestI
   const row = await visibleMessage(env.MAIL_DB, user, id, detailColumns).first<DetailRow>();
   if (row === null) throw AppError.notFound();
   const metadata = parseStoredJson(row.metadata_json);
+  if (metadata !== null && typeof metadata === "object" && !Array.isArray(metadata)) {
+    delete (metadata as Record<string, unknown>)[STORED_SENDER_ADDRESS];
+  }
   const attachments = metadata !== null && typeof metadata === "object" &&
       Object.hasOwn(metadata, "attachments")
     ? (metadata as { attachments: unknown }).attachments
