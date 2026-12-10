@@ -410,6 +410,7 @@ def headless_journey(binary: Path, origin: str, certificate: Path, home: Path) -
         assert request("mark", OWN_ID, "--read", terminal=writer)[0]["read"]
         rejected("not_found", "delete", OWN_ID, terminal=writer)
         assert request("get", OWN_ID, terminal=writer)[0]["id"] == OWN_ID
+        assert not request("mark", OWN_ID, "--unread", terminal=writer)[0]["read"]
         assert request("mailbox", "release", MAILBOX, terminal=writer)[0]["released"]
 
         assert not request("auth", "logout")[0]["authenticated"]
@@ -417,7 +418,7 @@ def headless_journey(binary: Path, origin: str, certificate: Path, home: Path) -
         final = evidence()
         assert final["deviceExchanges"] == final["deviceRevoked"] == 1 and final["egress"] == 0, final
         assert final["leaseAcquisitions"] == 3 and final["leaseRenewals"] >= 1, final
-        assert final["row"] == {"is_read": 1, "deleted_at": None}, final
+        assert final["row"] == {"is_read": 0, "deleted_at": None}, final
         return [
             "headless device login supports file and service key provisioning; wrong key preserves the session",
             "two readers share and renew a mailbox lease; a writer waits and then excludes readers",
