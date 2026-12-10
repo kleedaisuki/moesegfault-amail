@@ -1,5 +1,6 @@
 import { validRoutingAddress } from "./address-format";
-import { AppError, validUuid, type Env, type MailDatabase, type Principal, type Session } from "./common";
+import { STORED_SENDER_ADDRESS } from "./inbound-address";
+import { AppError, validUuid, type Env, type InboundSenderRule, type MailDatabase, type Principal, type Session } from "./common";
 
 const IDLE_MS = 30 * 60_000;
 const LEASE_MS = 120_000;
@@ -75,6 +76,34 @@ function mailboxHolds(request: Request): ReadonlyMap<string, string> | null {
   }
 }
 
+const canonicalAddress = (address: unknown): address is string =>
+  typeof address === "string" && address === address.toLowerCase() && validRoutingAddress(address);
+
+function objectValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function inboundPolicy(request: Request): ReadonlyMap<string, InboundSenderRule> {
+  const raw = request.headers.get("x-amail-inbound-policy");
+  if (raw === null) return new Map();
+  const bad = () => AppError.bad("invalid_inbound_policy");
+  if (raw.length > 32 * 1024) throw bad();
+  let decoded: unknown;
+  try { decoded = JSON.parse(raw); } catch { throw bad(); }
+  if (!objectValue(decoded)) throw bad();
+  const entries = Object.entries(decoded);
+  if (entries.length > 256) throw bad();
+  const rules = new Map<string, InboundSenderRule>();
+  for (const [mailbox, rule] of entries) {
+    if (!canonicalAddress(mailbox) || !objectValue(rule) || Object.keys(rule).length !== 2 ||
+      (rule.default !== "allow" && rule.default !== "forbid") ||
+      !Array.isArray(rule.from) || !rule.from.every(canonicalAddress)) throw bad();
+    const from = [...new Set(rule.from)].sort();
+    if (rule.default !== "allow" || from.length > 0) rules.set(mailbox, { default: rule.default, from });
+  }
+  return rules;
+}
+
 export async function resolveProfile(request: Request, db: MailDatabase, user: Principal): Promise<Session | null> {
   const legacy = request.headers.get("x-amail-profile-session");
   const execution = request.headers.get("x-amail-lease-session");
@@ -92,6 +121,7 @@ export async function resolveProfile(request: Request, db: MailDatabase, user: P
   if (!validUuid(token)) throw denied(expired);
   const selected = kind === "lease" ? mailboxSelection(request) : null;
   const held = kind === "lease" ? mailboxHolds(request) : null;
+  const policy = kind === "lease" ? inboundPolicy(request) : null;
   const expires = Date.now() + IDLE_MS;
   const row = await db.prepare(`UPDATE mail_profiles SET session_expires_at=MAX(session_expires_at,?1)
     WHERE owner_iss=?2 AND owner_sub=?3 AND session_token=?4 AND kind=?5 AND session_expires_at>${REALTIME}
@@ -106,6 +136,9 @@ export async function resolveProfile(request: Request, db: MailDatabase, user: P
     .bind(row.id, token).all<Pick<Lease, "address" | "lease_token" | "generation">>()).results;
   const snapshot = leases.filter(({ address, lease_token }) =>
     (!selected || selected.has(address)) && (!held || held.get(address) === lease_token));
+  const inbound = policy && policy.size > 0
+    ? Object.fromEntries(snapshot.filter(({ address }) => policy.has(address)).map(({ address }) => [address, policy.get(address)!]))
+    : undefined;
   return {
     kind,
     profile_id: row.id,
@@ -114,6 +147,7 @@ export async function resolveProfile(request: Request, db: MailDatabase, user: P
     is_user: row.is_user === 1,
     expires_at: Math.trunc(row.session_expires_at / 1000),
     lease_tokens: Object.fromEntries(snapshot.map(({ address, lease_token }) => [address, lease_token])),
+    ...(inbound ? { inbound_policy: inbound } : {}),
     ...(kind === "lease" ? { lease_generations: Object.fromEntries(snapshot.map(({ address, generation }) => [address, generation])) } : {}),
   };
 }
@@ -180,7 +214,7 @@ async function createLeaseSession(request: Request, db: MailDatabase, user: Prin
     .bind(crypto.randomUUID(), user.iss, user.sub, `:lease:${holder}`, holder, token, at + IDLE_MS, at, MAX_LEASE_SESSIONS)
     .first<{ session_token: string; session_expires_at: number }>();
   if (!row) throw AppError.conflict("lease_session_unavailable");
-  return Response.json({ lease_session: row.session_token, expires_at: Math.trunc(row.session_expires_at / 1000) });
+  return Response.json({ lease_session: row.session_token, expires_at: Math.trunc(row.session_expires_at / 1000), inbound_policy: 1 });
 }
 
 async function activate(request: Request, db: MailDatabase, user: Principal): Promise<Response> {
@@ -339,19 +373,26 @@ export function narrowLeases(user: Principal, addresses: readonly string[]): Pri
   const profile = user.profile;
   if (profile?.kind !== "lease") return user;
   const keep = new Set(addresses);
-  const narrow = (entries: Record<string, string>) =>
+  const narrow = <T>(entries: Readonly<Record<string, T>>) =>
     Object.fromEntries(Object.entries(entries).filter(([address]) => keep.has(address)));
   return { ...user, profile: { ...profile, lease_tokens: narrow(profile.lease_tokens),
-    lease_generations: narrow(profile.lease_generations ?? {}) } };
+    lease_generations: narrow(profile.lease_generations ?? {}),
+    ...(profile.inbound_policy ? { inbound_policy: narrow(profile.inbound_policy) } : {}) } };
 }
 
-export function profileScope(user: Principal): Promise<string> {
+export function profileScope(user: Principal, includeInbound = true): Promise<string> {
   const session = user.profile;
   if (!session) return Promise.resolve("");
   if (session.kind === "lease") {
     const parts = ["lease", session.name];
     for (const address of Object.keys(session.lease_tokens).sort()) {
       parts.push(address, session.lease_generations?.[address] ?? "");
+    }
+    if (includeInbound && session.inbound_policy) {
+      const rules = Object.keys(session.lease_tokens).sort()
+        .filter((address) => Object.hasOwn(session.inbound_policy!, address))
+        .map((address) => [address, session.inbound_policy![address]]);
+      if (rules.length > 0) parts.push("inbound-policy", JSON.stringify(rules));
     }
     return sha256(parts.join("\0"));
   }
@@ -408,9 +449,32 @@ export function addressFilter(user: Principal, alias: string, write: boolean): s
   return `EXISTS(SELECT 1 FROM mailbox_leases l JOIN mail_profiles p ON p.id=l.profile_id AND p.session_token=l.session_token WHERE l.address=${alias}.address AND l.address_generation=${alias}.generation AND l.profile_id=${literal(session.profile_id)} AND l.session_token=${literal(session.session_token)} AND p.session_expires_at>${REALTIME} AND (l.lease_expires_at IS NULL OR l.lease_expires_at>${REALTIME}) AND (${tokens})${mode}) AND ${alias}.state='active' AND (${alias}.expires_at IS NULL OR ${alias}.expires_at>${REALTIME})`;
 }
 
+function inboundSenderFilter(session: Session, alias: string): string {
+  const rules = Object.entries(session.inbound_policy ?? {});
+  if (rules.length === 0) return "";
+  const metadata = `${alias}.metadata_json`;
+  const field = `$.${STORED_SENDER_ADDRESS}`;
+  const sender = `lower(trim(${alias}.sender,char(9,10,13,32)))`;
+  const projected = `CASE WHEN json_valid(${metadata}) THEN json_type(${metadata},'${field}') END`;
+  const legacyAngle = `substr(${sender},-length(f.value)-2)='<'||f.value||'>'
+    AND substr(${sender},1,length(${sender})-length(f.value)-2) NOT GLOB '*[@<>]*'`;
+  const cases = rules.map(([mailbox, rule]) => {
+    if (rule.from.length === 0) return `WHEN ${literal(mailbox)} THEN 0`;
+    // Older rows retain the bare From or ordinary name-addr spelling. A new
+    // row stores a parsed single-mailbox projection, including null for ambiguity.
+    const match = `EXISTS(SELECT 1 FROM json_each(${literal(JSON.stringify(rule.from))}) f
+      WHERE CASE WHEN (${projected}) IS NOT NULL
+        THEN json_extract(${metadata},'${field}')=f.value
+        ELSE ${sender}=f.value OR (${legacyAngle})
+      END)`;
+    return `WHEN ${literal(mailbox)} THEN ${rule.default === "allow" ? "NOT " : ""}${match}`;
+  }).join(" ");
+  return ` AND CASE WHEN ${alias}.direction='inbound' THEN CASE ${alias}.address ${cases} ELSE 1 END ELSE 1 END`;
+}
+
 function messageModeFilter(user: Principal, alias: string, write: boolean): string {
   if (!user.profile) return legacyResourceFilter(user, alias, "mailbox_generation", write);
-  return `EXISTS(SELECT 1 FROM addresses profile_address WHERE profile_address.address=${alias}.address AND profile_address.generation=${alias}.mailbox_generation AND ${addressFilter(user, "profile_address", write)})`;
+  return `EXISTS(SELECT 1 FROM addresses profile_address WHERE profile_address.address=${alias}.address AND profile_address.generation=${alias}.mailbox_generation AND ${addressFilter(user, "profile_address", write)})${inboundSenderFilter(user.profile, alias)}`;
 }
 
 export function messageFilter(user: Principal, alias: string): string {

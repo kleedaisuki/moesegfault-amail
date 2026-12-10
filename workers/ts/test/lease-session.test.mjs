@@ -6,13 +6,14 @@ import test from "node:test";
 import { build } from "esbuild";
 
 const { outputFiles } = await build({
-  entryPoints: ["src/profiles.ts", "src/search-jobs.ts"], outdir: ".",
+  entryPoints: ["src/profiles.ts", "src/search-jobs.ts", "src/messages.ts", "src/inbound-address.ts"], outdir: ".",
   bundle: true, write: false, format: "esm",
 });
 const modules = await Promise.all(outputFiles.map(({ contents }) =>
   import(`data:text/javascript;base64,${Buffer.from(contents).toString("base64")}`)));
 const [{ addressFilter, dispatchProfile, resolveProfile, sendScopes, narrowLeases, profileScope },
-  { pollSearch }] = modules;
+  { pollSearch, search }, { getMessage, getArchive, markMessage, deleteMessage },
+  { canonicalSenderAddress, STORED_SENDER_ADDRESS }] = modules;
 const migrations = new URL("../../deployment/mail-migrations/", import.meta.url);
 const history = await Promise.all((await readdir(migrations)).sort()
   .filter((name) => /^\d{4}_.+\.sql$/.test(name)).map((name) => readFile(new URL(name, migrations), "utf8")));
@@ -20,6 +21,7 @@ const history = await Promise.all((await readdir(migrations)).sort()
 const owner = { iss: "https://identity.example.test", sub: "owner", enrollment_fence: true };
 const firstAddress = "first@mail.example.test";
 const otherAddress = "second@tmpaddr.example.test";
+const fromPolicy = (headers, rules) => ({ ...headers, "X-Amail-Inbound-Policy": JSON.stringify(rules) });
 
 function fixture(t) {
   const sqlite = new DatabaseSync(":memory:");
@@ -63,7 +65,8 @@ function fixture(t) {
   const api = async (path, headers = {}, body, method = "POST", principal = owner) =>
     (await dispatchProfile(makeRequest(path, method, headers, body), { MAIL_DB: db }, principal, path)).json();
   const start = async (holder_id = randomUUID()) => {
-    const { lease_session } = await api("/v1/lease-sessions", {}, { holder_id });
+    const { lease_session, inbound_policy } = await api("/v1/lease-sessions", {}, { holder_id });
+    assert.equal(inbound_policy, 1, "the current Worker advertises the sender-policy capability");
     return { "X-Amail-Lease-Session": lease_session };
   };
   const acquire = (headers, address, mode) => api("/v1/leases/acquire", headers, { address, mode });
@@ -159,7 +162,9 @@ test("resuming a named search tolerates unrelated leases and a renewed holder", 
   const { sqlite, db, start, acquire, leaseAction, principal } = fixture(t);
   const headers = await start();
   const original = await acquire(headers, firstAddress, "read");
-  const user = await principal(headers);
+  const rule = { default: "forbid", from: ["allowed@example.test"] };
+  const exact = fromPolicy(headers, { [firstAddress]: rule });
+  const user = await principal(exact);
   const id = randomUUID();
   const now = Date.now();
   sqlite.prepare(`INSERT INTO search_jobs(id,owner_iss,owner_sub,request_json,state_json,state,
@@ -169,11 +174,92 @@ test("resuming a named search tolerates unrelated leases and a renewed holder", 
     await profileScope(narrowLeases(user, [firstAddress])), JSON.stringify([firstAddress]));
   await acquire(headers, otherAddress, "read");
   await leaseAction("release", headers, original);
-  await assert.rejects(pollSearch({ MAIL_DB: db }, await principal(headers), id, "without-required-lease"), { status: 404 });
+  await assert.rejects(pollSearch({ MAIL_DB: db }, await principal(exact), id, "without-required-lease"), { status: 404 });
 
   const replacement = await acquire(headers, firstAddress, "read");
   assert.notEqual(replacement.lease_token, original.lease_token);
-  const resumed = await pollSearch({ MAIL_DB: db }, await principal(headers), id, "resumed");
+  const withUnrelatedPolicy = fromPolicy(headers, { [firstAddress]: rule, [otherAddress]: { default: "forbid", from: [] } });
+  const resumed = await pollSearch({ MAIL_DB: db }, await principal(withUnrelatedPolicy), id, "resumed");
+  await assert.rejects(pollSearch({ MAIL_DB: db }, await principal(headers), id, "wider-policy"), { status: 404 });
   assert.equal(resumed.status, 200);
   assert.deepEqual((await resumed.json()).messages, []);
+});
+
+
+test("sender rules constrain inbound access and mutations while preserving outbound and legacy requests", async (t) => {
+  const { sqlite, db, start, acquire, principal, leaseAction } = fixture(t);
+  const headers = await start();
+  const writer = await acquire(headers, firstAddress, "write");
+  const secondWriter = await acquire(headers, otherAddress, "write");
+  const seed = sqlite.prepare(`INSERT INTO messages(id,address,owner_iss,owner_sub,direction,sender,
+    recipients_json,subject,body_text,metadata_json,received_at,has_html,has_text,attachment_count,
+    r2_key,size_bytes,mailbox_generation) VALUES(?,?,?,?,?,?,'[]','message','body',?,?,0,1,0,?,1,?)`);
+  const message = (sender, options = {}) => {
+    const { mailbox = firstAddress, direction = "inbound", stored = undefined } = options;
+    const generation = mailbox === firstAddress ? writer.generation : secondWriter.generation;
+    const id = randomUUID();
+    const meta = stored === undefined ? "{}" : JSON.stringify({ [STORED_SENDER_ADDRESS]: stored });
+    seed.run(id, mailbox, owner.iss, owner.sub, direction, sender, meta, Date.now() - 10, id, generation);
+    return id;
+  };
+  const archived = [];
+  const env = {
+    MAIL_DB: db,
+    MAIL_BODIES: { get: async (id) => {
+      archived.push(id);
+      return { body: new Response("archive").body };
+    } },
+  };
+  const allowedSender = "allowed@example.test";
+  const allowed = message('"Person, Example" <ALLOWED@EXAMPLE.TEST>', { stored: canonicalSenderAddress('"Person, Example" <ALLOWED@EXAMPLE.TEST>') });
+  const oldAllowed = message("Ordinary Name <ALLOWED@EXAMPLE.TEST>");
+  const oldBare = message("ALLOWED@EXAMPLE.TEST");
+  const blocked = message("Blocked <blocked@example.test>", { stored: "blocked@example.test" });
+  const ambiguous = message('wrong@example.test, <allowed@example.test>', { stored: null });
+  const outbound = message("blocked@example.test", { direction: "outbound" });
+  const unrelated = message("blocked@example.test", { mailbox: otherAddress });
+  const allowedRule = { default: "forbid", from: [allowedSender, allowedSender] };
+  const scope = fromPolicy(headers, {
+    [firstAddress]: allowedRule,
+    [otherAddress]: { default: "allow", from: [] },
+  });
+  const user = await principal(scope);
+  const unrestricted = await principal(headers);
+  assert.equal(await profileScope(user, false), await profileScope(unrestricted, false), "outbound event scope remains stable");
+  for (const id of [allowed, oldAllowed, oldBare, outbound, unrelated]) {
+    const visible = await getMessage(env, user, id, "visible");
+    assert.equal(visible.status, 200);
+    assert.deepEqual((await visible.json()).metadata, {}, "canonical sender projection is internal");
+  }
+  for (const id of [blocked, ambiguous]) {
+    await assert.rejects(getMessage(env, user, id, "hidden"), { status: 404 });
+    await assert.rejects(getArchive(env, user, id), { status: 404 });
+    await assert.rejects(markMessage(new Request("https://mail.example.test", {
+      method: "PATCH", body: JSON.stringify({ read: true }),
+    }), env, user, id, "mark-hidden"), { status: 404 });
+    await assert.rejects(deleteMessage(env, user, id), { status: 404 });
+    assert.equal(sqlite.prepare("SELECT is_read FROM messages WHERE id=?").get(id).is_read, 0);
+    assert.equal(sqlite.prepare("SELECT deleted_at FROM messages WHERE id=?").get(id).deleted_at, null);
+  }
+  assert.deepEqual(archived, [], "content fetch is fenced before R2 access");
+  assert.equal(await (await getArchive(env, user, allowed)).text(), "archive");
+  const listed = await (await search(env, user, { mailbox: firstAddress }, "search")).json();
+  assert.deepEqual(new Set(listed.messages.map(({ id }) => id)), new Set([allowed, oldAllowed, oldBare, outbound]));
+  const marked = await markMessage(new Request("https://mail.example.test", {
+    method: "PATCH", body: JSON.stringify({ read: true }),
+  }), env, user, allowed, "mark-visible");
+  assert.equal((await marked.json()).read, true);
+
+  const except = await principal(fromPolicy(headers, { [firstAddress]: { default: "allow", from: ["blocked@example.test"] } }));
+  await assert.rejects(getMessage(env, except, blocked, "deny-list"), { status: 404 });
+  assert.equal((await getMessage(env, except, outbound, "outbound")).status, 200);
+  assert.equal((await getMessage(env, unrestricted, blocked, "unrestricted")).status, 200);
+  await assert.rejects(principal(fromPolicy(headers, { [firstAddress]: { default: "forbid", from: ["not-an-address"] } })),
+    { code: "invalid_inbound_policy" });
+  const empty = await principal(fromPolicy(headers, { [firstAddress]: { default: "forbid", from: [] } }));
+  await assert.rejects(getMessage(env, empty, allowed, "empty-list"), { status: 404 });
+
+  await leaseAction("release", headers, writer);
+  const legacy = await principal(fromPolicy({}, { [firstAddress]: { default: "forbid", from: [] } }));
+  assert.equal((await getMessage(env, legacy, blocked, "legacy")).status, 200);
 });

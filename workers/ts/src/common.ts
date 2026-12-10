@@ -26,6 +26,8 @@ export interface Env {
   VERSION_METADATA?: WorkerVersionMetadata;
 }
 
+export type InboundSenderRule = { default: "allow" | "forbid"; from: readonly string[] };
+
 export interface Session {
   kind?: "profile" | "lease";
   profile_id: string;
@@ -35,6 +37,7 @@ export interface Session {
   expires_at: number;
   lease_tokens: Record<string, string>;
   lease_generations?: Record<string, string>;
+  inbound_policy?: Readonly<Record<string, InboundSenderRule>>;
 }
 
 export interface Principal {

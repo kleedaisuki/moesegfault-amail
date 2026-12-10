@@ -1,3 +1,4 @@
+import { canonicalSenderAddress, STORED_SENDER_ADDRESS } from "./inbound-address";
 import { inboundArchive } from "./archive";
 import { AppError, iso, utf8, type Env, type MailDatabase, type Principal, type Trace } from "./common";
 import { markStorageIndexed, reserveStorage, textParts } from "./send-storage";
@@ -100,7 +101,7 @@ export async function handleInbound(request: Request, env: Env, requestId: strin
     embedding_json,embedding_model,embedding_dimensions,mailbox_generation)
     VALUES(?1,?2,?3,?4,'inbound',?5,?6,?7,?8,?9,?10,0,?11,?12,?13,?14,?15,?16,NULL,NULL,NULL,?17)`)
     .bind(id, address, user.iss, user.sub, message.sender, JSON.stringify(message.to), message.subject, text,
-      JSON.stringify(message.metadata), receivedAt, Number(message.hasHtml), Number(message.hasText),
+      JSON.stringify({ ...message.metadata, [STORED_SENDER_ADDRESS]: canonicalSenderAddress(message.sender) }), receivedAt, Number(message.hasHtml), Number(message.hasText),
       message.metadata.attachments?.length ?? 0, archiveKey, archiveBytes, wanted, owner.generation).run());
 
   try {

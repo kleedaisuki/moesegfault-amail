@@ -159,7 +159,7 @@ interface EventCursor {
 async function eventScope(filters: EventFilters, user: Principal): Promise<string> {
   // Preserve the serialized Rust struct field order; the scope continues across runtimes.
   const fields = [filters, user.iss, user.sub];
-  if (user.profile) fields.push(await profileScope(user));
+  if (user.profile) fields.push(await profileScope(user, false));
   return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8.encode(JSON.stringify(fields)))));
 }
 

@@ -128,6 +128,8 @@ export default class Fixture extends MailApi {
       headers: {
         ...apiVersionHeaders, authorization: authorize(options.owner ?? owner),
         ...(options.session ? { "x-amail-profile-session": options.session } : {}),
+        ...(options.leaseSession ? { "x-amail-lease-session": options.leaseSession } : {}),
+        ...(options.inboundPolicy ? { "x-amail-inbound-policy": JSON.stringify(options.inboundPolicy) } : {}),
         ...(options.revoke ? { "x-fixture-revoke": "yes" } : {}),
         ...(options.body ? { "content-type": "application/json" } : {}),
       },
@@ -215,6 +217,46 @@ export default class Fixture extends MailApi {
     assert.equal(revoked.status, 404);
     assert.equal((await revoked.json()).code, "not_found");
     assert.ok(await bucket.head(row.r2_key), "revoking a lease must not garbage-collect the stored archive");
+
+    const claim = await access("/v1/lease-sessions", { method: "POST", body: { holder_id: randomUUID() } });
+    assert.equal(claim.status, 200);
+    const { lease_session: leaseSession, inbound_policy } = await claim.json();
+    assert.equal(inbound_policy, 1);
+    const write = await access("/v1/leases/acquire", {
+      method: "POST", leaseSession, body: { address: recipient, mode: "write" },
+    });
+    assert.equal(write.status, 200, await write.text());
+
+    const differentFrom = await deliver([
+      'From: "Different <name>" <OTHER@example.test> (comment)', `To: ${recipient}`, "Subject: Claimed From differs",
+      "Message-ID: <different-from@example.test>", "MIME-Version: 1.0", "Content-Type: text/plain", "", "body",
+    ].join("\r\n"));
+    assert.equal(differentFrom.status, 200, await differentFrom.text());
+    const differentId = await db.prepare("SELECT id FROM messages WHERE subject='Claimed From differs'").first("id");
+    const scope = {
+      leaseSession,
+      inboundPolicy: { [recipient]: { default: "forbid", from: [sender] } },
+    };
+    const filtered = await access("/v1/messages/search", { ...scope, method: "POST", body: { mailbox: recipient } });
+    assert.equal(filtered.status, 200);
+    const visibleIds = (await filtered.json()).messages.map((message) => message.id);
+    assert.ok(visibleIds.includes(row.id));
+    assert.ok(!visibleIds.includes(differentId), "the rule follows the claimed From mailbox, not the equal SMTP envelope sender");
+    const protectedRoute = `/v1/messages/${differentId}`;
+    assert.equal((await access(protectedRoute, scope)).status, 404);
+    assert.equal((await access(`${protectedRoute}/archive`, scope)).status, 404);
+    assert.equal((await access(protectedRoute, { ...scope, method: "PATCH", body: { read: true } })).status, 404);
+    assert.equal((await access(protectedRoute, { ...scope, method: "DELETE" })).status, 404);
+    assert.equal((await db.prepare("SELECT is_read FROM messages WHERE id=?1").bind(differentId).first("is_read")), 0);
+    const allowedFrom = await access(protectedRoute, {
+      leaseSession,
+      inboundPolicy: { [recipient]: { default: "forbid", from: ["other@example.test"] } },
+    });
+    assert.equal(allowedFrom.status, 200, "quoted display syntax and comments preserve the canonical From mailbox");
+    const unrestricted = await access(protectedRoute, { leaseSession });
+    assert.equal(unrestricted.status, 200);
+    assert.ok(!Object.hasOwn((await unrestricted.json()).metadata, "_amail_sender_address"));
+
   } finally {
     await mf.dispose();
   }
