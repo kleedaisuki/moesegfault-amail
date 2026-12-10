@@ -1,7 +1,8 @@
-# Daemon, terminal profiles and temporary mail
+# Daemon, mailbox leases and temporary mail
 
-Read this for v0.3.1 profile isolation and testing mailboxes. Candidate documentation
-does not establish publication, remote deployment or permission to send.
+Read this for v0.5 lease-mode operation. Check the installed version and help
+before using it; see [legacy profile clients](#legacy-profile-clients) for the
+compatibility path.
 
 ## Local ownership
 
@@ -12,70 +13,37 @@ concurrency. Configuration and SQLite state live under `~/.amail`, or
 subdirectory. `AMAIL_HOME` explicitly selects another application home. Do not
 place task mail in an unprotected shared directory.
 
-Defaults apply when `config.toml` omits a setting. This optional example shows
-the safe defaults, not settings the agent should rewrite:
+### Mailbox policy
+
+The owner configures exact mailbox addresses and actions on the trusted daemon.
+For example, the following policy permits a build workflow to read, send and
+mark in one mailbox while forbidding everything else:
 
 ```toml
-yolo = false
+[policy]
+default = "forbid"
 
-[daemon]
-max_concurrency = 4
-start_timeout_seconds = 15
+[policy.mailboxes."builds@mail.moesegfault.dev"]
+allow = ["read", "send", "mark"]
+forbid = ["delete", "export", "retire"]
 ```
 
-The initial profile is `user`. A terminal has one active profile; repeated CLI
-processes in that terminal reuse it. A profile can be activated in only one
-terminal at a time. Do not spoof terminal IDs to evade this rule. Deactivation
-leaves the profile reserved and recoverable; release relinquishes its mailbox
-ownership. Thirty minutes without use releases it automatically. Profiles created
-by `user` persist after release; profiles created by another profile are deleted
-and their names can be reassigned.
-
-```sh
-amail profile status
-amail profile create build-test
-amail profile activate build-test
-amail profile list
-amail profile deactivate
-amail profile activate build-test
-amail profile release
-amail daemon status
-```
-
-Create durable task profiles while `user` is active. Deactivation does not select
-`user` automatically: explicitly activate the intended profile before continuing.
-`profile release NAME` releases a named reservation when permitted. `daemon stop`
-stops the local service; it is not a way to steal cloud occupancy.
-
-The user profile requires human browser approval for each protected operation.
-Do not click approval, manufacture callback requests, or set `yolo = true` on the
-human's behalf. YOLO is the human's explicit removal of that protection, not
-permission to spend money, send unrelated mail or bypass server policy. Profiles
-are not a security sandbox against arbitrary code running as the same OS user.
-
-Clients supporting device login use hosted Identity confirmation for
-`login --device-code`, including initial local `user` activation. Billing
-navigation/status/continuation also avoid a loopback prompt: the human's actual
-subscription and budget decisions remain on Subscribe. These exceptions do not
-remove approval for mail, profile-management or semantic-consent operations.
+An exact action's `forbid` wins over `allow`; either takes precedence over
+`default`. The unconfigured fallback is `allow`. `read` covers metadata,
+search and feedback; ZIP retrieval also requires `export`. Marking requires
+both `mark` and `read` because its result includes message metadata. `send`,
+`delete` and `retire` are separate actions. Follow these rules in addition to
+the user's task authority. Leave policy changes to the owner, who can restart
+the daemon to apply them. Policy controls the trusted daemon, not other clients
+that already have the owner's credentials.
 
 ## Mailbox ownership
 
-An account mailbox permits either several reading profiles or one writing
-profile. Ownership is nonpreemptible: a conflict means wait, choose another
-authorized mailbox, or ask its holder to release it. Never repeatedly create
-profiles or change names to steal an occupied mailbox. Read occupancy does not
-authorize marking, deletion or sending; fetching still does not mark mail read.
-Cloud sessions and leases enforce this across daemons and machines, not merely
-across CLI processes on one terminal.
-
-Headless launchers without a console must provide `AMAIL_TERMINAL_ID` as one
-stable logical-terminal identifier. Keep it in the launcher's process environment
-or pass the same value on every invocation; a newly generated value per command
-would represent a different terminal. Existing terminal/session context is
-preferable to another configuration file. Do not change it to evade an occupied
-profile. These identifiers are mapped to private local capabilities and are not
-passwords or cloud session tokens.
+An account mailbox allows several readers or one exclusive writer across
+daemons and machines. After login, explicitly acquire the task mailbox. Use a
+read lease for summaries and authorized retrieval; use a write lease for
+marking, deletion, sending or retirement. A lease coordinates occupancy; it
+does not grant authority to use an operation.
 
 ```sh
 amail mailbox acquire test@tmpaddr.moesegfault.dev --mode read
@@ -84,39 +52,47 @@ amail mailbox acquire test@tmpaddr.moesegfault.dev --mode write
 ```
 
 Use the actual task-owned address, and the staging domain in a staging task.
-Default acquisition mode is `read`; release before asking to change modes.
+Default acquisition mode is `read`. Release before switching modes or once
+the task finishes. The daemon automatically renews the leases used by active
+commands; idle leases expire. After a daemon restart or expiry, explicitly
+acquire again before new work. Preserve an unresolved send's intent and query
+its status before retrying it.
 
-Owners not enrolled in profiles keep their previous protocol behavior. After
-enrollment, requests without a valid profile session cannot bypass occupancy;
-upgrade the client rather than falling back to legacy requests.
+Independent agents sharing a launcher or POSIX session use distinct stable
+`AMAIL_TERMINAL_ID` values. Keep each value across that workflow's invocations.
+Use the launcher's workflow/session ID when available; these IDs are neither
+passwords nor cloud lease tokens. A conflict means wait, choose another
+authorized mailbox or ask its holder to release. Changing identities or
+stopping the daemon does not give a task authority to take someone else's hold.
 
 ## Temporary test addresses
 
-Only `user` may register `@mail.moesegfault.dev` addresses. Any active profile
-may register `@tmpaddr.moesegfault.dev` test addresses; they still obey mailbox
-occupancy. Staging uses `tmpaddr-staging.moesegfault.dev`, not the production
-domain. A temporary mailbox has an absolute maximum lifetime of six hours.
-Activity, another profile and a paid plan do not extend it.
+Provision an authorized test mailbox with `--tmp`. Production uses
+`tmpaddr.moesegfault.dev` and staging uses `tmpaddr-staging.moesegfault.dev`.
+A temporary mailbox has an absolute maximum lifetime of six hours, independent
+of lease activity and subscription.
 
 ```sh
 amail address add build-test --tmp
 amail address list
 ```
 
-Expiry or release immediately removes query access. Release sends no notification
-and cannot be undone. Download retained mail history **while the mailbox is live**
-if the task needs a durable record; this is an export, not an undelete or a promise
-to archive expired data:
+Releasing a lease relinquishes occupancy. Retiring a temporary mailbox with
+`address delete ADDRESS` or reaching its absolute expiry removes query access
+to that mailbox generation. Retirement sends no notification and is final.
+Download retained mail history **while the mailbox is live** if the task needs
+a durable record:
 
 ```sh
 amail mailbox export build-test@tmpaddr.moesegfault.dev --output history.zip
 ```
 
-Keep the bundle private. Export requires a live mailbox and read occupancy, follows
-all result pages and includes message ZIPs and a mailbox manifest. It does not
-extend the mailbox lifetime; expiry during export is a failure, not a partial
-successful backup. A later holder of the same address never receives access
-to the earlier mailbox generation. Physical object cleanup proceeds through
+Keep the bundle private. Export requires a live mailbox and read occupancy
+plus the `read` and `export` policy actions; it follows all result pages and
+includes message ZIPs and a mailbox manifest. The original mailbox deadline
+still applies. Expiry during export is a failure, not a partial successful
+backup. A later holder of the same address sees only the new mailbox
+generation. Physical object cleanup proceeds through
 scheduled maintenance; the name is not reusable until cleanup, route retirement
 and cooldown complete. The default cooldown is one hour. Delayed delivery to a
 reused address is the task owner's risk; do not use temporary addresses for
@@ -127,10 +103,29 @@ password recovery or durable identity.
 | Permanent mail domain | 1 | 3 | 5 |
 | Temporary domain | 3 | 6 | 10 |
 
-These are independent address allowances, not new resource pools. All profiles,
-temporary mailboxes and permanent mailboxes share the account's existing send
-and storage resources; creating a profile never multiplies the subscription.
+These are independent address allowances, not new resource pools. Temporary
+and permanent mailboxes share the account's existing send and storage resources.
 Provider capacity, spending approval and sending policy remain independent.
 Temporary and permanent mail share the account's default-off semantic setting.
 If the human enables it, eligible temporary mail is also indexed through
 OpenRouter/Voyage 4; read [privacy](privacy.md) before requesting enablement.
+
+## Legacy profile clients
+
+For installed v0.4.x clients follow their version-matched help and Skill. An
+owner retaining profile-mode scripts with v0.5 can configure:
+
+```toml
+[compat]
+profiles = true
+```
+
+Restrictive mailbox policy requires lease mode. Legacy activation,
+deactivation and release remain distinct. Deactivation leaves the
+reservation available for recovery, while release returns its locks; the legacy
+`user` profile requires its normal protected-operation browser approvals unless
+the owner already configured YOLO. Permanent registration in legacy profile
+mode requires `user`; permitted test workflows use `address add LOCAL --tmp`.
+Follow the installed flow; use only the authorized terminal identity and
+leave owner settings and browser approval under the owner's control. Legacy
+and new holders obey the same mailbox conflict rules.

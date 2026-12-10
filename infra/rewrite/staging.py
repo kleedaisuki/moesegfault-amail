@@ -25,10 +25,13 @@ else:
 
 sys.path.insert(0, str(ROOT / "infra" / "deploy"))
 sys.path.insert(0, str(ROOT / "legacy" / "crates" / "mail-worker"))
+sys.path.insert(0, str(ROOT / "infra" / "operator"))
 from check_mail_maintenance import schedules_match
 from check_observability import capture_disabled, effective_api_settings, safe_settings
 from check_staging_adapters import private_surfaces
 from check_trace_sink_isolation import worker_domains
+from direct_contact_health import DATABASES, DatabaseClient, HealthError
+from mail_schema_contract import MIGRATIONS, expected_schema, verify_schema
 from ensure_trace_queues import exact_queue, inventory_rows, normalize_queue_bindings, normalize_worker_consumers, validate_detail
 from pin_staging_mail import UUID, serving_deployment
 
@@ -36,6 +39,9 @@ REPOSITORY = "kleedaisuki/moesegfault-amail"
 ACCOUNT = "07109e406d4e1ab7a0997dd399db6fd5"
 ZONE = "6edff81c6ed02f412e70868076411a5e"
 CONFIRM = "RUN_AMAIL_TYPESCRIPT_STAGING"
+LEASE_CONFIRM = "RUN_AMAIL_TYPESCRIPT_STAGING_LEASES_0021"
+LEASE_BRANCHES = {"refs/heads/main", "refs/heads/codex/mailbox-leases-v0.5.0"}
+LEASE_MIGRATION = "0021_lease_sessions.sql"
 RECOVERY_CONFIRM = "RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316"
 RECOVERY_PRODUCER = {
     "kind": "hosted",
@@ -569,7 +575,11 @@ def staged_api(
                 "CLOUDFLARE_ACCOUNT_ID": ACCOUNT}
     if not token or any(os.getenv(key) != value for key, value in expected.items()):
         raise StageError("staging_workflow_context_unverified")
-    if args.apply and os.getenv("AMAIL_REWRITE_STAGING_CONFIRM") != CONFIRM:
+    confirmation = os.getenv("AMAIL_REWRITE_STAGING_CONFIRM")
+    if args.migrate_leases and (not args.apply or args.scope != "mail"
+                               or os.getenv("GITHUB_REF") not in LEASE_BRANCHES):
+        raise StageError("staging_lease_migration_context_unverified")
+    if args.apply and confirmation != (LEASE_CONFIRM if args.migrate_leases else CONFIRM):
         raise StageError("staging_apply_confirmation_required")
     if args.resume_mail and os.getenv("AMAIL_REWRITE_STAGING_CONFIRM") != RECOVERY_CONFIRM:
         raise StageError("staging_recovery_confirmation_required")
@@ -618,6 +628,76 @@ def checked_manifest(source: dict[str, str]) -> dict[str, str]:
     return json.loads(manifest)["files"]
 
 
+def lease_schema_state(
+    api: Cloudflare, sums: dict[str, str], *, require_applied: bool = False,
+) -> bool:
+    """Admit only the reviewed staging D1 and exact historical prefix plus 0021."""
+    folder = OUTPUT / "mail-migrations"
+    files = sorted(folder.glob("*.sql"))
+    legacy = sorted(MIGRATIONS.glob("*.sql"))
+    if (api.realm != "staging" or len(legacy) != 20 or len(files) != 21
+            or files[-1].name != LEASE_MIGRATION
+            or [item.name for item in files[:-1]] != [item.name for item in legacy]
+            or any(safe_read(a) != safe_read(b) for a, b in zip(files[:-1], legacy, strict=True))
+            or any(hashlib.sha256(safe_read(f)).hexdigest() != sums.get(f"mail-migrations/{f.name}") for f in files)):
+        raise StageError("staging_lease_migration_artifact_unverified")
+    config = json.loads(safe_read(OUTPUT / "api.json"))
+    databases = [binding for binding in config["env"]["staging"]["d1_databases"]
+                 if binding["binding"] == "MAIL_DB"]
+    if (len(databases) != 1
+            or databases[0]["database_id"] != DATABASES["staging"][0]
+            or databases[0]["migrations_dir"] != "mail-migrations"):
+        raise StageError("staging_lease_database_unverified")
+
+    database = DatabaseClient(ACCOUNT, api.token, "staging")
+
+    def read(sql: str) -> list[dict[str, Any]]:
+        return database.query(sql)["results"]
+
+    try:
+        recorded = read("SELECT name FROM d1_migrations ORDER BY id")
+        applied = recorded == [{"name": source.name} for source in files]
+        prefix = recorded == [{"name": source.name} for source in files[:-1]]
+        if not applied and (not prefix or require_applied):
+            raise StageError("staging_lease_migration_provenance_unverified")
+        verify_schema(read, expected_schema(
+            21 if applied else 20, staging_auxiliary=True, migration_directory=folder))
+    except HealthError as error:
+        raise StageError("staging_lease_schema_readback_unverified") from error
+    return applied
+
+
+def prepare_lease_schema(
+    api: Cloudflare, journal: Journal, sums: dict[str, str],
+    *, apply: bool, migrate: bool,
+) -> None:
+    if f"mail-migrations/{LEASE_MIGRATION}" not in sums:
+        if migrate:
+            raise StageError("staging_lease_migration_missing")
+        return
+    applied = lease_schema_state(api, sums)
+    if not apply:
+        journal.emit("lease_schema_observed", migration=21 if applied else 20)
+        return
+    if not applied:
+        if not migrate:
+            raise StageError("staging_lease_migration_confirmation_required")
+        journal.emit("lease_schema_migration_requested", migration=LEASE_MIGRATION,
+                     sha256=sums[f"mail-migrations/{LEASE_MIGRATION}"])
+        command = ["pnpm", "exec", "wrangler", "d1", "migrations", "apply", "MAIL_DB",
+                   "--remote", "--env", "staging", "--config", str(OUTPUT / "api.json")]
+        try:
+            result = subprocess.run(command, cwd=ROOT / "workers/ts", capture_output=True,
+                                    text=True, timeout=600, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise StageError("staging_lease_migration_submit_unverified") from error
+        journal.emit("lease_schema_migration_returned", process_exit_code=result.returncode)
+        if result.returncode:
+            raise StageError("staging_lease_migration_submit_unverified")
+        lease_schema_state(api, sums, require_applied=True)
+    journal.emit("lease_schema_verified", migration=21)
+
+
 def checked_module(role: Role, sums: dict[str, str]) -> bytes:
     module = safe_read(OUTPUT / role.bundle)
     if hashlib.sha256(module).hexdigest() != sums[role.bundle]:
@@ -660,7 +740,7 @@ def verify_graph(
 
 
 def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool,
-            reconcile_capture: bool = False) -> None:
+            reconcile_capture: bool = False, migrate_leases: bool = False) -> None:
     names = SCOPES[scope]
     roles = [role_config(name) for name in names]
     journal = Journal(scope, source, apply=apply)
@@ -685,6 +765,11 @@ def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool,
                                               if scope == "role-monitor" else None))
     if any(api.serving(name) != previous[name] for name in names):
         raise StageError("staging_predecessor_changed")
+    sums = checked_manifest(source)
+    if scope == "mail":
+        prepare_lease_schema(api, journal, sums, apply=apply, migrate=migrate_leases)
+        if any(api.serving(name) != previous[name] for name in names):
+            raise StageError("staging_predecessor_changed")
     if not apply:
         journal.emit("inspection_complete")
         return
@@ -695,7 +780,6 @@ def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool,
         topology[role.name] = script_topology(api, role)
 
     # Upload and prove every version before replacing the first active role.
-    sums = checked_manifest(source)
     candidates: dict[str, str] = {}
     for role in roles:
         name = role.name
@@ -715,6 +799,8 @@ def replace(api: Cloudflare, source: dict[str, str], scope: str, *, apply: bool,
 
     current = previous.copy()
     changed = tuple(name for name in names if candidates[name] != current[name].version_id)
+    if scope == "mail" and f"mail-migrations/{LEASE_MIGRATION}" in sums:
+        lease_schema_state(api, sums, require_applied=True)
     activate(api, journal, names, current, candidates, changed, source["run_id"])
     verify_graph(api, journal, scope, roles, current, domains, topology, queues, catalog)
 
@@ -774,6 +860,10 @@ def check_receipt(api: Cloudflare, source: dict[str, str], scope: str, path: Pat
         expected = last["roles"][name]
         if api.serving(name) != Pin(uuid(expected["deployment_id"]), uuid(expected["version_id"])):
             raise StageError("staging_journey_serving_version_changed")
+    if scope == "mail":
+        sums = checked_manifest(source)
+        if f"mail-migrations/{LEASE_MIGRATION}" in sums:
+            lease_schema_state(api, sums, require_applied=True)
     health(names)
     print(f"PASS staging serving versions match the checked artifact for {scope}")
 
@@ -809,6 +899,7 @@ def main() -> int:
     mode.add_argument("--apply-peripherals", action="store_true")
     parser.add_argument("--recovery-source", type=Path, metavar="ORIGINAL_JOURNAL")
     parser.add_argument("--scope", choices=tuple(SCOPES), default="mail")
+    parser.add_argument("--migrate-leases", action="store_true", help="explicitly apply staging schema 0021 before deployment")
     args = parser.parse_args()
     if (args.resume_mail or args.recovery_source or args.witness_mail) and args.scope != "mail":
         parser.error("the named recovery and witness only cover the mail scope")
@@ -835,7 +926,7 @@ def main() -> int:
         elif args.apply_peripherals:
             replace(api, source, args.scope, apply=True, reconcile_capture=True)
         else:
-            replace(api, source, args.scope, apply=args.apply)
+            replace(api, source, args.scope, apply=args.apply, migrate_leases=args.migrate_leases)
     except StageError as error:
         print(f"staging_rewrite=UNVERIFIED reason={error}", file=sys.stderr)
         return 1

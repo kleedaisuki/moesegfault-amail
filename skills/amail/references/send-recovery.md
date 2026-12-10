@@ -7,10 +7,13 @@ version or release announcement.
 
 ## Persist intent before submission
 
-Save one fresh UUID in the protected task record **before** invoking send. Pack
-once, keep the resulting bytes, and replace `TASK_UUID` below with that saved key:
+In v0.5 lease mode, acquire a write lease on the draft's `from` mailbox; the
+daemon policy must permit `send`. Save one fresh UUID in the protected task
+record **before** invoking send. Pack once, keep the resulting bytes, and replace
+`TASK_UUID` below with that saved key:
 
 ```sh
+amail mailbox acquire alice@mail.moesegfault.dev --mode write
 amail pack report-draft -o report.zip
 amail --machine send report.zip --idempotency-key TASK_UUID
 amail send-status TASK_UUID
@@ -27,7 +30,9 @@ does not replace saving the UUID beforehand. `--human` is mutually exclusive.
 
 ## Lost output or uncertain submission
 
-Query `send-status` for the original UUID first. `send-receipts --limit 20` and
+Query `send-status` for the original UUID first. In lease mode the intent belongs
+to the account; status remains available after releasing or losing the mailbox
+lease. `send-receipts --limit 20` and
 `send-status TASK_UUID --local` can discover past acceptance on this device.
 Local history retains at most **100 intents**, is not account-specific current
 server state, and does not prove delivery. Missing local/remote evidence after

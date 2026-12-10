@@ -220,7 +220,7 @@ async function localCommand(home, mode, args) {
 async function home(mode) {
   const value = path.join(workspace, mode);
   await mkdir(value);
-  await writeFile(path.join(value, 'config.toml'), 'yolo = false\n', { mode: 0o600 });
+  await writeFile(path.join(value, 'config.toml'), 'yolo = false\n[compat]\nprofiles = true\n', { mode: 0o600 });
   homes.push({ home: value, mode });
   return value;
 }

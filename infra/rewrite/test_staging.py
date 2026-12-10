@@ -8,6 +8,8 @@ from dataclasses import asdict
 import hashlib
 import io
 import json
+import sqlite3
+import subprocess
 from pathlib import Path
 import tempfile
 from typing import Any
@@ -101,6 +103,88 @@ class Provider:
         if self.ambiguous:
             raise staging.StageError("provider_write_outcome_unknown")
         return NEXT
+
+
+class StagingLeaseMigrationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(dir=ROOT / ".temp")
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name) / "workers"
+        self.folder.mkdir()
+        (self.folder / "api.json").write_bytes(render(DEPLOYMENT / "api.toml", "api"))
+        self.chain = self.folder / "mail-migrations"
+        self.chain.mkdir()
+        self.sums: dict[str, str] = {}
+        for file in sorted((DEPLOYMENT / "mail-migrations").glob("*.sql")):
+            data = file.read_bytes()
+            (self.chain / file.name).write_bytes(data)
+            self.sums[f"mail-migrations/{file.name}"] = hashlib.sha256(data).hexdigest()
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY, name TEXT UNIQUE)")
+        for file in sorted(self.chain.glob("*.sql"))[:-1]:
+            self.apply(file)
+        auxiliary = (ROOT / "infra/deploy/staging-acceptance-migrations/0001_quota_escrow.sql").read_text(
+            encoding="utf-8")
+        self.db.executescript(auxiliary)
+        self.db.executescript(auxiliary.replace("staging_acceptance_", "staging_d1_probe_"))
+        self.context = patch.object(staging, "OUTPUT", self.folder)
+        self.context.start()
+        self.addCleanup(self.context.stop)
+        self.client = patch.object(staging, "DatabaseClient", return_value=self)
+        self.database = self.client.start()
+        self.addCleanup(self.client.stop)
+        self.api = staging.Cloudflare("synthetic")
+        self.events: list[tuple[str, dict[str, Any]]] = []
+
+    def apply(self, file: Path) -> None:
+        self.db.executescript(file.read_text(encoding="utf-8"))
+        self.db.execute("INSERT INTO d1_migrations(name) VALUES (?)", (file.name,))
+
+    def query(self, sql: str) -> dict[str, list[dict[str, Any]]]:
+        return {"results": [dict(row) for row in self.db.execute(sql)]}
+
+    def emit(self, event: str, **facts: Any) -> None:
+        self.events.append((event, facts))
+
+    def test_exact_schema_prefix_requires_explicit_migration_and_checks_readback(self) -> None:
+        tail = self.chain / staging.LEASE_MIGRATION
+        calls: list[list[str]] = []
+
+        def migrate(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+            calls.append(command)
+            assert options["cwd"] == ROOT / "workers/ts"
+            self.apply(tail)
+            return subprocess.CompletedProcess(command, 0)
+
+        with (patch.object(staging.subprocess, "run", side_effect=migrate),
+              self.assertRaisesRegex(staging.StageError, "migration_confirmation_required")):
+            staging.prepare_lease_schema(self.api, self, self.sums, apply=True, migrate=False)
+        self.assertEqual(calls, [])
+        with patch.object(staging.subprocess, "run", side_effect=migrate):
+            staging.prepare_lease_schema(self.api, self, self.sums, apply=True, migrate=True)
+            staging.prepare_lease_schema(self.api, self, self.sums, apply=True, migrate=True)
+        self.assertEqual(calls, [["pnpm", "exec", "wrangler", "d1", "migrations", "apply",
+                                  "MAIL_DB", "--remote", "--env", "staging",
+                                  "--config", str(self.folder / "api.json")]])
+        self.database.assert_called_with(staging.ACCOUNT, "synthetic", "staging")
+        self.assertEqual([event for event, _ in self.events], [
+            "lease_schema_migration_requested", "lease_schema_migration_returned",
+            "lease_schema_verified", "lease_schema_verified",
+        ])
+        self.assertTrue(staging.lease_schema_state(self.api, self.sums, require_applied=True))
+
+    def test_manifest_history_and_ambiguous_migration_cannot_authorize_rollout(self) -> None:
+        tail = self.chain / staging.LEASE_MIGRATION
+        changed = dict(self.sums, **{f"mail-migrations/{tail.name}": "0"*64})
+        with self.assertRaisesRegex(staging.StageError, "artifact_unverified"):
+            staging.lease_schema_state(self.api, changed)
+        with (patch.object(staging.subprocess, "run", side_effect=subprocess.TimeoutExpired("wrangler", 1)),
+              self.assertRaisesRegex(staging.StageError, "submit_unverified")):
+            staging.prepare_lease_schema(self.api, self, self.sums, apply=True, migrate=True)
+        self.assertEqual([event for event, _ in self.events], ["lease_schema_migration_requested"])
+        self.assertFalse(staging.lease_schema_state(self.api, self.sums))
 
 
 class StagingTests(unittest.TestCase):

@@ -141,6 +141,12 @@ let grant;
 let issuer;
 let exchanges = 0;
 let revoked = 0;
+const deviceGrant = "urn:ietf:params:oauth:grant-type:device_code";
+let deviceApproved = false;
+let deviceExchanges = 0;
+let deviceRevoked = 0;
+let leaseRenewals = 0;
+let leaseAcquisitions = 0;
 const respond = (res, code, value) => {
   res.writeHead(code, {"content-type": "application/json"});
   res.end(JSON.stringify(value));
@@ -154,6 +160,8 @@ const server = createServer({
     if (url.pathname === "/.well-known/openid-configuration") {
       respond(res, 200, {issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`,
         revocation_endpoint: `${issuer}/revoke`, jwks_uri: `${issuer}/jwks`,
+        device_authorization_endpoint: `${issuer}/device`,
+        grant_types_supported: ["authorization_code", deviceGrant],
         code_challenge_methods_supported: ["S256"], authorization_response_iss_parameter_supported: true});
       return;
     }
@@ -177,8 +185,27 @@ const server = createServer({
       parts.push(part);
     }
     const data = Buffer.concat(parts);
+    if (url.pathname === "/device") {
+      assert.equal(new URLSearchParams(data.toString()).get("client_id"), client);
+      deviceApproved = false;
+      return respond(res, 200, {device_code: "runtime-device-fixture", user_code: "TEST-1234",
+        verification_uri: `${issuer}/fixture/device-review`, interval: 1, expires_in: 30});
+    }
+    if (url.pathname === "/fixture/device-review") {
+      assert.equal(new URLSearchParams(data.toString()).get("user_code"), "TEST-1234");
+      deviceApproved = true;
+      return respond(res, 200, {approved: true});
+    }
     if (url.pathname === "/token") {
       const values = new URLSearchParams(data.toString());
+      if (values.get("grant_type") === deviceGrant) {
+        assert.equal(values.get("client_id"), client);
+        assert.equal(values.get("device_code"), "runtime-device-fixture");
+        if (!deviceApproved) return respond(res, 400, {error: "authorization_pending"});
+        deviceExchanges++;
+        return respond(res, 200, {token_type: "Bearer", id_token: token(issuer, "id"),
+          access_token: token(workerIssuer, "access"), refresh_token: "runtime-device-refresh", expires_in: 600});
+      }
       assert.equal(values.get("grant_type"), "authorization_code");
       assert.equal(values.get("code"), "runtime-fixture-code");
       assert.equal(values.get("client_id"), client);
@@ -189,8 +216,12 @@ const server = createServer({
         access_token: token(workerIssuer, "access"), refresh_token: "runtime-fixture-refresh", expires_in: 600});
     }
     if (url.pathname === "/revoke") {
-      assert.equal(new URLSearchParams(data.toString()).get("token"), "runtime-fixture-refresh");
-      revoked++;
+      const refresh = new URLSearchParams(data.toString()).get("token");
+      if (refresh === "runtime-device-refresh") deviceRevoked++;
+      else {
+        assert.equal(refresh, "runtime-fixture-refresh");
+        revoked++;
+      }
       return respond(res, 200, {});
     }
     if (url.pathname === "/fixture/evidence") {
@@ -199,7 +230,8 @@ const server = createServer({
         calls: providerCalls, dropped: droppedAccepted,
         journals: (await db.prepare("SELECT idem_key, state, provider_id FROM send_requests ORDER BY idem_key").all()).results,
       } : null;
-      return respond(res, 200, {egress, exchanges, revoked, row, send});
+      return respond(res, 200, {egress, exchanges, revoked, row, send, deviceExchanges, deviceRevoked,
+        leaseRenewals, leaseAcquisitions});
     }
     if (outbound && url.pathname === "/fixture/arm-send" && req.method === "POST") {
       const mode = data.toString();
@@ -220,6 +252,16 @@ const server = createServer({
     const response = await runtime.dispatchFetch(`https://mail.invalid${url.pathname}${url.search}`, {
       method: req.method, headers, ...(data.length > 0 ? {body: data} : {}),
     });
+    if (response.ok && headers.has("x-amail-lease-session")) {
+      if (url.pathname === "/v1/leases/renew") leaseRenewals++;
+      if (url.pathname === "/v1/leases/acquire") {
+        leaseAcquisitions++;
+        // Advertise an approaching deadline so the CLI renews during the journey.
+        // The real API still admits, fences, and renews the lease in D1.
+        const lease = await response.json();
+        return respond(res, response.status, {...lease, expires_at: Math.floor(Date.now() / 1000) + 30});
+      }
+    }
     const reply = Object.fromEntries(response.headers);
     for (const key of ["connection", "transfer-encoding", "content-encoding", "content-length"]) delete reply[key];
     const bytes = Buffer.from(await response.arrayBuffer());
@@ -276,11 +318,121 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(data, "sha256").hexdigest()
 
 
+def headless_journey(binary: Path, origin: str, certificate: Path, home: Path) -> list[str]:
+    tls = ssl.create_default_context(cafile=str(certificate))
+    local = build_opener(ProxyHandler({}), HTTPSHandler(context=tls))
+    credentials = home / "credentials"
+    credentials.mkdir(mode=0o700)
+    key = credentials / "amail-vault-key"
+    vault_key = os.urandom(32)
+    with key.open("xb") as file:
+        os.chmod(key, 0o600)
+        file.write(vault_key)
+    config = home / "config.toml"
+    policy = (
+        '[policy]\ndefault = "forbid"\n'
+        f'[policy.mailboxes."{MAILBOX}"]\nallow = ["read", "mark", "delete"]\nforbid = ["send", "delete"]\n'
+    )
+    config.write_text(f"[credentials]\nkey_file = {json.dumps(str(key))}\n" + policy, encoding="utf-8")
+    env = {
+        "PATH": os.defpath, "HOME": str(home), "AMAIL_HOME": str(home),
+        "AMAIL_API_BASE": origin, "AMAIL_ISSUER": origin, "AMAIL_CLIENT_ID": TOKEN,
+        "AMAIL_TELEMETRY": "off", "AMAIL_TERMINAL_ID": "headless-fixture",
+        "SSL_CERT_FILE": str(certificate),
+    }
+
+    def request(*args: str, status: int = 0, terminal: str = "headless-fixture",
+                overrides: dict[str, str] | None = None) -> list[Any]:
+        selected = env | {"AMAIL_TERMINAL_ID": terminal} | (overrides or {})
+        result = subprocess.run([binary, *args], cwd=home, env=selected, timeout=30,
+                                capture_output=True, text=True, encoding="utf-8")
+        assert result.returncode == status, (args, result.stderr, result.stdout)
+        assert "/authorize/" not in result.stderr, "lease mode unexpectedly asked for local approval"
+        return [json.loads(line) for line in (result.stdout if status == 0 else result.stderr).splitlines()]
+
+    def rejected(code: str, *args: str, terminal: str = "headless-fixture") -> None:
+        error = request("--machine", *args, status=1, terminal=terminal)[-1]
+        assert error["data"]["code"] == code, error
+
+    def evidence() -> dict[str, Any]:
+        with local.open(origin + "/fixture/evidence", timeout=15) as result:
+            return json.load(result)
+
+    try:
+        with running([str(binary), "login", "--device-code", "--no-browser"], env, cwd=home) as cli:
+            prompt = json.loads(wait_line(cli, 25))
+            assert prompt["verification_uri"] == origin + "/fixture/device-review"
+            assert prompt["user_code"] == "TEST-1234"
+            with local.open(Request(prompt["verification_uri"], data=b"user_code=TEST-1234"), timeout=15) as result:
+                assert json.load(result) == {"approved": True}
+            stdout, stderr = cli.communicate(timeout=20)
+            assert cli.returncode == 0 and json.loads(stdout)["authenticated"], stderr
+
+        vault = home / "auth.sqlite3"
+        assert vault.stat().st_mode & 0o777 == 0o600
+        persisted = digest(vault)
+        assert request("daemon", "stop")[0]["stopped"]
+        key.write_bytes(bytes(value ^ 0xff for value in vault_key))
+        rejected("credential_key_mismatch", "auth", "status")
+        assert digest(vault) == persisted, "wrong vault key changed the original OAuth session"
+        assert request("daemon", "stop")[0]["stopped"]
+        key.write_bytes(vault_key)
+        env["CREDENTIALS_DIRECTORY"] = str(credentials)
+        config.write_text('[credentials]\nbackend = "file"\n' + policy, encoding="utf-8")
+        assert request("auth", "status")[0]["authenticated"]
+        assert not (home / "profiles.sqlite3").exists()
+
+        reader = "headless-second-reader"
+        writer = "headless-writer"
+        acquired = request("mailbox", "acquire", MAILBOX, "--mode", "read")[0]
+        assert acquired["address"] == MAILBOX and acquired["mode"] == "read"
+        assert "lease_token" not in acquired
+        # The daemon's configured origin wins over the launcher IPC context.
+        results = request("search", "--title", "Runtime parity",
+                          overrides={"AMAIL_API_BASE": "https://127.0.0.1:1"})
+        assert [row["id"] for row in results] == [OWN_ID]
+        assert evidence()["leaseRenewals"] >= 1, "search did not renew its approaching read lease"
+        archive = home / "forbidden.zip"
+        rejected("not_found", "read", OWN_ID, "--out", str(archive))
+        assert not archive.exists(), "read wrote an archive without export authority"
+        sync_out = home / "sync-archives"
+        assert not request("sync", "--out-dir", str(sync_out))
+        assert not list(sync_out.iterdir()), "sync wrote mail without export authority"
+        rejected("mailbox_policy_forbidden", "mailbox", "acquire", "foreign@mail-staging.moesegfault.dev")
+
+        assert request("mailbox", "acquire", MAILBOX, terminal=reader)[0]["mode"] == "read"
+        rejected("mailbox_in_use", "mailbox", "acquire", MAILBOX, "--mode", "write", terminal=writer)
+        assert request("mailbox", "release", MAILBOX)[0]["released"]
+        rejected("mailbox_in_use", "mailbox", "acquire", MAILBOX, "--mode", "write", terminal=writer)
+        assert request("mailbox", "release", MAILBOX, terminal=reader)[0]["released"]
+        assert request("mailbox", "acquire", MAILBOX, "--mode", "write", terminal=writer)[0]["mode"] == "write"
+        rejected("mailbox_in_use", "mailbox", "acquire", MAILBOX, terminal=reader)
+        assert request("mark", OWN_ID, "--read", terminal=writer)[0]["read"]
+        rejected("not_found", "delete", OWN_ID, terminal=writer)
+        assert request("get", OWN_ID, terminal=writer)[0]["id"] == OWN_ID
+        assert request("mailbox", "release", MAILBOX, terminal=writer)[0]["released"]
+
+        assert not request("auth", "logout")[0]["authenticated"]
+        assert not request("auth", "status")[0]["authenticated"]
+        final = evidence()
+        assert final["deviceExchanges"] == final["deviceRevoked"] == 1 and final["egress"] == 0, final
+        assert final["leaseAcquisitions"] == 3 and final["leaseRenewals"] >= 1, final
+        assert final["row"] == {"is_read": 1, "deleted_at": None}, final
+        return [
+            "headless device login supports file and service key provisioning; wrong key preserves the session",
+            "two readers share and renew a mailbox lease; a writer waits and then excludes readers",
+            "daemon origin is fixed; search stays available while archive export is forbidden",
+            "explicit policy forbid wins against allow even for a writer; permitted mark still commits",
+        ]
+    finally:
+        subprocess.run([binary, "daemon", "stop"], cwd=home, env=env, timeout=15, capture_output=True)
+
+
 def native_journey(binary: Path, origin: str, certificate: Path, home: Path,
                    archive: Path, keyring: dict[str, str], *, outbound: bool, rollback: Path | None) -> list[str]:
     tls = ssl.create_default_context(cafile=str(certificate))
     local = build_opener(ProxyHandler({}), HTTPSHandler(context=tls))
-    (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+    (home / "config.toml").write_text("yolo = true\n[compat]\nprofiles = true\n", encoding="utf-8")
     # Exercise the legacy configured spelling at the real Mail HTTPS boundary;
     # the fixture's published Identity issuer remains canonical for OIDC binding.
     api_base = origin.replace("https://localhost:", "https:loc%61lhost:", 1)
@@ -517,11 +669,15 @@ def main() -> None:
     parser.add_argument("--migrations", type=Path, default=ROOT / "workers/deployment/mail-migrations")
     parser.add_argument("--receipt", type=Path, default=SCRATCH / "combined-result.json")
     parser.add_argument("--outbound", action="store_true", help="exercise native send recovery with the checked TypeScript API")
+    parser.add_argument("--headless", action="store_true", help="exercise the provisioned vault and lease mode without a user bus")
+    parser.add_argument("--headless-only", action="store_true", help="run only the headless device-and-lease journey")
     parser.add_argument("--rollback-binary", type=Path, help="recover the outbound intent with the published Rust release")
     parser.add_argument("--keyring-daemon", default=shutil.which("gnome-keyring-daemon"))
     args = parser.parse_args()
-    if not args.keyring_daemon:
+    if not args.headless_only and not args.keyring_daemon:
         parser.error("install gnome-keyring (for the isolated Linux Secret Service fixture)")
+    if args.headless_only and (args.outbound or args.rollback_binary):
+        parser.error("--headless-only selects the device-and-lease journey instead of the legacy rollback journey")
     if args.rollback_binary and not args.outbound:
         parser.error("--rollback-binary requires --outbound")
     if not args.receipt.resolve().is_relative_to(ROOT / ".temp"):
@@ -555,13 +711,18 @@ def main() -> None:
         }
         entry = "data:text/javascript;base64," + b64encode(BRIDGE.encode()).decode()
         with (SCRATCH / "combined-fixture.log").open("w", encoding="utf-8") as log:
-            with secret_service(root, args.keyring_daemon, log) as keyring, running(
-                ["node", "--eval", f"import('{entry}')"], env, stderr=log,
-            ) as process:
+            with running(["node", "--eval", f"import('{entry}')"], env, stderr=log) as process:
                 origin = wait_line(process, 30)
                 assert origin.startswith("https://localhost:"), origin
-                outcomes = native_journey(binary, origin, tls / "ca.pem", home, archive, keyring,
-                                          outbound=args.outbound, rollback=rollback)
+                outcomes = []
+                if args.headless or args.headless_only:
+                    headless_home = root / "headless"
+                    headless_home.mkdir(mode=0o700)
+                    outcomes.extend(headless_journey(binary, origin, tls / "ca.pem", headless_home))
+                if not args.headless_only:
+                    with secret_service(root, args.keyring_daemon, log) as keyring:
+                        outcomes.extend(native_journey(binary, origin, tls / "ca.pem", home, archive, keyring,
+                                                       outbound=args.outbound, rollback=rollback))
     if (native_hash, worker_hash) != (digest(binary), digest(worker)):
         raise RuntimeError("candidate bytes changed during the journey")
     receipt = {"native_sha256": native_hash,

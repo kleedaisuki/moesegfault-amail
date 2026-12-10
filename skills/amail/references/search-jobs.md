@@ -1,14 +1,16 @@
 # Search filters, pagination and resumable exact work
 
 Read when finding mail, continuing pages or handling a search job. Use
-`amail discover search` and installed help for the targeted contract; the examples
-below describe v0.3.1 rather than service availability or sending authorization.
+`amail discover search` and installed help for the targeted contract. In v0.5
+lease mode, acquire the authorized mailboxes first. Search and sync see held
+mailboxes that permit `read`; use `--mailbox` to narrow a search to one address.
 
 ## Narrow before retrieving content
 
 ```sh
+amail mailbox acquire alice@mail.moesegfault.dev --mode read
 amail sync --limit 20
-amail search --from sender@example.org --unread
+amail search --mailbox alice@mail.moesegfault.dev --from sender@example.org --unread
 amail search --title release --after 2026-01-01T00:00:00Z --before 2026-10-01T00:00:00Z
 amail search --meta attachment_name=chart.png
 ```
@@ -18,8 +20,8 @@ Other filters include mailbox, to, body, read state, regex and case sensitivity;
 use `--semantic` only when meaning-based search helps and its query transfer is
 appropriate, including the approved non-ZDR provider's possible retention of
 mail/query inputs and outputs for an unspecified period. Disabling does not
-guarantee upstream erasure. Semantic indexing is off by default; `amail semantic enable` requires
-the `user` profile and browser approval unless the human explicitly configured YOLO.
+guarantee upstream erasure. Semantic indexing is off by default; leave
+account-wide consent to the human as described in [privacy](privacy.md).
 Enabling fills eligible missing embeddings, not only the current query. Re-enable
 reuses valid Voyage vectors; old Qwen projections migrate only once. Ordinary search works with it
 disabled; while enabled it does not stop [background indexing](privacy.md).
@@ -42,7 +44,8 @@ Current v5 semantic pages reuse the exact first-page server-held query vector,
 whose origin expires after at most 24 hours. Do not concatenate restarted pages
 with a previous result set.
 
-Collect the bounded intended ID set before `mark` or `delete`; a
+Collect the bounded intended ID set before `mark` or `delete`; acquire the
+required write lease and check the matching action policy before mutation. A
 paginate -> mutate -> next-page loop can invalidate its own cursor. If enumeration
 becomes stale, restart it without mixing pages, retain completed per-ID work and
 never repeat an irreversible action just because listing restarted.
@@ -61,8 +64,11 @@ English prose. Default mode prints a prose resume hint. `--resume` accepts no
 filters; do not resubmit private filters while that accepted job exists.
 
 `--wait-seconds` bounds only this invocation (default 900, valid 1..86400).
-Jobs are owner-scoped and normally retained for 24 hours. Completion can return a
-normal `next_cursor`; use it for the next filtered page, not with `--resume`.
+Jobs are owner-scoped and normally retained for 24 hours. Keep the original
+mailbox lease context stable while paging or resuming; losing an applicable
+lease or changing the visible set may invalidate the continuation. Completion
+can return a normal `next_cursor`; use it for the next filtered page, not with
+`--resume`.
 
 | Typed state | Action |
 | --- | --- |
@@ -72,7 +78,7 @@ normal `next_cursor`; use it for the next filtered page, not with `--resume`.
 | Legacy `search_cursor_vector_changed` | Discard the compatibility cursor and restart. |
 | `search_job_quota`, `search_work_quota` | Respect concurrent-work/service protection; finish work or wait rather than retry aggressively. These are not subscription search quotas. |
 | `semantic_index_incomplete` | Eligible mail awaits indexing, not an empty or partial answer; use bounded waiting/retries of the same query, or resume its accepted job. |
-| `semantic_disabled` | Use literal search, or ask the human whether `user` should enable account-wide indexing; do not repeatedly retry or turn on YOLO. |
+| `semantic_disabled` | Use literal search, or ask the human whether to enable account-wide indexing. |
 | `semantic_state_changed` | Read `amail semantic status` before deciding on a fresh switch/approval; never blindly replay an uncertain mutation. |
 
 Only an initial cursorless `sync` automatically retries `search_job_stale` once;

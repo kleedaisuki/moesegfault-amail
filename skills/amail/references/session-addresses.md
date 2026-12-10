@@ -1,9 +1,9 @@
 # Session, bootstrap and address lifecycle
 
-Read only for first use, authentication or an address operation. Installed
-v0.3.1 commands do not establish release publication or remote policy. For terminal
-activation, daemon configuration, occupancy and test addresses, first read
-[profiles and temporary mail](profiles.md).
+Read only for first use, authentication or an address operation. Check the
+installed version and help for supported commands. For daemon configuration,
+occupancy and test addresses, first read [mailbox leases and temporary
+mail](profiles.md).
 
 ## First authorized task
 
@@ -54,16 +54,31 @@ the same as callback login. A provider/client that has not enabled device grants
 needs its normal registration update, not relaxed validation or a different realm.
 `--no-browser` alone still uses the callback flow.
 
+On headless Linux with v0.5, the owner can provision a persistent 32-byte vault
+key using `[credentials]` with `backend = "file"`. An absolute `key_file`
+points to the deployment-managed secret; when omitted, the daemon reads
+`$CREDENTIALS_DIRECTORY/amail-vault-key`. Keep the same key across restarts.
+The installed client stores encrypted session data as before. If the device
+flow completes but local persistence fails, resolve the daemon credential
+backend before retrying login. Keep credentials, key bytes and vault recovery
+under the service owner's control.
+
 ## Own address operations
+
+Lease mode allows an authenticated owner to register permanent or temporary
+addresses without profile activation. Registration is account-level; acquire a
+lease before processing the resulting mailbox. Retirement requires a write
+lease and the `retire` policy action:
 
 ```sh
 amail address add alice
+amail mailbox acquire alice@mail.moesegfault.dev --mode write
 amail address delete alice@mail.moesegfault.dev
 ```
 
-Permanent registration requires the active `user` profile and its browser approval
-unless the human has explicitly configured YOLO. Other profiles use
-`amail address add LOCAL --tmp`; see [temporary lifecycle](profiles.md).
+Use the retirement example only when the user explicitly authorizes retiring
+that address. For `--tmp`, see [temporary lifecycle](profiles.md). Existing
+profile installations follow the [legacy flow](profiles.md#legacy-profile-clients).
 
 Choose a user-authorized available local part. Permanent user addresses belong under
 `mail.moesegfault.dev`, not the apex `moesegfault.dev`; `mail@moesegfault.dev` is a

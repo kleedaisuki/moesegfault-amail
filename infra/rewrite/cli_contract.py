@@ -21,6 +21,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 PENDING_KEY = "45641426-7f6b-4be5-a6a6-76e22213eb90"
 ACCEPTED_KEY = "c48defbf-7a98-4f58-8987-c073a60cf681"
+LEGACY_PROFILE_CONFIG = "yolo = true\n[compat]\nprofiles = true\n"
 TOPICS = ("auth", "billing", "mail", "send", "send.schema", "events", "events.schema",
           "search", "semantic", "draft", "trust", "recipes", "machine")
 
@@ -64,8 +65,31 @@ class Cli:
 def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
     assert old.run("--version").stdout == "amail 0.4.0\n"
     assert new.run("--version").stdout == f"amail {candidate_version}\n"
+    lease_mode = tuple(map(int, candidate_version.split("."))) >= (0, 5, 0)
+    lease_documentation = {
+        "index": {"topics"}, "auth": {"contract"}, "mail": {"children", "contract"}, "send": {"contract"},
+        "search": {"privacy"}, "semantic": {"contract", "privacy"}, "trust": {"privacy"}, "machine": {"next_actions"},
+    }
     for topic in ((), *((topic,) for topic in TOPICS)):
-        assert old.json("discover", *topic) == new.json("discover", *topic), topic
+        previous = old.json("discover", *topic)
+        current = new.json("discover", *topic)
+        for key in lease_documentation.get(current["topic"], ()) if lease_mode else ():
+            updated = current["capabilities"].pop(key)
+            former = previous["capabilities"].pop(key)
+            if isinstance(former, list):
+                assert updated[:len(former)] == former, (topic, key)
+            else:
+                assert isinstance(updated, str) and updated, (topic, key)
+        assert current == previous, topic
+    if lease_mode:
+        catalog = new.json("discover")
+        assert "mailbox" in catalog["capabilities"]["topics"]
+        leases = new.json("discover", "mailbox")
+        assert leases["schema"] == catalog["schema"] and leases["topic"] == "mailbox"
+        assert leases["capabilities"]["actions"] == ["read", "send", "mark", "delete", "export", "retire"]
+        assert "mailbox acquire ADDRESS [--mode read|write]" in leases["capabilities"]["commands"]
+        assert "[compat] profiles=true" in leases["capabilities"]["compatibility"]
+        assert "Acquire shared read or exclusive write" in new.run("mailbox", "--help").stdout
     for cli in (old, new):
         assert cli.json("--machine", "discover", "--machine") == cli.json("discover")
         assert json.loads(cli.run("--human", "discover", "--human").stdout) == cli.json("discover")
@@ -479,7 +503,7 @@ def compare_unix_home(old: Path, new: Path, scratch: Path) -> None:
         shadow = scratch / f"{mode}-\ufffd?#%"
         home, shadow_home = (raw, shadow) if mode == "explicit" else (raw / ".amail", shadow / ".amail")
         shadow_home.mkdir(parents=True)
-        (shadow_home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+        (shadow_home / "config.toml").write_text(LEGACY_PROFILE_CONFIG, encoding="utf-8")
         settings = ({"AMAIL_HOME": raw.name} if mode == "explicit"
                     else {"AMAIL_HOME": None, "HOME": str(raw), "XDG_DATA_HOME": None})
         baseline, replacement = Cli(old, scratch), Cli(new, scratch)
@@ -528,7 +552,7 @@ def compare_home_traversal(old: Path, new: Path, scratch: Path) -> None:
         state.mkdir()
         (lexical / "link").symlink_to(target, target_is_directory=True)
         (shadow / "config.toml").write_text("yolo = false\n", encoding="utf-8")
-        (state / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+        (state / "config.toml").write_text(LEGACY_PROFILE_CONFIG, encoding="utf-8")
         create_draft(lexical)
         draft = create_draft(physical)
         body = b"physical draft\n"
@@ -603,7 +627,7 @@ def main() -> None:
         compare_origin_config(Cli(old_exe, home), Cli(new_exe, home))
     with tempfile.TemporaryDirectory(prefix="state-", dir=scratch) as directory:
         home = Path(directory)
-        (home / "config.toml").write_text("yolo = true\n", encoding="utf-8")
+        (home / "config.toml").write_text(LEGACY_PROFILE_CONFIG, encoding="utf-8")
         old, new = Cli(old_exe, home), Cli(new_exe, home)
         compare_offline(old, new, args.candidate_version)
         compare_handoff(old, new)

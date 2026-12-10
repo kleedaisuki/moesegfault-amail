@@ -1,16 +1,16 @@
 # Privacy and protected task files
 
 Read when explaining mail processing, choosing suitable content, or changing
-diagnostics. These are v0.3.1 processing contracts, not a promise that a particular
-service is currently available or sending is enabled.
+diagnostics. These processing contracts describe the CLI and service behavior;
+verify current availability and sending policy separately.
 
 ## Content indexing is separate from diagnostics
 
-Semantic indexing is **off by default**, including for upgraded accounts. Both
-enabling and disabling require the `user` profile and user browser approval unless
-the human explicitly configured YOLO. All account profiles share the setting.
-Do not automate the approval
-or infer it from a mail task. Use `amail semantic status|enable|disable`.
+Semantic indexing is **off by default**, including for upgraded accounts.
+`amail semantic status` is read-only. Enabling or disabling is a separate
+account-wide human decision; the client prompts for browser approval unless
+the human explicitly configured YOLO. Legacy profile clients also require
+`user`. Leave the decision and approval to the human.
 
 After enablement, background indexing sends eligible retained received/sent
 mail only when a usable Voyage embedding is missing. Its subject plus extracted
@@ -52,9 +52,10 @@ new Voyage vector spaces or silently grants consent.
 
 `AMAIL_TELEMETRY=off` stops subsequent diagnostic collection/upload, not semantic
 indexing or server query retention, and does not delete previous local diagnostics.
-`amail config` exposes non-secret resolved settings. Configuration precedence is
-defaults < `AMAIL_HOME/config.toml` < environment; OAuth tokens do not belong in
-that TOML file. Do not change privacy settings merely to make a task work.
+`amail config` exposes non-secret resolved settings. Environment overrides are
+setting-specific; mailbox policy and the credentials backend are set by the
+trusted daemon's TOML. Keep OAuth tokens and vault key bytes outside that file.
+Leave privacy and credential settings under the owner's control.
 
 ## Retention and visibility are not the same
 

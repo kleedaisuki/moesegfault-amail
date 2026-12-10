@@ -6,9 +6,9 @@ description: amail 的安装、登录、地址管理、邮件检索和 ZIP 收�
 
 ## 先认识 amail
 
-amail 是一个面向 AI Agent 的命令行邮件客户端。你在浏览器里完成 moeSegFault 登录，为终端分配 Profile 和邮箱读写占用，再让 Agent 检索邮件、更新状态和发送消息。初始 `user` Profile 默认逐操作弹出网页确认；设备码登录与托管订阅流程由各自的远程网页完成确认，不额外要求本机回环网页。它**没有收件箱网页，也没有 `view` 命令**：邮件内容以 ZIP 消息包交接，默认检索输出则是适合继续处理的紧凑数据。
+amail 是一个面向 AI Agent 的命令行邮件客户端。你在浏览器里完成 moeSegFault 登录，再按邮箱设定可执行的操作。Agent 通过读写租约检索、更新和发送邮件；守护进程自动续租。邮件内容以 ZIP 消息包交接，默认检索输出是适合继续处理的紧凑数据。
 
-**语义检索默认关闭：** 新账号和升级后的账号都不会默认把邮件交给模型处理。只有 `user` Profile 可启用或关闭，默认需在浏览器批准；人类显式设置的 YOLO 沿用。启用后，后台会把全部符合条件的保留邮件及后续新邮件的主题、正文片段经 OpenRouter 发送给 Voyage 4。所选上游不训练，但可能留存输入与输出，不能承诺零留存或关闭后的远端删除。关闭保留旧向量，重新启用会重新索引全部符合条件的邮件。请先阅读[隐私与边界](#隐私与边界)。
+**语义检索默认关闭：** 新账号和升级后的账号都不会默认把邮件交给模型处理。由账号所有者确认启用或关闭。启用后，后台会把全部符合条件的保留邮件及后续新邮件的主题、正文片段经 OpenRouter 发送给 Voyage 4。所选上游不训练，但可能留存输入与输出，不能承诺零留存或关闭后的远端删除。关闭保留旧向量，重新启用会重新索引全部符合条件的邮件。请先阅读[隐私与边界](#隐私与边界)。
 
 | 你负责 | Agent 可以负责 |
 | --- | --- |
@@ -22,7 +22,7 @@ amail 是一个面向 AI Agent 的命令行邮件客户端。你在浏览器里�
 
 ## 订阅与用量
 
-当前版本沿用 Free、Lite、Plus 三档；同一账户的所有 Profile、普通地址与临时地址共享发信和存储资源池，临时地址有独立且更高的数量额度。收信不按封计费，不设置普通邮箱留存邮件条数上限，语义搜索不按次数收费。超额按实际用量结算，必须先由用户在网页授权并设置预算；Agent 不能自行提高预算。临时邮箱仍受六小时的绝对存续上限约束，付费不延长它。
+当前版本沿用 Free、Lite、Plus 三档；同一账户的普通地址与临时地址共享发信和存储资源池，临时地址有独立且更高的数量额度。收信不按封计费，不设置普通邮箱留存邮件条数上限，语义搜索不按次数收费。超额按实际用量结算，必须先由用户在网页授权并设置预算；Agent 不能自行提高预算。临时邮箱仍受六小时的绝对存续上限约束，付费不延长它。
 
 社区固定美元价格：Free $0、Lite $1.50／月、Plus $4.50／月；超额发信 $0.001／收件人、储存 $0.15／GB·月、地址 $0.50／个·月。储存按十进制 GB，储存和地址超额按实际占用时间累计。金额使用整数微美元（USD micros，1 美元 = 1,000,000 微美元），不是实时汇率换算。历史人民币账目保留原币种，与新美元账目分开；旧人民币预算不能授权美元支出，需要重新在网页确认。
 
@@ -44,7 +44,7 @@ CLI 返回短码 `user_code`、核验页面 `verification_uri` 和会话 `sessio
 
 默认发起后立即返回；`--wait-seconds` 仅延长本次等待，不创建新的金融操作。保留首次输出的 `idempotency_key`；创建响应不确定时复用它，等待中断后用 `amail billing session UUID --wait-seconds 300` 续查同一会话。`completed` 表示授权完成，不表示支付已结算。短码过期后不再导航；CLI 与 Agent 都不会替你点击确认或自动提高预算。
 
-**升级边界：** 尚未启用 Profile 的账户保留原有 v0.2.0 协议行为。一旦账户在云端启用 Profile，缺少有效 Profile 会话的请求不能绕过读写占用；请同步升级 CLI 与配套 Skill。版本错误不授权重新发送未知状态邮件。
+**升级边界：** 普通操作直接使用邮箱租约；已有脚本如需保留旧 Profile 流程，可在配置中显式启用兼容模式。新旧客户端共享服务端读写排他规则。保留已有状态与未决发送记录，并使用同版本配套 Skill。
 
 ## 从小入口探索完整工作流
 
@@ -101,7 +101,7 @@ amail events --kind bounced --since 2026-10-03T00:00:00Z --limit 20
 
 ### 双程序安装（推荐）
 
-`amail` 处理命令、参数与输出；`amaild` 保存凭据、Profile 和 SQLite 状态，执行后台任务。正常操作只需调用 `amail`，它会按需启动**同目录**的 `amaild`；不需要手工常驻一个终端。`amail daemon status` 和 `amail daemon stop` 继续有效。需要前台排障时可以直接运行 `amaild`。
+`amail` 处理命令、参数与输出；`amaild` 保存凭据、租约会话和 SQLite 状态，执行后台任务。正常操作只需调用 `amail`，它会按需启动**同目录**的 `amaild`；不需要手工常驻一个终端。`amail daemon status` 和 `amail daemon stop` 继续有效。需要前台排障时可以直接运行 `amaild`。
 
 两个程序必须从**同一个版本包**解压到**同一个目录**，一起安装、升级和回滚。不要从 `PATH` 中拼凑另一个版本的 daemon，也不要只替换其中一个程序。下列安装方式使用新的版本目录，保留原安装和 `AMAIL_HOME`；macOS 同样要求 12 或更新版本。
 
@@ -259,47 +259,41 @@ amail auth logout
 
 `login.moesegfault.dev` 用于人类登录体验；邮件服务的公开地址是 `mail.moesegfault.dev`。普通邮箱形如 `名字@mail.moesegfault.dev`，临时测试邮箱形如 `名字@tmpaddr.moesegfault.dev`，而不是 `名字@moesegfault.dev`。staging 使用独立的临时域名 `tmpaddr-staging.moesegfault.dev`。
 
-## 守护进程与终端 Profile
+## 守护进程、邮箱策略与租约
 
-CLI 是薄客户端：未发现本机守护进程（daemon）时会自动启动一个，由它集中处理网络请求、邮件计算与并发资源。同一终端先后启动的多个 `amail` 进程共享当前 Profile，不需要每条命令重新登录。
+CLI 是薄客户端：未找到本机守护进程（daemon）时会自动启动，由它处理网络请求、邮件计算与并发资源。配置和 SQLite 状态默认位于 `~/.amail`（Windows 为 `%USERPROFILE%\.amail`）；`AMAIL_HOME` 可选择其他私有目录。`amail daemon status` 查询本机进程，`amail daemon stop` 停止它。
 
-默认配置与 SQLite 数据库位于 `~/.amail`，Windows 为 `%USERPROFILE%\.amail`；安装包中的二进制放在其 `bin` 子目录。可用 `AMAIL_HOME` 显式选择另一个应用目录；不同目录不是绕过云端占用的办法。`config.toml` 只需填写要覆盖的设置，例如下面列出的安全默认值：
+### Linux 无桌面部署
+
+在 SSH、容器或后台服务中，管理员可让 amail 使用部署方供应的密钥保护本地凭据库。在 `config.toml` 中填绝对路径；文件内容是 **32 字节原始随机数据**，应当由部署方保管，和 OAuth 令牌一样避免放进配置、日志或版本库：
 
 ```toml
-yolo = false
+[credentials]
+key_file = "/run/secrets/amail-vault-key"
+```
+
+systemd 服务可改用 `[credentials]` 下的 `backend = "file"`，将同名的 `amail-vault-key` 作为 [systemd 凭据](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials)交给守护进程。密钥和 `AMAIL_HOME` 应分别持久化；重启时要提供同一个密钥。随后按[远程登录](#ssh服务器或另一台设备上的登录)走设备码，在重启守护进程后用 `amail auth status` 确认能读取已保存的会话。已有桌面安装默认继续使用其系统凭据库；切换后端时按新后端重新登录，并保留原来的状态和未决发送记录。
+
+### 按邮箱设定允许或禁止
+
+```toml
+[policy]
+default = "forbid"
+
+[policy.mailboxes."build-test@tmpaddr.moesegfault.dev"]
+allow = ["read", "send"]
+forbid = ["delete"]
 
 [daemon]
 max_concurrency = 4
 start_timeout_seconds = 15
 ```
 
-配置文件不是凭据文件，不应填写 OAuth 令牌。`amail daemon status` 查询本机服务；`amail daemon stop` 停止服务，之后需要服务的命令会再次自动启动它。
-
-### 激活、停用与释放
-
-初始 Profile 为 `user`，没有独立密码，但**默认每次受保护操作都必须在网页点选是否授权**。不要让 Agent 替你点击授权，也不要让它自行设置 `yolo = true`。YOLO 表示你显式关闭逐次确认；它不授权额外发信、不提高订阅预算，也不绕过服务端策略。Profile 用于工作流隔离，不是对同一操作系统用户所运行任意代码的安全沙箱。
-
-```sh
-amail profile status
-amail profile create build-test
-amail profile activate build-test
-amail profile list
-```
-
-一个终端同时激活一个 Profile；同一个 Profile 同时只能由一个终端使用。由 `user` 创建的 Profile 在释放后保留，其余 Profile 在释放时自动删除，名称可以重新分配。
-
-| 操作 | 结果 |
-| --- | --- |
-| `amail profile deactivate` | 当前终端不再有活动 Profile，但原 Profile 仍保留占用，可找回 |
-| `amail profile activate build-test` | 在同一终端重新激活保留的 Profile；不能抢占其他终端的会话 |
-| `amail profile release` | 释放当前 Profile 及邮箱占用；临时 Profile 同时删除 |
-| 连续 30 分钟未使用 | 自动释放，不因 daemon 仍运行而无限续期 |
-
-显式停用后不会偷偷切回 `user`；继续工作前请激活你确实需要的 Profile。
+`default = "forbid"` 形成白名单，`default = "allow"`（默认）形成黑名单。规则用完整邮箱地址；同一动作同时出现时，`forbid` 优先，然后查 `allow`，最后使用全局默认值。操作包含 `read`、`send`、`mark`、`delete`、`export`、`retire`。这是**本机守护进程的执行策略**，服务端仍负责账户归属、额度与邮箱租约。让可信的部署方管理配置文件和登录凭据。
 
 ### 邮箱共享读与独占写
 
-每个邮箱要么由多个 Profile 共享读占用，要么由一个 Profile 独占写占用；不能抢占。读占用只允许读取，不允许标记、删除或发信。先释放，再按需要获取另一种模式：
+一个邮箱允许多个持有者同时读取，或者由一个持有者独占写入（写持有者也能读取）。标记、删除和发信需要写租约；读写租约横跨终端和主机。正常流程直接申请邮箱租约，守护进程自动续租；工作完成就释放：
 
 ```sh
 amail mailbox acquire test@tmpaddr.moesegfault.dev --mode read
@@ -307,7 +301,7 @@ amail mailbox release test@tmpaddr.moesegfault.dev
 amail mailbox acquire test@tmpaddr.moesegfault.dev --mode write
 ```
 
-请替换为任务实际持有的地址；staging 使用独立临时域名。默认模式为 `read`。冲突时等待、与占用者协商或选择另一获准邮箱，不能通过新建 Profile、重启 daemon 或另开终端偷取占用。云端会验证会话与读写条件。
+替换为任务实际获准的地址；默认申请 `read`。模式切换先释放再重新申请。租约冲突时等待或与持有者协调；过期后重新申请，服务端在访问时检查当前租约。需要让旧脚本保持原行为时，可在 `config.toml` 添加 `[compat]` 和 `profiles = true`；此兼容模式保留旧 Profile 行为，与新的邮箱限制策略分开使用。
 
 ## 创建你的邮件地址
 
@@ -318,7 +312,7 @@ amail address add klee
 amail address list
 ```
 
-普通 `mail.moesegfault.dev` 地址只能由 `user` 注册，受套餐、保留的旧地址额度与普通域名的技术上限约束。`admin`、`moesegfault` 及登录、邮件等常用服务名称保留给站点，不能注册。地址创建可能经历短暂的启用过程；只有状态为 `active` 时才开始用于收件。
+普通 `mail.moesegfault.dev` 地址由通过认证的账号申请，受套餐、保留的旧地址额度与普通域名的技术上限约束。`admin`、`moesegfault` 及登录、邮件等常用服务名称保留给站点，不能注册。地址创建可能经历短暂的启用过程；只有状态为 `active` 时才开始用于收件。
 
 如果创建请求超时或返回 `503`／`routing_unavailable`，不要立即换一个名字重试：结果可能尚未确定。先用 `amail address list` 核对**同一个地址**；若状态或路由仍不明确，请联系服务运营者核查该地址的路由，再决定是否重试同一个名字。
 
@@ -332,14 +326,14 @@ amail address delete klee@mail.moesegfault.dev
 
 ### 六小时临时测试邮箱
 
-任何活动 Profile 都可以申请临时测试邮箱；它仍遵守同样的读写占用原则：
+通过认证的账号可按套餐申请临时测试邮箱；它遵守同样的读写租约：
 
 ```sh
 amail address add build-test --tmp
 amail address list
 ```
 
-生产地址为 `build-test@tmpaddr.moesegfault.dev`，staging 地址为 `build-test@tmpaddr-staging.moesegfault.dev`。临时邮箱从创建起**最多六小时**；使用、付费和切换 Profile 都不会延长存续时间。释放不通知、不可恢复，过期或释放后查询不再返回它。需要保留的历史必须在邮箱仍有效时下载到自己的受保护目录，不存在释放后的恢复入口。
+生产地址为 `build-test@tmpaddr.moesegfault.dev`，staging 地址为 `build-test@tmpaddr-staging.moesegfault.dev`。临时邮箱从创建起**最多六小时**；续租和付费都不会延长邮箱自身的存续时间。释放不通知、不可恢复，过期或释放后查询不再返回它。需要保留的历史必须在邮箱仍有效时下载到自己的受保护目录，不存在释放后的恢复入口。
 
 ```sh
 amail mailbox export build-test@tmpaddr.moesegfault.dev --output history.zip
@@ -354,7 +348,7 @@ amail mailbox export build-test@tmpaddr.moesegfault.dev --output history.zip
 | 普通邮箱 | 1 | 3 | 5 |
 | 临时邮箱 | 3 | 6 | 10 |
 
-两类地址分别计算数量，但所有 Profile、普通邮箱和临时邮箱共享同一账户的发信与存储资源池。临时邮箱与普通邮箱共享账户的语义检索开关，默认关闭；启用后临时邮件也会参与第三方索引。
+两类地址分别计算数量，但普通邮箱和临时邮箱共享同一账户的发信与存储资源池。临时邮箱与普通邮箱共享账户的语义检索开关，默认关闭；启用后临时邮件也会参与第三方索引。
 
 ## 查找邮件，而不是翻页
 
@@ -372,7 +366,7 @@ amail search --semantic "讨论发布风险的邮件"
 
 `--meta` 原有四个键为 `message_id`（原始邮件 ID）、`in_reply_to`（回复关系）、`content_type`（内容类型）和 `attachment_name`（附件名称）。v0.2.0 还支持 `rfc_message_id`（已验证 RFC 标识）、`provider_id`（供应商标识）、`reply_to`（建议回复地址）和 `references`（关联链中的单个标识）。可以用多个 `--meta KEY=VALUE` 分别指定不同键，并与其他条件一起筛选；同一个键在一次命令里写两遍会报错，而不会悄悄覆盖前一个条件。
 
-多个条件一起使用时表示“同时满足”。时间区间的起点包含在内，终点不包含；`--regex` 对文本条件启用正则匹配，`--case-sensitive` 启用区分大小写。语义检索默认关闭。使用 `amail semantic status` 查看账户状态；只有 `user` 可执行 `amail semantic enable` 或 `amail semantic disable`，默认弹出网页确认，已显式配置 YOLO 时沿用该授权方式。开关影响账户内全部 Profile。启用后才在后台为全部符合条件的保留邮件及新邮件建立索引；使用 `--semantic` 时，检索词也会经 OpenRouter 发送给 Voyage 4。若第一页还有后续结果，服务端会在仅限本账号读取的检索任务中保留该检索词、其查询向量和游标签名密钥，最长 24 小时；后续页面复用同一向量，不会再次把检索词发送给模型。游标过期或邮箱变更时需从第一页重新检索，不能拼接新旧结果。普通条件检索不把检索词发送给模型，关闭语义检索时仍可使用；已启用时，不使用 `--semantic` 本身不会停止后台邮件索引。默认输出是紧凑的 JSON Lines，适合管道捕获和 Agent 进一步筛选；它不是为屏幕阅读设计的邮件视图。
+多个条件一起使用时表示“同时满足”。时间区间的起点包含在内，终点不包含；`--regex` 对文本条件启用正则匹配，`--case-sensitive` 启用区分大小写。语义检索默认关闭。使用 `amail semantic status` 查看账户状态；账号所有者可通过 `amail semantic enable` 或 `amail semantic disable` 确认变更。开关影响账号内所有邮箱。启用后才在后台为全部符合条件的保留邮件及新邮件建立索引；使用 `--semantic` 时，检索词也会经 OpenRouter 发送给 Voyage 4。若第一页还有后续结果，服务端会在仅限本账号读取的检索任务中保留该检索词、其查询向量和游标签名密钥，最长 24 小时；后续页面复用同一向量，不会再次把检索词发送给模型。游标过期或邮箱变更时需从第一页重新检索，不能拼接新旧结果。普通条件检索不把检索词发送给模型，关闭语义检索时仍可使用；已启用时，不使用 `--semantic` 本身不会停止后台邮件索引。默认输出是紧凑的 JSON Lines，适合管道捕获和 Agent 进一步筛选；它不是为屏幕阅读设计的邮件视图。
 
 范围很广的精确检索可能需要较长时间。amail 会自动等待，**结果完整前不会在标准输出写入部分结果**；若中断或超时，终端错误提示会给出任务 ID，可在 24 小时内续作：
 
@@ -471,7 +465,7 @@ amail --human search --title "release"
 
 ## 隐私与边界
 
-语义检索与诊断遥测是独立的数据流。v0.4.0 默认关闭语义检索，升级也不会替用户保留旧版的自动处理授权。只有 `user` Profile 可启用或关闭；默认都需要人类网页批准，显式配置的 YOLO 可跳过普通操作确认。此开关影响账户内所有 Profile，Agent 不应自行修改 YOLO。
+语义检索与诊断遥测是独立的数据流。语义检索默认关闭，由账号所有者确认变更。此开关影响账号内所有邮箱，与本机邮箱策略分开管理。
 
 启用后，后台将全部符合条件的保留邮件及后续新邮件的主题与正文提取文本拼接，取开头**最多 12,000 个 UTF-8 字节**经 OpenRouter 交给 Voyage 4，生成邮件嵌入向量（embeddings）。原始 ZIP 和附件文件不作为这次请求的输入；使用 `--semantic` 时，检索词也会发送给该服务。若该语义检索有后续页面，服务端会把检索词和第一页查询向量保存在本账号专属任务中，最长 **24 小时**；后续页面复用向量，不再请求服务商。没有后续页面的快速检索不为游标保留这一副本。
 
