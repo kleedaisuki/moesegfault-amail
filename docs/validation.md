@@ -730,6 +730,32 @@ and the standalone upgrade both retained the old Profile. These tests used
 the original archives, not rebuilt binaries. Both site release states
 rendered and passed the download contract locally; no site was deployed.
 
+## v0.5.0 mailbox leases — production upgrade
+
+[PR #126](https://github.com/kleedaisuki/moesegfault-amail/pull/126) merged at
+`49a559fb5ae6d00244f96a234357268f0daed7f4`. The production promotion reused
+Worker artifact `16401459139` from the
+[admitted staging run](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48539795949).
+The [read-only production inspection](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48543743962)
+matched all five v0.4.1 pins. The [protected apply](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48544081916)
+matched that observation again, then applied the single 0021 tail in place.
+It verified the exact schema and history before activating API version
+`87f78138-d14e-496b-b225-2c01bbebfd8c` and maintenance version
+`2f851afc-5844-421f-94ae-943d09c6f31a`. Ingress, events, and trace-sink kept
+their existing versions and deployment pins. All five serving modules matched
+the staged bundle after activation.
+
+- [Production journal 16406005261](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48544081916/artifacts/16406005261),
+  SHA-256 `3c99b53e3d1a2aaa1433058d8ba24373569cb62fd70a6d08950dd39cedcdc3ed`.
+- [Production receipt 16405645915](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48544081916/artifacts/16405645915),
+  SHA-256 `dc4f29d50755f5578c643eb8c6b2da874ff50bcff2a12279b28392eb78afe6b6`.
+  Its bytes are checked in at
+  [`infra/release/typescript-production-receipt-v0.5.0.json`](../infra/release/typescript-production-receipt-v0.5.0.json).
+- The protected job and an independent public check both observed `200` health,
+  `426` for obsolete protocol, and `401` for anonymous resource access. The
+  [adopted outbound contact health refresh](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48543298916)
+  recorded healthy readback under the existing production policy.
+
 ## v0.4.1 Native AOT — published
 
 [v0.4.1](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.4.1)

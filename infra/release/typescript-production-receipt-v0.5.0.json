@@ -1,0 +1,37 @@
+{
+  "realm": "production",
+  "schema": "amail-typescript-production/v1",
+  "source_sha": "2496ff865c9d8cd6ba9101ae83a8156af363a719",
+  "workers": {
+    "api": {
+      "deployment_id": "bf96a9a6-77dd-485a-ac55-cbd8922cc7ba",
+      "module_sha256": "46f1b115fc80699ed1321de25b208663e099929ce75c335468264468cb3652c2",
+      "script": "amail-mail",
+      "version_id": "87f78138-d14e-496b-b225-2c01bbebfd8c"
+    },
+    "events": {
+      "deployment_id": "09892d7e-0625-446e-978c-da9034bea6d0",
+      "module_sha256": "64d3ee4e393ad64b706e9996407f935c4d73ae0cb64a0ac36a626d7be20e12dc",
+      "script": "amail-events",
+      "version_id": "744b4ae7-29fc-4e7e-bf57-c11cca4c283b"
+    },
+    "ingress": {
+      "deployment_id": "9d2dbca0-1fd4-4e2f-96c4-976bcbf9d8bc",
+      "module_sha256": "bb456461e1709359329487c5e7089c607037ae2c01571b81c69d605b3cd1867e",
+      "script": "amail-inbound",
+      "version_id": "dd14b295-bb8b-4264-8d1b-b6059998d21e"
+    },
+    "maintenance": {
+      "deployment_id": "a3ef81c1-9ea3-45cf-813a-71e1994c3e30",
+      "module_sha256": "37599cf1608194df9b6451ac0a123865a22cfdc03206a5433e6957ce33f41c45",
+      "script": "amail-mail-maintenance",
+      "version_id": "2f851afc-5844-421f-94ae-943d09c6f31a"
+    },
+    "trace-sink": {
+      "deployment_id": "44a0eaa4-4980-49bd-b23d-8e65ce582741",
+      "module_sha256": "8ba7f32a1f5a6f534d3580d6abb5c5202d97220ecf0453070785d09cd89ce124",
+      "script": "amail-trace-sink",
+      "version_id": "cf91071f-f0d4-4915-b643-7ad80bb5c665"
+    }
+  }
+}
