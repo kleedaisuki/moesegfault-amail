@@ -17,7 +17,7 @@ internal static class MailCommands
 
         var selected = LeaseSelection(ctx);
         return new(ctx.Config.ApiBase, ctx.Auth.AccessTokenAsync, observe: ctx.Telemetry.Observe,
-            leaseSession: ct => ctx.RequireLeases().RequestAsync(selected, ct));
+            leaseSession: ct => ctx.RequireLeases().RequestAsync(selected, ctx.Policy.ReadFilter, ct));
     }
 
     internal static Func<string, bool> LeaseSelection(CommandContext ctx)
@@ -31,7 +31,7 @@ internal static class MailCommands
             _ => null,
         };
         var address = target is null ? null : MailboxPolicy.CanonicalMailbox(target);
-        var policy = ctx.Config.Policy;
+        var policy = ctx.Policy;
         return (line.Name, line.Action) switch
         {
             ("read", _) => Select(MailboxAction.Read, MailboxAction.Export),
@@ -55,7 +55,7 @@ internal static class MailCommands
         var address = MailboxPolicy.CanonicalMailbox(ctx.Line.Positionals[0]);
         var leases = ctx.RequireLeases();
         var ct = ctx.Cancellation;
-        var policy = ctx.Config.Policy;
+        var policy = ctx.Policy;
         switch (ctx.Line.Action)
         {
             case "acquire":
@@ -158,7 +158,7 @@ internal static class MailCommands
                 break;
             case "delete":
                 if (!ctx.Config.LegacyProfiles)
-                    ctx.Config.Policy.Require(line.Positionals[0], MailboxAction.Retire);
+                    ctx.Policy.Require(line.Positionals[0], MailboxAction.Retire);
                 ctx.Output.Emit(await api.DeleteAddressAsync(line.Positionals[0], ct));
                 break;
             default:
@@ -169,8 +169,8 @@ internal static class MailCommands
     private static async Task SendAsync(CommandContext ctx, MailApi api)
     {
         var draft = ctx.PreparedDraft ?? Prepare(ctx.Resolve(ctx.Line.Positionals[0]));
-        if (!ctx.Config.LegacyProfiles)
-            ctx.Config.Policy.Require(draft.Sender, MailboxAction.Send);
+        if (!ctx.Config.LegacyProfiles && !ctx.BypassPolicy)
+            ctx.Policy.RequireSend(draft.Sender, draft.Recipients, draft.Bytes.LongLength);
         var hash = Convert.ToHexStringLower(SHA256.HashData(draft.Bytes));
         var state = new SendState(ctx.Config.StateHome, ctx.AccountScope, ctx.Active?.Id, ctx.Active?.Name);
         var key = ctx.Line.Option("idempotency-key");
@@ -180,6 +180,16 @@ internal static class MailCommands
             throw Invalid("idempotency key must be a UUID");
 
         ctx.Output.Event("send_intent", new JsonObject { ["idempotency_key"] = key, ["next_action"] = "query_send_status" });
+        if (!ctx.Config.LegacyProfiles && ctx.AccountScope is { } account)
+        {
+            var configured = ctx.Config.Policy;
+            long? global = configured.GlobalLimits.MaxDailyDeliveries;
+            long? mailbox = configured.LimitsFor(draft.Sender).MaxDailyDeliveries;
+            if (global is not null || mailbox is not null)
+                MailboxBudget.Reserve(ctx.Config.StateHome, account, draft.Sender, key, hash, draft.Recipients,
+                    global, mailbox, ctx.BypassPolicy);
+        }
+
         var result = await api.SendAsync(draft.Bytes, key, ctx.Cancellation);
         try
         {
@@ -223,7 +233,7 @@ internal static class MailCommands
         if (MailJson.String(state, "policy_id") != SemanticPolicy)
             throw new CommandFailure("semantic_policy_changed", "upgrade_client",
                 "the semantic processing policy is not recognized; upgrade the client before changing consent");
-        if (!ctx.Config.Yolo)
+        if (ctx.Config.LegacyProfiles && !ctx.BypassPolicy)
             await BrowserApproval.AuthorizeAsync("semantic.change", Consent(enabled, generation), ct, ctx.Output.Stderr.WriteLine);
         ctx.Output.Emit(await api.SetSemanticAsync(enabled, generation, SemanticPolicy, ct));
     }
@@ -241,7 +251,7 @@ internal static class MailCommands
         var line = ctx.Line;
         var ct = ctx.Cancellation;
         if (!ctx.Config.LegacyProfiles && line.Option("mailbox") is { } mailbox)
-            ctx.Config.Policy.Require(mailbox, MailboxAction.Read);
+            ctx.Policy.Require(mailbox, MailboxAction.Read);
         var wait = line.Option("wait-seconds") is { } value
             ? ulong.Parse(value, System.Globalization.CultureInfo.InvariantCulture) : 900;
         if (wait is < 1 or > 86_400)

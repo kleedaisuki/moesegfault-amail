@@ -22,6 +22,8 @@ internal sealed record CommandContext(
     CancellationToken Cancellation,
     OutboundDraft? PreparedDraft)
 {
+    internal bool BypassPolicy => Config.Yolo || Line.Has("yolo");
+    internal MailboxPolicy Policy => BypassPolicy ? MailboxPolicy.Permissive : Config.Policy;
     internal ProfileSession Session => LegacySession ?? throw new InvalidOperationException("legacy profile mode is disabled");
     internal ProfileStore Profiles => ProfileStorage ?? throw new InvalidOperationException("legacy profile mode is disabled");
 
@@ -83,6 +85,11 @@ internal static class App
             if (parsed.Name == "discover")
             {
                 HelpText.Discover(output, parsed.Positionals.FirstOrDefault());
+                return 0;
+            }
+            if (parsed.Name == "config" && parsed.Action is not null)
+            {
+                InspectConfig(parsed, output);
                 return 0;
             }
 #if AMAIL_CLIENT
@@ -148,6 +155,50 @@ internal static class App
         }
     }
 
+    private static void InspectConfig(CommandLine line, CommandOutput output)
+    {
+        string path = RuntimeConfig.ConfigPath();
+        if (line.Action == "path")
+        {
+            output.Emit(new JsonObject { ["path"] = CommandOutput.PathValue(path) });
+            return;
+        }
+
+        var cfg = RuntimeConfig.Load(line.Machine, inspect: true);
+        bool bypass = cfg.Yolo || line.Has("yolo");
+        if (line.Action == "check")
+        {
+            CheckPolicyMode(cfg, bypass);
+            output.Emit(new JsonObject
+            {
+                ["valid"] = true, ["path"] = CommandOutput.PathValue(path), ["bypass"] = bypass,
+            });
+            return;
+        }
+
+        var report = Configuration(cfg, Environment.GetEnvironmentVariable("AMAIL_TELEMETRY") != "off");
+        report["path"] = CommandOutput.PathValue(path);
+        report["bypass"] = bypass;
+        report["policy"] = cfg.Policy.ToJson();
+        report["legacy_profiles"] = cfg.LegacyProfiles;
+        report["credential_backend"] = cfg.UseSystemCredentials || cfg.CredentialKeyFile is not null ? "file" : "platform";
+        output.Emit(report);
+    }
+
+    private static void CheckPolicyMode(RuntimeConfig config, bool bypass)
+    {
+        if (config.LegacyProfiles && config.Policy.HasRestrictions && !bypass)
+            throw new CommandFailure("policy_requires_leases", "check_config",
+                "mailbox policy requires the lease protocol; set compat.profiles=false");
+    }
+
+    private static JsonObject Configuration(RuntimeConfig config, bool telemetry)
+    {
+        var value = (JsonObject)JsonSerializer.SerializeToNode(config, DaemonJson.Default.RuntimeConfig)!;
+        value["telemetry_enabled"] = telemetry;
+        return value;
+    }
+
     private static ProfileStore OpenProfiles(RuntimeConfig config) =>
         new(config.StateHome, config.ApiBase, config.Issuer, config.ClientId, null);
 
@@ -191,6 +242,9 @@ internal static class App
         CancellationToken disconnected)
     {
         var config = request.Config;
+        bool bypass = config.Yolo || line.Has("yolo");
+        if (line.Name != "config")
+            CheckPolicyMode(config, bypass);
         string terminal = request.Terminal;
         string cwd = request.Cwd;
         var draft = line.Name == "send" ? MailCommands.Prepare(Resolve(cwd, line.Positionals[0])) : null;
@@ -267,12 +321,12 @@ internal static class App
         bool hosted = line.Name == "billing" || IsLogin(line) && line.Has("device-code");
         if (active is null && (line.Name, line.Action) != ("profile", "activate") && !profiles.TerminalInitialized(terminal))
         {
-            if (!config.Yolo && !hosted)
+            if (!config.Yolo && !line.Has("yolo") && !hosted)
                 await BrowserApproval.AuthorizeAsync("profile.activate",
                     "Activate the initial user profile; " + ApprovalSummary(line, cwd, draft), rawError: output.RawError);
             active = profiles.Activate(terminal, "user");
         }
-        else if (!config.Yolo && !SemanticMutation(line) && !hosted)
+        else if (!config.Yolo && !line.Has("yolo") && !SemanticMutation(line) && !hosted)
         {
             bool requestedUser = line.Name == "profile" && line.Action is ("activate" or "release")
                 && line.Positionals.FirstOrDefault() == "user";
@@ -321,9 +375,7 @@ internal static class App
         switch (line.Name, line.Action)
         {
             case ("config", _):
-                var cfg = (JsonObject)JsonSerializer.SerializeToNode(ctx.Config, DaemonJson.Default.RuntimeConfig)!;
-                cfg["telemetry_enabled"] = enabled;
-                output.Emit(cfg);
+                output.Emit(Configuration(ctx.Config, enabled));
                 return;
             case ("send-receipts", _):
                 output.EmitItems(SendHistory(ctx).Receipts(line.Number("limit", 20)), "receipts");

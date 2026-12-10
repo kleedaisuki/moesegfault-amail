@@ -233,6 +233,8 @@ internal sealed class MailApi(
         {
             request.Headers.Add("x-amail-lease-session", held.Session);
             request.Headers.TryAddWithoutValidation("x-amail-lease-holds", held.Holds);
+            if (held.InboundPolicy is { } policy)
+                request.Headers.TryAddWithoutValidation("x-amail-inbound-policy", policy);
         }
         if (key is not null)
             request.Headers.Add("Idempotency-Key", key);

@@ -36,25 +36,28 @@ internal sealed record RuntimeConfig(
     internal bool UseSystemCredentials { get; init; }
 
 
-    internal static RuntimeConfig Load(bool machine = false)
+    private static (string Home, string? UserHome) ResolveHome()
     {
         string? explicitHome = Platform.GetPathEnvironment("AMAIL_HOME");
-        string? homeDirectory = explicitHome is null ? UserHome() : null;
-        string home = explicitHome ?? Path.Combine(homeDirectory!, ".amail");
+        string? userHome = explicitHome is null ? UserHome() : null;
+        string home = explicitHome ?? Path.Combine(userHome!, ".amail");
         if (!Path.IsPathFullyQualified(home))
             home = Path.Combine(Platform.WorkingDirectory(), home);
-        string stateHome = UnixPath.ResolveStateHome(home);
-        Platform.CreatePrivateDirectory(stateHome);
-        if (homeDirectory is not null && LegacyDirectory(homeDirectory) is { } legacy && legacy != home
-            && UnixPath.ResolveExistingDirectory(legacy) is { } source)
-        {
-#if AMAIL_CLIENT
-            PrepareMigration(source, stateHome, machine);
-#else
-            MigrateLegacy(source, stateHome);
-#endif
-        }
-        UnixPath.CreateDirectory(Path.Combine(stateHome, "bin"));
+        return (home, userHome);
+    }
+
+    internal static string ConfigPath()
+    {
+        var (home, _) = ResolveHome();
+        return Path.Combine(UnixPath.ResolveExistingDirectory(home) ?? home, "config.toml");
+    }
+
+    internal static RuntimeConfig Load(bool machine = false, bool inspect = false)
+    {
+        var (home, homeDirectory) = ResolveHome();
+        string stateHome = inspect ? UnixPath.ResolveExistingDirectory(home) ?? home : UnixPath.ResolveStateHome(home);
+        if (!inspect)
+            InitializeHome(home, stateHome, homeDirectory, machine);
 
         string path = Path.Combine(stateHome, "config.toml");
         TomlTable options = [];
@@ -70,8 +73,6 @@ internal sealed record RuntimeConfig(
             policy = MailboxPolicy.Parse(file);
             var compat = Value<TomlTable>(file, "compat", []);
             legacyProfiles = Value(compat, "profiles", false);
-            if (legacyProfiles && policy.HasRestrictions)
-                throw new InvalidDataException("mailbox policy requires the lease protocol; set compat.profiles=false");
             (keyFile, useSystemCredentials) = CredentialOptions(Value<TomlTable>(file, "credentials", []));
             options = Value(file, "daemon", options);
             yolo = Value(file, "yolo", yolo);
@@ -101,6 +102,21 @@ internal sealed record RuntimeConfig(
             CredentialKeyFile = keyFile,
             UseSystemCredentials = useSystemCredentials,
         };
+    }
+
+    private static void InitializeHome(string home, string stateHome, string? homeDirectory, bool machine)
+    {
+        Platform.CreatePrivateDirectory(stateHome);
+        if (homeDirectory is not null && LegacyDirectory(homeDirectory) is { } legacy && legacy != home
+            && UnixPath.ResolveExistingDirectory(legacy) is { } source)
+        {
+#if AMAIL_CLIENT
+            PrepareMigration(source, stateHome, machine);
+#else
+            MigrateLegacy(source, stateHome);
+#endif
+        }
+        UnixPath.CreateDirectory(Path.Combine(stateHome, "bin"));
     }
 
     private static (string? KeyFile, bool UseSystemCredentials) CredentialOptions(TomlTable options)

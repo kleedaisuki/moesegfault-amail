@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 
 namespace Amail;
 
-internal readonly record struct LeaseRequest(string Session, string Mailboxes, string Holds);
+internal readonly record struct LeaseRequest(string Session, string Holds, string? InboundPolicy);
 
 internal sealed class LeaseSession(
     RuntimeConfig config, string accountScope, string terminal,
@@ -35,11 +35,13 @@ internal sealed class LeaseSession(
         internal readonly SemaphoreSlim Gate = new(1, 1);
         internal readonly Dictionary<string, MailboxLease> Mailboxes = new(StringComparer.OrdinalIgnoreCase);
         internal string? Token;
+        internal bool SupportsInboundPolicy;
         internal long ExpiresAt;
         internal long LastUsed = Now();
     }
 
-    internal async Task<LeaseRequest> RequestAsync(Func<string, bool> allowed, CancellationToken ct = default)
+    internal async Task<LeaseRequest> RequestAsync(Func<string, bool> allowed,
+        Func<string, MailboxParticipantFilter?> readFilter, CancellationToken ct = default)
     {
         var holder = GetHolder();
         await holder.Gate.WaitAsync(ct).ConfigureAwait(false);
@@ -48,10 +50,26 @@ internal sealed class LeaseSession(
             string token = await SessionAsync(holder, ct).ConfigureAwait(false);
             await RenewDueAsync(holder, allowed, ct).ConfigureAwait(false);
             var holds = new JsonObject();
+            JsonObject? inbound = null;
             foreach (var lease in holder.Mailboxes.Values.OrderBy(lease => lease.Address, StringComparer.Ordinal))
-                if (allowed(lease.Address))
-                    holds.Add(lease.Address, lease.Token);
-            return new(token, string.Join(',', holds.Select(pair => pair.Key)), holds.ToJsonString());
+            {
+                if (!allowed(lease.Address))
+                    continue;
+
+                holds.Add(lease.Address, lease.Token);
+                if (readFilter(lease.Address) is not { Restricts: true } filter)
+                    continue;
+
+                if (!holder.SupportsInboundPolicy)
+                    throw new CommandFailure("inbound_policy_unavailable", "upgrade_server",
+                        "the mail service must support sender-scoped mailbox policy");
+                (inbound ??= new()).Add(lease.Address, new JsonObject
+                {
+                    ["default"] = filter.DefaultAllow ? "allow" : "forbid",
+                    ["from"] = new JsonArray(filter.Exceptions.Select(address => (JsonNode?)JsonValue.Create(address)).ToArray()),
+                });
+            }
+            return new(token, holds.ToJsonString(), inbound?.ToJsonString());
         }
         finally { holder.Gate.Release(); }
     }
@@ -245,6 +263,7 @@ internal sealed class LeaseSession(
         if (holder.Token != token)
             holder.Mailboxes.Clear();
         holder.Token = token;
+        holder.SupportsInboundPolicy = MailJson.Signed(reply, "inbound_policy") is 1;
         holder.ExpiresAt = expiresAt;
         return token;
     }
