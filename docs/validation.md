@@ -730,7 +730,7 @@ and the standalone upgrade both retained the old Profile. These tests used
 the original archives, not rebuilt binaries. Both site release states
 rendered and passed the download contract locally; no site was deployed.
 
-## v0.5.0 mailbox leases — production upgrade
+## v0.5.0 mailbox leases — published
 
 [PR #126](https://github.com/kleedaisuki/moesegfault-amail/pull/126) merged at
 `49a559fb5ae6d00244f96a234357268f0daed7f4`. The production promotion reused
@@ -755,6 +755,29 @@ the staged bundle after activation.
   `426` for obsolete protocol, and `401` for anonymous resource access. The
   [adopted outbound contact health refresh](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48543298916)
   recorded healthy readback under the existing production policy.
+
+[v0.5.0](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.5.0)
+was published at 2026-12-10 20:29:51 Asia/Singapore from tag source
+`6cb7df705a5b872e7081d802c8ef58006f536005`. The [tagged release run](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48544892182)
+built and exercised packages for five platforms in both layouts, passed the
+live production Worker and outbound-release gates, and published the assets
+and site. The exact [Linux x64 headless receipt 16405986324](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48544892182/artifacts/16405986324)
+has seven scenarios per layout. The [Windows standalone 16403939449](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48544892182/artifacts/16403939449)
+and [Windows split 16405218714](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48544892182/artifacts/16405218714)
+receipts record real staging Identity and Billing navigation with session cleanup.
+The public Linux executables and Windows executables (including split `amaild.exe`)
+match those original witness hashes.
+
+An independent download verified all eleven archives against the
+[assembled bundle](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48544892182/artifacts/16405722093).
+The published `SHA256SUMS` hash is
+`272f93df3f168fe576b052648b6a05f58756c0f411ca3a8050f0c3f60988d411`.
+Both public Linux x64 CLI layouts listed the same eleven offline Skill topics;
+their overview and mailbox Markdown matched the separate Agent Skill ZIP
+byte-for-byte. The public home, manual, and changelog returned the published
+state at the exact tagged revision. The independent
+[four-width production browser run](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48546476583)
+also passed against that revision.
 
 ## v0.4.1 Native AOT — published
 
