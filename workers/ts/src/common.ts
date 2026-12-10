@@ -27,12 +27,14 @@ export interface Env {
 }
 
 export interface Session {
+  kind?: "profile" | "lease";
   profile_id: string;
   name: string;
   session_token: string;
   is_user: boolean;
   expires_at: number;
   lease_tokens: Record<string, string>;
+  lease_generations?: Record<string, string>;
 }
 
 export interface Principal {

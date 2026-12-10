@@ -3,7 +3,7 @@ import {MAX_ZIP, parseDraft, type Draft} from "./archive";
 import {AppError, validUuid, type Env, type MailDatabase, type Principal, type Trace} from "./common";
 import {sendingPolicy, storedRejection} from "./feedback";
 import {envelope, sendProvider, sha256, validateDraft} from "./mail-format";
-import {addressFilter, authorizedAddress, sendScope} from "./profiles";
+import {addressFilter, authorizedAddress, sendScopes} from "./profiles";
 import {GLOBAL_OUTBOUND_RECIPIENTS_PER_DAY, releaseSend, reserveSend, SENDS_PER_MINUTE} from "./resource";
 import {reserveStorage, reserveWindowQuota} from "./send-storage";
 import {trackReservation} from "./tmpaddr";
@@ -76,11 +76,11 @@ async function adoptLegacy(db: MailDatabase, user: Principal, input: SendInput, 
 }
 
 async function getAttempt(db: MailDatabase, user: Principal, input: SendInput, requestId: string): Promise<Attempt | Response> {
-  const scope = await sendScope(user);
+  const [scope, previousScope] = await sendScopes(db, user);
   const row = await db.prepare(`SELECT payload_hash,message_id,state,quota_reserved,rejection_code,created_at,mailbox_address
     FROM send_requests WHERE owner_iss=?1 AND owner_sub=?2 AND idem_key=?3
-      AND (profile_scope=?4 OR (profile_scope='' AND ?5=1)) AND content_purged_at IS NULL`)
-    .bind(user.iss, user.sub, input.marker, scope, Number(user.profile?.is_user === true)).first<SendRow>();
+      AND profile_scope IN (?4,?5) AND content_purged_at IS NULL`)
+    .bind(user.iss, user.sub, input.marker, scope, previousScope).first<SendRow>();
   if (row) {
     if (row.payload_hash !== input.hash) throw AppError.conflict("idempotency_payload_mismatch");
     if (row.state === "sent" || row.state === "accepted") return accepted(row.message_id, requestId);

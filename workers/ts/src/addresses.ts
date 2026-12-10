@@ -1,6 +1,6 @@
 import { AppError, asObject, iso, jsonBody, problem, type Env, type MailDatabase, type Principal, type Trace } from "./common";
 import { asciiLowerCase, canonicalLocalPart, validRoutingAddress } from "./address-format";
-import { addressFilter, authorizedAddress, claimLease, reserveCreatedStatement, sessionFilter } from "./profiles";
+import { addressFilter, authorizedAddress, claimLease, ownerSession, reserveCreatedStatement, sessionFilter } from "./profiles";
 import { accountAddressLimits, ensureAccount, resourceStatus } from "./resource";
 import {
   type CompleteRuleInventory, createRule, deleteOwnedRule, ingressWorker, RoutingBudget, RoutingFailure, ruleInventory, rulesForAddress,
@@ -94,7 +94,7 @@ async function addAddressImpl(request: Request, env: Env, user: Principal, reque
   if (!part) throw AppError.conflict("reserved_or_invalid_name");
   const registration = addressRegistration(typeof input.kind === "string" ? input.kind : "mail");
   if (registration.kind === "tmpaddr" && !user.profile) throw new AppError(403, "profile_session_required");
-  if (registration.kind === "mail" && user.profile && !user.profile.is_user) throw new AppError(403, "user_profile_required");
+  if (registration.kind === "mail" && user.profile && !ownerSession(user)) throw new AppError(403, "user_profile_required");
   const address = `${part}@${addressDomain(env, registration.kind)}`;
   const db = env.MAIL_DB;
 
@@ -119,7 +119,7 @@ async function addAddressImpl(request: Request, env: Env, user: Principal, reque
       throw AppError.conflict("address_unavailable");
     }
     if (existing.state === "active") {
-      if (user.profile) await claimLease(db, user, user.profile, address, "write");
+      if (user.profile && user.profile.kind !== "lease") await claimLease(db, user, user.profile, address, "write");
       diagnostic.enter("response_encode");
       return Response.json({ address, state: "active", created_at: iso(existing.created_at), request_id: requestId });
     }
@@ -145,7 +145,7 @@ async function addAddressImpl(request: Request, env: Env, user: Principal, reque
   const { id, duplicates } = await provisionRoute(env, db, user, address, requestId, trace, diagnostic);
   const row = await activateAddress(db, user, address, id, duplicates, diagnostic);
   diagnostic.enter("response_encode");
-  if (user.profile) await claimLease(db, user, user.profile, address, "write");
+  if (user.profile && user.profile.kind !== "lease") await claimLease(db, user, user.profile, address, "write");
   return Response.json({ address, state: row.state, created_at: iso(row.created_at), request_id: requestId }, { status: 201 });
 }
 
@@ -162,7 +162,7 @@ async function allocateAddress(db: MailDatabase, user: Principal, address: strin
   const allocation = db.prepare(`WITH slots(slot) AS (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) INSERT INTO addresses(address,local_part,owner_iss,owner_sub,slot,cf_rule_id,state,created_at,kind,generation,expires_at) SELECT ?1,?2,?3,?4,slots.slot,NULL,'pending',?5,?6,?7,?8 FROM slots WHERE ${sessionFilter(user)} AND NOT EXISTS (SELECT 1 FROM addresses a WHERE a.owner_iss=?3 AND a.owner_sub=?4 AND a.slot=slots.slot AND a.kind=?6 AND a.state!='retired') ORDER BY slots.slot LIMIT 1`)
     .bind(address, part, user.iss, user.sub, createdAt, registration.kind, registration.generation, registration.expires_at);
   const statements = [allocation];
-  if (user.profile) {
+  if (user.profile && user.profile.kind !== "lease") {
     statements.push(reserveCreatedStatement(db, user, user.profile, address, registration.generation, createdAt));
   }
   try {

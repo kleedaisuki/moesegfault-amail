@@ -1,5 +1,5 @@
 import { AppError, type Env, type MailDatabase, type Principal } from "./common";
-import { profileScope } from "./profiles";
+import { narrowLeases, profileScope } from "./profiles";
 import { decodeInput, expensive, queryHash, rank, readCursor, scanBatch, summaries, uuid, validateSearch, type SearchInput, type SearchState } from "./search";
 import { embed, requireEnabled } from "./semantic";
 import { cursorMac, decodeVector, encodeBase64Url, packCursor, parseSearch, QUERY_INPUT_VERSION, sameVector, stringifySearch, totalRank, utf8Length, vectorCommitment, type SearchCursor } from "./vector";
@@ -20,6 +20,9 @@ interface Job {
   lease_started_at: number | null;
   expires_at: number;
   current_generation: number;
+  profile_scope: string;
+  lease_mailboxes: string | null;
+  principal: Principal;
 }
 
 const stale = (): AppError => AppError.conflict("search_job_stale");
@@ -93,12 +96,20 @@ function readState(job: Job): SearchState {
 }
 
 async function load(database: MailDatabase, user: Principal, id: string): Promise<Job> {
+  const lease = user.profile?.kind === "lease";
   const row = await database.prepare(`SELECT id,request_json,state_json,state,version,lease_started_at,expires_at,
+    profile_scope,lease_mailboxes,
     COALESCE((SELECT generation FROM search_generations WHERE owner_iss=search_jobs.owner_iss AND owner_sub=search_jobs.owner_sub),0) AS current_generation
-    FROM search_jobs WHERE id=?1 AND owner_iss=?2 AND owner_sub=?3 AND profile_scope=?4`)
-    .bind(id, user.iss, user.sub, await profileScope(user)).first<Job>();
+    FROM search_jobs WHERE id=?1 AND owner_iss=?2 AND owner_sub=?3
+      AND ((?5=0 AND lease_mailboxes IS NULL AND profile_scope=?4) OR (?5=1 AND lease_mailboxes IS NOT NULL))`)
+    .bind(id, user.iss, user.sub, lease ? "" : await profileScope(user), Number(lease)).first<Omit<Job, "principal">>();
   if (!row) throw AppError.notFound();
-  return row;
+  if (row.lease_mailboxes === null) return { ...row, principal: user };
+  const mailboxes: unknown = JSON.parse(row.lease_mailboxes);
+  if (!Array.isArray(mailboxes) || !mailboxes.every((mailbox) => typeof mailbox === "string")) throw stale();
+  const principal = narrowLeases(user, mailboxes);
+  if (await profileScope(principal) !== row.profile_scope) throw AppError.notFound();
+  return { ...row, principal };
 }
 
 async function originState(database: MailDatabase, user: Principal, cursor: SearchCursor): Promise<{ state: SearchState; row: Job }> {
@@ -114,7 +125,7 @@ async function originState(database: MailDatabase, user: Principal, cursor: Sear
   if (input.cursor !== null || input.semantic === null || !state.is_origin
     || state.origin_job_id !== cursor.origin_job_id || state.generation !== cursor.generation
     || state.high_water !== cursor.high_water || state.query_input_version !== QUERY_INPUT_VERSION
-    || await queryHash(input, user) !== cursor.hash || state.vector_commitment !== cursor.vector_commitment) throw cursorStale();
+    || await queryHash(input, row.principal) !== cursor.hash || state.vector_commitment !== cursor.vector_commitment) throw cursorStale();
   await checkSemantic(null, cursor.hash, state).catch(() => { throw stale(); });
   return { state, row };
 }
@@ -144,13 +155,14 @@ async function scrubOrigin(database: MailDatabase, user: Principal, cursor: Sear
 
 async function admit(database: MailDatabase, user: Principal, request: string, state: SearchState,
   cursor: SearchCursor | null, id: string, created: number, expires: number, preparing: boolean): Promise<void> {
-  const written = await database.prepare(`INSERT INTO search_jobs(id,owner_iss,owner_sub,request_json,state_json,state,created_at,expires_at,profile_scope)
-    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?12 WHERE
+  const written = await database.prepare(`INSERT INTO search_jobs(id,owner_iss,owner_sub,request_json,state_json,state,created_at,expires_at,profile_scope,lease_mailboxes)
+    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?12,?13 WHERE
     (SELECT COUNT(*) FROM search_jobs WHERE owner_iss=?2 AND owner_sub=?3 AND state IN (${activeStates}) AND expires_at>?7)<?9
     AND (SELECT COUNT(*) FROM search_jobs WHERE owner_iss=?2 AND owner_sub=?3 AND state IN (${retainedStates}) AND expires_at>?7)<?10
     AND COALESCE((SELECT generation FROM search_generations WHERE owner_iss=?2 AND owner_sub=?3),0)=?11`)
     .bind(id, user.iss, user.sub, request, stringifySearch(state), preparing ? "preparing" : "running",
-      created, expires, ACTIVE_LIMIT, RETAINED_LIMIT, state.generation, await profileScope(user)).run();
+      created, expires, ACTIVE_LIMIT, RETAINED_LIMIT, state.generation, await profileScope(user),
+      user.profile?.kind === "lease" ? JSON.stringify(Object.keys(user.profile.lease_tokens)) : null).run();
   if (written.meta.changes === 1) return;
   if (await generation(database, user) !== state.generation) {
     await scrubOrigin(database, user, cursor);
@@ -196,9 +208,10 @@ function deleteUnpublished(database: MailDatabase, id: string): Promise<unknown>
   return database.prepare("DELETE FROM search_jobs WHERE id=?1").bind(id).run().catch(() => undefined);
 }
 
-export async function search(env: Env, user: Principal, value: unknown, requestId: string): Promise<Response> {
+export async function search(env: Env, principal: Principal, value: unknown, requestId: string): Promise<Response> {
   const input = decodeInput(value, true);
   validateSearch(input);
+  const user = input.mailbox === null ? principal : narrowLeases(principal, [input.mailbox]);
   const request = JSON.stringify(input);
   if (utf8Length(request) > 8192) throw AppError.bad("search_request_too_large");
   const database = env.MAIL_DB;
@@ -331,9 +344,9 @@ async function completed(database: MailDatabase, user: Principal, row: Job, requ
 async function advance(database: MailDatabase, user: Principal, id: string, requestId: string): Promise<Completion> {
   const row = await claim(database, user, id);
   if (!row) return [running(id, requestId), false, false];
-  if (row.state === "done") return completed(database, user, row, requestId);
+  if (row.state === "done") return completed(database, row.principal, row, requestId);
   try {
-    return await advanceClaimed(database, user, row, requestId);
+    return await advanceClaimed(database, row.principal, row, requestId);
   } catch (error) {
     await release(database, user, row, error);
     throw error;
