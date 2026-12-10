@@ -26,7 +26,7 @@ from .worker_artifact import ROOT, safe_read, verify
 from check_mail_split_graph import global_policy
 from check_production_role_graph import forward_snapshot, role_absent
 from check_staging_adapters import lifecycle_snapshot
-from mail_schema_contract import expected_schema, verify_schema
+from mail_schema_contract import SchemaContract, expected_schema, verify_schema
 sys.path.insert(0, str(ROOT / "infra/operator"))
 from direct_contact_health import DatabaseClient, HealthError
 from ensure_role_forwarding import ProvisionError
@@ -112,7 +112,13 @@ def sink_view_matches(view: dict[str, Any]) -> bool:
             and issues.get("enabled") is False)
 
 
-def retained_graph(api: Cloudflare, roles: dict[str, Role], catalog: list[dict[str, Any]]) -> dict[str, Any]:
+SchemaReader = Callable[[str], list[dict[str, Any]]]
+
+
+def retained_graph(
+    api: Cloudflare, roles: dict[str, Role], catalog: list[dict[str, Any]],
+    *, schema: SchemaContract | None = None, schema_reader: SchemaReader | None = None,
+) -> dict[str, Any]:
     scripts = set(api.scripts.values())
     public = api.scripts["api"]
     private_surfaces(ACCOUNT, api.token, scripts - {public}, custom_only=(public, DOMAIN))
@@ -160,14 +166,17 @@ def retained_graph(api: Cloudflare, roles: dict[str, Role], catalog: list[dict[s
         trace[queue] = {"queue_id": identity, "consumers": observed["consumers"], "settings": observed["settings"],
                         "producers": sorted(observed["producers"], key=digest)}
 
-    database = DatabaseClient(ACCOUNT, api.token, "production")
+    database = DatabaseClient(ACCOUNT, api.token, "production") if schema_reader is None else None
 
     def read_schema(sql: str) -> list[dict[str, Any]]:
         if not sql.startswith(("SELECT ", "PRAGMA ")) or ";" in sql:
             raise StageError("production_schema_query_unreviewed")
+        if schema_reader is not None:
+            return schema_reader(sql)
+        assert database is not None
         return database.query(sql)["results"]
 
-    schema = expected_schema(20)
+    schema = schema or expected_schema(20)
     verify_schema(read_schema, schema)
     public_health()
     return {"domains": domains, "roles": graph, "trace": trace, "forwards": forwards,
@@ -242,6 +251,7 @@ class Journal:
 def cutover(
     api: Cloudflare, artifact: Artifact, journal: Journal, run: str, expected: str | None,
     *, read_graph: GraphReader = retained_graph, probe_api: Callable[[], None] = public_health,
+    prepare_activation: Callable[[Snapshot], Snapshot] | None = None,
 ) -> dict[str, Any] | None:
     start = observe(api, artifact, read_graph)
     journal.emit("predecessor", checksum=start.checksum, roles=asdict(start)["pins"], graph_sha256=start.graph_sha256)
@@ -275,7 +285,10 @@ def cutover(
     before_activation = observe(api, artifact, read_graph)
     if before_activation != start:
         raise StageError("production_graph_changed_before_activation")
-    current = start.pins.copy()
+    ready = prepare_activation(before_activation) if prepare_activation else before_activation
+    if ready.pins != start.pins or ready.versions != start.versions:
+        raise StageError("production_graph_changed_before_activation")
+    current = ready.pins.copy()
     for name in NAMES:
         version = candidates[name]
         if current[name].version_id == version:
@@ -291,7 +304,7 @@ def cutover(
             probe_api()
 
     after = observe(api, artifact, read_graph)
-    if after != Snapshot(current, start.versions, start.graph_sha256):
+    if after != Snapshot(current, ready.versions, ready.graph_sha256):
         raise StageError("production_graph_changed")
     for name, result in current.items():
         role = artifact.roles[name]
@@ -306,13 +319,15 @@ def cutover(
                 for name, value in current.items()}}
 
 
-def production_context(apply: bool) -> str:
-    wanted = APPLY if apply else INSPECT
+def production_context(
+    apply: bool, *, workflow: str = "rewrite-production.yml", inspect_word: str = INSPECT, apply_word: str = APPLY,
+) -> str:
+    wanted = apply_word if apply else inspect_word
     run = os.getenv("GITHUB_RUN_ID", "")
     if (os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch"
             or os.getenv("GITHUB_REF") != "refs/heads/main" or os.getenv("GITHUB_RUN_ATTEMPT") != "1"
             or os.getenv("GITHUB_WORKFLOW_REF") !=
-                "kleedaisuki/moesegfault-amail/.github/workflows/rewrite-production.yml@refs/heads/main"
+                f"kleedaisuki/moesegfault-amail/.github/workflows/{workflow}@refs/heads/main"
             or os.getenv("AMAIL_PRODUCTION_ENVIRONMENT") != "production" or os.getenv("AMAIL_PRODUCTION_CONFIRM") != wanted
             or (apply and os.getenv("AMAIL_PRODUCTION_GRAPH_FREEZE") != FREEZE)
             or os.getenv("CLOUDFLARE_ACCOUNT_ID") != ACCOUNT

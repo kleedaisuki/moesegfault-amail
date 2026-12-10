@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -23,6 +24,8 @@ from infra.rewrite.staging import ACCOUNT, SCOPES, Cloudflare, Pin, pin, uuid
 
 RECEIPT = ROOT / "infra/release/typescript-production.json"
 PLAN = ROOT / "infra/release/typescript-production-plan.json"
+LEASE_RECEIPT = ROOT / "infra/release/typescript-production-receipt-v0.5.0.json"
+LEASE_PLAN = ROOT / "infra/release/typescript-production-upgrade-v0.5.0.json"
 RUNTIME = ("workers/ts", "workers/deployment")
 SHA = re.compile("[0-9a-f]{40}")
 DIGEST = re.compile("[0-9a-f]{64}")
@@ -117,10 +120,14 @@ def verify_live(scripts: dict[str, str], workers: dict[str, Worker],
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lease-upgrade", action="store_true", help="use the separately admitted v0.5.0 production receipt")
+    args = parser.parse_args()
+    receipt, plan = (LEASE_RECEIPT, LEASE_PLAN) if args.lease_upgrade else (RECEIPT, PLAN)
     try:
         scripts = script_names(ROOT)
-        source, workers = admit(RECEIPT, scripts)
-        require_planned_bytes(PLAN, source, scripts, workers)
+        source, workers = admit(receipt, scripts)
+        require_planned_bytes(plan, source, scripts, workers)
         require_source_match(ROOT, source, os.environ.get("RELEASE_SOURCE_SHA", ""))
         token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
         if os.environ.get("CLOUDFLARE_ACCOUNT_ID") != ACCOUNT or not token:

@@ -51,16 +51,83 @@ LF. Attribute rules now pin both paths to LF, preserving the existing byte
 comparison. This is checkout evidence; the fix requires a successful hosted
 witness bound to the final artifact.
 
-## Production dependency
+### Admitted staging Worker and native evidence (2026-12-10)
+
+[Staging run 48539795949](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48539795949)
+verified schema 0021 and serving versions from source
+`2496ff865c9d8cd6ba9101ae83a8156af363a719`. The stage activated the checked
+API at version `3ee56469-82d0-4abe-82db-1a3f68c1c63a` and independently
+verified the other four Mail roles retained their checked bytes.
+
+| Original artifact | Evidence |
+| --- | --- |
+| [16401459139](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48539795949/artifacts/16401459139) | Worker manifest SHA-256 `7b8be0e36db2264a3c1e641b29a611595f2c6b40e7cdd1637557075aebea9b30`. API module `46f1b115fc80699ed1321de25b208663e099929ce75c335468264468cb3652c2`. |
+| [16403590353](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48539795949/artifacts/16403590353) | Staging journal SHA-256 `dcd0ffa281a2778cf1463d3b618822d8367b2180d1af54dd302e13c91232ed2d`. Its final `deployment_verified` record names the same Worker manifest. |
+| [16402693171](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48539795949/artifacts/16402693171) | Combined HTTPS receipt attests the same API module with 18 Linux Native AOT, Mail, and compatibility checks. |
+| [16404250603](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48539795949/artifacts/16404250603) | Real staging Identity and Billing acceptance SHA-256 `b64643f624dc5a9c1c0ebd4a52979ded52d50bb08a3a9d92650a60571444ef2a`. Its Windows executable hash `6cfd2ea386ff60f0ea537eba46304fcb3af4f380b5925354cfa15ee647555ee4` matches [original archive 16402917738](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48539795949/artifacts/16402917738). |
+
+The Windows job read back the serving versions before and after the real
+journey; approved device login persisted across daemon restart, address list
+worked without a terminal Profile or local approval, browser denial left
+no local session, hosted Billing navigation was cancelled with unchanged
+entitlement, and native/browser sessions were removed.
+
+[Pull request producer 48540981377](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48540981377)
+built the `4ee3007` feature head's synthetic merge source
+`87e86b13d5d4df7727e72add5adbd933f7d94a5e`. Its
+[Worker artifact 16404365016](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48540981377/artifacts/16404365016)
+matches the original staged artifact byte-for-byte on all 36 module, config
+and migration members; the manifests correctly preserve different producer
+identities. The Git Worker closure is unchanged between `2496ff8` and
+`4ee3007`. Retain the original staging artifact, journal and acceptance
+coordinates for backend promotion. The later producer completed successfully
+on all five standalone native platforms, including the native Skill changes.
+Its [combined receipt 16404166218](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48540981377/artifacts/16404166218)
+matches the checked API and Linux x64 executable SHA-256
+`ef55820017a9671f13382c960063fa6c1e8c6ae08d5e810791a84ef6707530b9` from
+[archive 16403466249](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48540981377/artifacts/16403466249).
+The 18 scenarios include a transient policy bypass that preserves both the
+configuration and the server lease requirement. This producer does not replace
+the earlier real Windows witness or supply final tagged split archives.
+
+The public tag must point to a commit on trusted `origin/main`. The tag
+workflow builds fresh standalone/split packages for all five platforms,
+runs the exact Linux x64 package inputs against the headless scenario, and
+requires both original same-tag Windows layouts to pass real staging device
+acceptance. The production gate independently requires the admitted serving
+Worker bytes and matching runtime source closure. Publish and site jobs
+consume only the assembled, checksum-verified tagged bundle and live gate
+results.
+
+## Production upgrade
 
 The initial TypeScript cutover workflow is a predecessor, not a general
 release publisher. `infra/rewrite/production_plan.py` pins the older producer
 and witnesses and requires the complete migration set to equal the archived
 Rust set; `infra/rewrite/production_cutover.py` verifies schema 0020 and does
-not apply schema migrations. The current checked-in v0.4.1 production plan and
-receipt remain historical evidence. The 0021 release needs a post-cutover
-admission path that accepts the immutable staged artifact and an additive schema
-transition; changing only the checked-in digest would neither deploy nor verify it.
+not apply schema migrations. The checked-in v0.4.1 production plan and receipt
+remain historical evidence. The separate
+[`rewrite-production-upgrade.yml`](../../.github/workflows/rewrite-production-upgrade.yml)
+workflow admits the original staged artifact and can advance the existing production
+Mail database by exactly the checked 0021 tail.
+
+Run the read-only inspection from `main`, and review the exact predecessor
+checksum and the five existing production pins in the resulting journal:
+
+```sh
+gh workflow run rewrite-production-upgrade.yml --ref main \
+  -f mode=inspect -f confirm=INSPECT_TYPESCRIPT_PRODUCTION_LEASES_0021
+```
+
+Once other production graph writers are frozen, apply from the same commit using
+the first-attempt inspection run and its checksum:
+
+```sh
+gh workflow run rewrite-production-upgrade.yml --ref main \
+  -f mode=apply -f confirm=APPLY_TYPESCRIPT_PRODUCTION_LEASES_0021 \
+  -f freeze=FREEZE_PRODUCTION_GRAPH_WRITERS \
+  -f reviewed_inspection="$INSPECTION_RUN" -f reviewed_predecessor="$PREDECESSOR_SHA256"
+```
 
 1. With the new run bound to a trusted source, admit its exact artifact ID,
    manifest hash, staging rollout and acceptance receipts. Compare all
@@ -76,7 +143,7 @@ transition; changing only the checked-in digest would neither deploy nor verify 
    configured role; binding targets and provider policy remain unchanged.
 3. For an ambiguous response, inspect the exact D1 history or Worker operation
    before another mutation. Before reverting to older API bytes, stop new
-   lease-mode admissions and drain in-flight work. Wait for the new runtime to
+   lease-mode admissions and renewals and drain in-flight work. Wait for the new runtime to
    expire and clean up `kind='lease'` sessions and their mailbox holds, then
    verify their absence: the older API interprets those rows using its legacy
    enrollment rules and session-based TTL, ignoring the new per-mailbox
@@ -85,7 +152,8 @@ transition; changing only the checked-in digest would neither deploy nor verify 
    additive D1 schema, existing profiles, journals and messages. Validate
    installed old clients against the compatible API. Publish v0.5.0 only after
    the new API is serving.
-4. Admit the real production receipt to `check_ts_production.py`. The tagged
+4. Admit the successful apply job's production receipt to
+   `infra/release/typescript-production-receipt-v0.5.0.json`. The tagged
    release checks the source closure, production health/outbound gate, same-run
    native acceptance and public asset bytes. The release tag must name a commit
    on `origin/main` after release metadata and evidence are integrated. The

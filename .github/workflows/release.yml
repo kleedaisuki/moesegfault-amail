@@ -832,7 +832,11 @@ jobs:
         if: needs.preflight.outputs.native_aot == 'true'
         env:
           RELEASE_SOURCE_SHA: ${{ needs.preflight.outputs.source_sha }}
-        run: python infra/release/check_ts_production.py
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          arguments=()
+          if [ "$RELEASE_TAG" = v0.5.0 ]; then arguments+=(--lease-upgrade); fi
+          python infra/release/check_ts_production.py "${arguments[@]}"
       - name: Check production health and read-only D1 send release state
         run: python infra/release/check_send_gate.py
       - name: Bind device release to the deployed backend receipt and migration
