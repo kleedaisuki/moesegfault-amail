@@ -272,7 +272,7 @@ CLI 是薄客户端：未找到本机守护进程（daemon）时会自动启动�
 key_file = "/run/secrets/amail-vault-key"
 ```
 
-systemd 服务可改用 `[credentials]` 下的 `backend = "file"`，将同名的 `amail-vault-key` 作为 [systemd 凭据](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials)交给守护进程。密钥和 `AMAIL_HOME` 应分别持久化；重启时要提供同一个密钥。随后按[远程登录](#ssh服务器或另一台设备上的登录)走设备码，在重启守护进程后用 `amail auth status` 确认能读取已保存的会话。已有桌面安装默认继续使用其系统凭据库；切换后端时按新后端重新登录，并保留原来的状态和未决发送记录。
+systemd 服务可改用 `[credentials]` 下的 `backend = "file"`，将同名的 `amail-vault-key` 作为 [systemd 凭据](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials)交给守护进程。密钥和 `AMAIL_HOME` 应分别持久化；重启时要提供同一个密钥。随后按[远程登录](#ssh服务器或另一台设备上的登录)走设备码，在重启守护进程后用 `amail auth status` 确认能读取已保存的会话。已有桌面安装默认继续使用其系统凭据库；新云端部署可选独立状态目录。已有加密会话转到另一后端时，需要原密钥或经过验证的凭据迁移；保留原来的状态和未决发送记录。
 
 ### 按邮箱设定允许或禁止
 
@@ -289,7 +289,7 @@ max_concurrency = 4
 start_timeout_seconds = 15
 ```
 
-`default = "forbid"` 形成白名单，`default = "allow"`（默认）形成黑名单。规则用完整邮箱地址；同一动作同时出现时，`forbid` 优先，然后查 `allow`，最后使用全局默认值。操作包含 `read`、`send`、`mark`、`delete`、`export`、`retire`。这是**本机守护进程的执行策略**，服务端仍负责账户归属、额度与邮箱租约。让可信的部署方管理配置文件和登录凭据。
+`default = "forbid"` 形成白名单，`default = "allow"`（默认）形成黑名单。规则用完整邮箱地址；同一动作同时出现时，`forbid` 优先，然后查 `allow`，最后使用全局默认值。操作包含 `read`、`send`、`mark`、`delete`、`export`、`retire`。检索与查看摘要使用 `read`，获取 ZIP 需要 `read` 和 `export`，标记后会返回摘要，因此需要 `mark` 和 `read`。这是**本机守护进程的执行策略**，服务端仍负责账户归属、额度与邮箱租约。让可信的部署方管理配置和登录凭据；重启守护进程以加载新配置。
 
 ### 邮箱共享读与独占写
 
