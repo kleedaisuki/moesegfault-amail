@@ -32,7 +32,11 @@ internal sealed class OwnerAuth(RuntimeConfig config, Action<string>? rawOutput 
 
     internal async Task<string> LoginAsync(bool deviceCode, bool noBrowser)
     {
-        try { return await (deviceCode ? DeviceAsync(noBrowser) : BrowserAsync(noBrowser)); }
+        try
+        {
+            vault.CheckConfiguredKey();
+            return await (deviceCode ? DeviceAsync(noBrowser) : BrowserAsync(noBrowser));
+        }
         catch (CommandFailure) { throw; }
         catch (OperationCanceledException) when (deviceCode && cancellation.IsCancellationRequested)
         {
@@ -343,8 +347,8 @@ internal sealed class OwnerAuth(RuntimeConfig config, Action<string>? rawOutput 
             using var owner = vault.Lock();
             using var db = vault.RefreshDb();
             cancellation.ThrowIfCancellationRequested();
-            vault.WriteRefreshMarker(db, false);
             await vault.SaveAsync(tokens, cancellation);
+            vault.WriteRefreshMarker(db, false);
         }
         finally { Updates.Release(); }
         return subject;

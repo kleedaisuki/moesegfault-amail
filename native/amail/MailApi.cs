@@ -63,7 +63,8 @@ internal sealed class MailApi(
     string origin,
     Func<CancellationToken, ValueTask<string>> accessToken,
     Func<CancellationToken, Task<string?>>? profileSession = null,
-    Action<MailHttpObservation>? observe = null)
+    Action<MailHttpObservation>? observe = null,
+    Func<CancellationToken, Task<LeaseRequest>>? leaseSession = null)
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
     private static HttpClient? pool;
@@ -221,12 +222,18 @@ internal sealed class MailApi(
         var span = ActivitySpanId.CreateRandom().ToHexString();
         var authorization = await AuthorizeAsync((phase, kind) => Record(0, 0, null, phase, kind, null, null), ct);
         var session = profileSession is null ? null : await profileSession(ct);
+        LeaseRequest? lease = leaseSession is null ? null : await leaseSession(ct);
         using var request = new HttpRequestMessage(method, HttpAddress.Parse(origin + path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authorization);
         request.Headers.Add("x-amail-api-version", "2");
         request.Headers.Add("traceparent", $"00-{trace}-{span}-01");
         if (session is not null)
             request.Headers.Add("x-amail-profile-session", session);
+        if (lease is { } held)
+        {
+            request.Headers.Add("x-amail-lease-session", held.Session);
+            request.Headers.TryAddWithoutValidation("x-amail-lease-holds", held.Holds);
+        }
         if (key is not null)
             request.Headers.Add("Idempotency-Key", key);
         request.Content = CreateContent(json, zip);

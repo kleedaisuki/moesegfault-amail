@@ -6,7 +6,7 @@
     <AssemblyName Condition="'$(AmailFlavor)' == 'daemon'">amaild</AssemblyName>
     <DefineConstants Condition="'$(AmailFlavor)' == 'client'">$(DefineConstants);AMAIL_CLIENT</DefineConstants>
     <DefineConstants Condition="'$(AmailFlavor)' == 'daemon'">$(DefineConstants);AMAIL_DAEMON</DefineConstants>
-    <Version>0.4.1</Version>
+    <Version>0.5.0</Version>
     <PublishAot>true</PublishAot>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>

@@ -10,8 +10,81 @@ internal static class MailCommands
     private static readonly string[] SearchFilters =
         ["mailbox", "after", "before", "title", "from", "to", "body", "semantic", "cursor"];
 
-    internal static MailApi Api(CommandContext ctx) =>
-        new(ctx.Config.ApiBase, ctx.Auth.AccessTokenAsync, ctx.Session.RequestSessionAsync, ctx.Telemetry.Observe);
+    internal static MailApi Api(CommandContext ctx)
+    {
+        if (ctx.Config.LegacyProfiles)
+            return new(ctx.Config.ApiBase, ctx.Auth.AccessTokenAsync, ctx.Session.RequestSessionAsync, ctx.Telemetry.Observe);
+
+        var selected = LeaseSelection(ctx);
+        return new(ctx.Config.ApiBase, ctx.Auth.AccessTokenAsync, observe: ctx.Telemetry.Observe,
+            leaseSession: ct => ctx.RequireLeases().RequestAsync(selected, ct));
+    }
+
+    internal static Func<string, bool> LeaseSelection(CommandContext ctx)
+    {
+        var line = ctx.Line;
+        var target = (line.Name, line.Action) switch
+        {
+            ("search", _) => line.Option("mailbox"),
+            ("send", _) => ctx.PreparedDraft?.Sender,
+            ("address", "delete") or ("mailbox", _) => line.Positionals[0],
+            _ => null,
+        };
+        var address = target is null ? null : MailboxPolicy.CanonicalMailbox(target);
+        var policy = ctx.Config.Policy;
+        return (line.Name, line.Action) switch
+        {
+            ("read", _) => Select(MailboxAction.Read, MailboxAction.Export),
+            ("sync", _) when line.Has("out-dir") => Select(MailboxAction.Read, MailboxAction.Export),
+            ("search" or "sync" or "get" or "events" or "outcomes", _) => Select(MailboxAction.Read),
+            ("send", _) => Select(MailboxAction.Send),
+            ("mark", _) => Select(MailboxAction.Mark, MailboxAction.Read),
+            ("delete", _) => Select(MailboxAction.Delete),
+            ("address", "delete") => Select(MailboxAction.Retire),
+            ("mailbox", "export") => Select(MailboxAction.Export, MailboxAction.Read),
+            _ => _ => false,
+        };
+
+        Func<string, bool> Select(MailboxAction action, MailboxAction? also = null) =>
+            mailbox => (address is null || address == mailbox) && policy.Allows(mailbox, action)
+                && (also is null || policy.Allows(mailbox, also.Value));
+    }
+
+    internal static async Task MailboxAsync(CommandContext ctx)
+    {
+        var address = MailboxPolicy.CanonicalMailbox(ctx.Line.Positionals[0]);
+        var leases = ctx.RequireLeases();
+        var ct = ctx.Cancellation;
+        var policy = ctx.Config.Policy;
+        switch (ctx.Line.Action)
+        {
+            case "acquire":
+                var mode = ctx.Line.Option("mode") ?? "read";
+                if (mode == "read")
+                    policy.Require(address, MailboxAction.Read);
+                else if (mode == "write" && !CanWrite(policy, address))
+                    throw new CommandFailure("mailbox_policy_forbidden", "check_config",
+                        $"config.toml forbids write actions on {address}");
+                ctx.Output.Emit(await leases.AcquireAsync(address, mode, ct));
+                break;
+            case "release":
+                ctx.Output.Emit(await leases.ReleaseAsync(address, ct));
+                break;
+            case "export":
+                policy.Require(address, MailboxAction.Read);
+                policy.Require(address, MailboxAction.Export);
+                await leases.AcquireAsync(address, "read", ct);
+                ctx.Output.Emit(await MailboxExport.RunAsync(Api(ctx), address,
+                    ctx.Resolve(ctx.Line.Option("out")!), ct));
+                break;
+            default:
+                throw new InvalidOperationException("unknown mailbox operation");
+        }
+    }
+
+    private static bool CanWrite(MailboxPolicy policy, string address) =>
+        policy.Allows(address, MailboxAction.Send) || policy.Allows(address, MailboxAction.Mark)
+        || policy.Allows(address, MailboxAction.Delete) || policy.Allows(address, MailboxAction.Retire);
 
     internal static async Task RunAsync(CommandContext ctx)
     {
@@ -84,6 +157,8 @@ internal static class MailCommands
                 ctx.Output.Emit(await api.AddAddressAsync(line.Positionals[0], line.Has("tmp"), ct));
                 break;
             case "delete":
+                if (!ctx.Config.LegacyProfiles)
+                    ctx.Config.Policy.Require(line.Positionals[0], MailboxAction.Retire);
                 ctx.Output.Emit(await api.DeleteAddressAsync(line.Positionals[0], ct));
                 break;
             default:
@@ -94,8 +169,10 @@ internal static class MailCommands
     private static async Task SendAsync(CommandContext ctx, MailApi api)
     {
         var draft = ctx.PreparedDraft ?? Prepare(ctx.Resolve(ctx.Line.Positionals[0]));
+        if (!ctx.Config.LegacyProfiles)
+            ctx.Config.Policy.Require(draft.Sender, MailboxAction.Send);
         var hash = Convert.ToHexStringLower(SHA256.HashData(draft.Bytes));
-        var state = new SendState(ctx.Config.StateHome, ctx.Session.AccountScope, ctx.Active?.Id, ctx.Active?.Name);
+        var state = new SendState(ctx.Config.StateHome, ctx.AccountScope, ctx.Active?.Id, ctx.Active?.Name);
         var key = ctx.Line.Option("idempotency-key");
         if (key is null)
             key = state.SendKey(hash, Guid.NewGuid().ToString("D"));
@@ -131,7 +208,7 @@ internal static class MailCommands
     {
         var intent = ctx.Line.Action;
         var ct = ctx.Cancellation;
-        if (intent is "enable" or "disable" && ctx.Active?.Name != "user")
+        if (ctx.Config.LegacyProfiles && intent is ("enable" or "disable") && ctx.Active?.Name != "user")
             throw new CommandFailure("user_profile_required", "activate_profile", "semantic search changes require the user profile");
         var state = await api.SemanticStatusAsync(ct);
         if (intent == "status")
@@ -163,6 +240,8 @@ internal static class MailCommands
     {
         var line = ctx.Line;
         var ct = ctx.Cancellation;
+        if (!ctx.Config.LegacyProfiles && line.Option("mailbox") is { } mailbox)
+            ctx.Config.Policy.Require(mailbox, MailboxAction.Read);
         var wait = line.Option("wait-seconds") is { } value
             ? ulong.Parse(value, System.Globalization.CultureInfo.InvariantCulture) : 900;
         if (wait is < 1 or > 86_400)

@@ -23,6 +23,19 @@ internal sealed record RuntimeConfig(
     [JsonIgnore]
     internal string StateHome { get; init; } = Home;
 
+    [JsonIgnore]
+    internal MailboxPolicy Policy { get; init; } = MailboxPolicy.Permissive;
+
+    [JsonIgnore]
+    internal bool LegacyProfiles { get; init; }
+
+    [JsonIgnore]
+    internal string? CredentialKeyFile { get; init; }
+
+    [JsonIgnore]
+    internal bool UseSystemCredentials { get; init; }
+
+
     internal static RuntimeConfig Load(bool machine = false)
     {
         string? explicitHome = Platform.GetPathEnvironment("AMAIL_HOME");
@@ -48,9 +61,18 @@ internal sealed record RuntimeConfig(
         bool yolo = false;
         long concurrency = 4, timeout = 15;
         string api, issuer, clientId, redirectUri;
+        string? keyFile;
+        bool legacyProfiles, useSystemCredentials;
+        MailboxPolicy policy;
         try
         {
             TomlTable file = ReadToml(path);
+            policy = MailboxPolicy.Parse(file);
+            var compat = Value<TomlTable>(file, "compat", []);
+            legacyProfiles = Value(compat, "profiles", false);
+            if (legacyProfiles && policy.HasRestrictions)
+                throw new InvalidDataException("mailbox policy requires the lease protocol; set compat.profiles=false");
+            (keyFile, useSystemCredentials) = CredentialOptions(Value<TomlTable>(file, "credentials", []));
             options = Value(file, "daemon", options);
             yolo = Value(file, "yolo", yolo);
             concurrency = UnsignedOption(options, "max_concurrency", concurrency);
@@ -71,7 +93,33 @@ internal sealed record RuntimeConfig(
 
         return new RuntimeConfig(
             HttpsOrigin("api_base", api), HttpsOrigin("issuer", issuer), clientId, redirectUri, home, yolo,
-            new DaemonConfig((int)concurrency, (int)timeout)) { StateHome = stateHome };
+            new DaemonConfig((int)concurrency, (int)timeout))
+        {
+            StateHome = stateHome,
+            Policy = policy,
+            LegacyProfiles = legacyProfiles,
+            CredentialKeyFile = keyFile,
+            UseSystemCredentials = useSystemCredentials,
+        };
+    }
+
+    private static (string? KeyFile, bool UseSystemCredentials) CredentialOptions(TomlTable options)
+    {
+        foreach (var key in options.Keys)
+            if (key is not ("backend" or "key_file"))
+                throw new InvalidDataException($"unknown credentials setting: {key}");
+        var keyFile = Value<string?>(options, "key_file", null);
+        var backend = Value(options, "backend", keyFile is null ? "platform" : "file");
+        return backend switch
+        {
+            "platform" when keyFile is null => (null, false),
+            "file" when !OperatingSystem.IsLinux() =>
+                throw new InvalidDataException("credentials.backend=file is supported on Linux"),
+            "file" when keyFile is null => (null, true),
+            "file" when Path.IsPathFullyQualified(keyFile) => (keyFile, false),
+            _ => throw new InvalidDataException(
+                "credentials expects backend=platform or backend=file with an optional absolute key_file"),
+        };
     }
 
     private static TomlTable ReadToml(string path)
