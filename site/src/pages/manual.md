@@ -18,7 +18,7 @@ amail 是一个面向 AI Agent 的命令行邮件客户端。你在浏览器里�
 
 ### 可以直接交给 Agent 的首次任务
 
-> 请确认当前真正公开的 amail 版本，按我的系统选择 CLI 与配套 Agent Skill，使用同一 Release 的 SHA256SUMS 校验后安装；如果尚未完整发布，不要用候选包替代。先说明语义索引默认关闭及启用后的第三方处理方式，再启动 `amail login`，让我自己完成浏览器授权。检查会话与现有地址，优先复用启用的地址。随后只准备我明确授权的任务通知，不要求我学习命令，也不索要口令或令牌。
+> 请确认当前真正公开的 amail 版本，按我的系统选择 CLI，使用该 Release 的 SHA256SUMS 校验后安装；如果尚未完整发布，不要用候选包替代。优先从 `amail skill overview` 读取指引；旧客户端或需要单独安装 Skill 的环境，使用同版且经校验的 Skill ZIP。先说明语义索引默认关闭及启用后的第三方处理方式，再启动 `amail login`，让我自己完成浏览器授权。检查会话与现有地址，优先复用启用的地址。随后只准备我明确授权的任务通知，不要求我学习命令，也不索要口令或令牌。
 
 ## 订阅与用量
 
@@ -59,6 +59,17 @@ amail discover events
 ```
 
 第一条仅返回离线主题目录；需要发送恢复、事件字段或任务示例时，再查看对应主题及它列出的子主题。它说明**当前安装的客户端**，不替服务端宣布权限。普通检索仍是小份 JSON Lines；正文、投递反馈、发送政策不会挤进每一条结果。
+
+v0.5 的 `amail skill` 是另一个入口：它给 Agent 读工作指引；上面的 `discover` 说明 CLI 能力和字段。
+
+```sh
+amail skill
+amail skill overview
+amail skill send
+amail skill search --json
+```
+
+第一条只列主题，`overview` 打印总览，其他主题各打印一份原始 Markdown。加 `--json` 会返回一个带版本的结构化对象。这些命令无须联网、登录、读取配置或启动守护进程，内容与同版 Agent Skill ZIP 同源。旧客户端可使用对应发行版的独立 Skill ZIP。
 
 ### 中断后找回同一次发送
 
@@ -231,7 +242,7 @@ amail --version
 
 上面的 SHA-256 校验不通过时，`throw` 会中止该段，不要继续解压。用户 `PATH` 修改会对新开的终端生效；当前终端也已临时加入路径。若 PowerShell 受设备策略限制，请让设备管理员协助，而不是关闭安全策略。
 
-Agent Skill 的文件名为 `amail-agent-skill-vAMAIL_CURRENT_VERSION.zip`；它应与 CLI 安装包来自同一个 GitHub Release。解压前，按上面的系统校验步骤，将文件名换成 Skill ZIP，核对 `SHA256SUMS` 中对应的唯一记录。Agent 若支持安装 Skill，可将 ZIP 中的 `amail/` 文件夹及其引用文档一并放入其 Skill 目录；具体目录以该 Agent 的安装说明为准。这不是 CLI 的运行依赖，也不要用它替代 CLI 安装包校验。准备好之后，让 Agent **在你的设备上**启动登录：
+支持 `amail skill` 的客户端可直接读取内置指引。若 Agent 要求单独安装 Skill，选择同一个 GitHub Release 的 `amail-agent-skill-vAMAIL_CURRENT_VERSION.zip`。解压前，按上面的系统校验步骤，将文件名换成 Skill ZIP，核对 `SHA256SUMS` 中对应的唯一记录。将 ZIP 中的 `amail/` 文件夹及其引用文档一并放入 Agent 的 Skill 目录；具体目录以其安装说明为准。Skill ZIP 是可选的参考来源，CLI 安装包仍须独立校验。准备好之后，让 Agent **在你的设备上**启动登录：
 
 ```sh
 amail login

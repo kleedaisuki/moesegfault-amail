@@ -30,6 +30,10 @@
     <PackageReference Include="AngleSharp" Version="1.11.0" />
     <EmbeddedResource Include="Resources/*" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
+  <ItemGroup Condition="'$(AmailFlavor)' != 'daemon'">
+    <EmbeddedResource Include="../../skills/amail/SKILL.md" LogicalName="Amail.Skill.overview.md" />
+    <EmbeddedResource Include="../../skills/amail/references/*.md" LogicalName="Amail.Skill.%(Filename)%(Extension)" />
+  </ItemGroup>
   <ItemGroup Condition="'$(SqliteNativeLibrary)' != ''">
     <DirectPInvoke Include="e_sqlite3" />
     <NativeLibrary Include="$(SqliteNativeLibrary)" />

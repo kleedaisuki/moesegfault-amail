@@ -48,6 +48,7 @@ internal sealed record CommandLine(
     private static readonly Dictionary<string, Shape> Commands = new(StringComparer.Ordinal)
     {
         ["discover"] = new([], ["TOPIC"], []),
+        ["skill"] = new([], ["TOPIC"], [Flag("json")]),
         ["daemon status"] = Empty(),
         ["daemon stop"] = Empty(),
         ["_daemon"] = Empty(),

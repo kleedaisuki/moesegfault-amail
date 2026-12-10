@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -84,6 +85,11 @@ def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
     if lease_mode:
         catalog = new.json("discover")
         assert "mailbox" in catalog["capabilities"]["topics"]
+        assert "skill" in catalog["capabilities"]["topics"]
+        skill = new.json("discover", "skill")
+        assert skill["schema"] == catalog["schema"] and skill["topic"] == "skill"
+        skill_schema = new.json("discover", "skill.schema")
+        assert skill_schema["capabilities"]["result_schema"] == "amail.skill.v1"
         leases = new.json("discover", "mailbox")
         assert leases["schema"] == catalog["schema"] and leases["topic"] == "mailbox"
         assert leases["capabilities"]["actions"] == ["read", "send", "mark", "delete", "export", "retire"]
@@ -130,6 +136,101 @@ def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
         envelopes.append(events)
     assert envelopes[0] == envelopes[1]
     print("PASS offline discovery and machine error envelope")
+
+
+
+def skill_tools(executable: Path, candidate_version: str, fixture: Path) -> None:
+    sources = ROOT / "skills" / "amail"
+    documents = {
+        "overview": sources / "SKILL.md",
+        "session": sources / "references/session-addresses.md",
+        "mailbox": sources / "references/profiles.md",
+        "search": sources / "references/search-jobs.md",
+        "archive": sources / "references/archive.md",
+        "send": sources / "references/send-recovery.md",
+        "reply": sources / "references/replies.md",
+        "feedback": sources / "references/feedback.md",
+        "billing": sources / "references/billing.md",
+        "privacy": sources / "references/privacy.md",
+        "workflows": sources / "references/workflows.md",
+    }
+    expected_sources = {sources / "SKILL.md", *(sources / "references").glob("*.md")}
+    assert set(documents.values()) == expected_sources, "register every shipped skill reference"
+    aliases = {
+        "session-addresses": "session", "profiles": "mailbox", "search-jobs": "search",
+        "send-recovery": "send", "replies": "reply",
+    }
+    # The copied split frontend has neither its companion nor docs next to it.
+    app = fixture / executable.name
+    shutil.copy2(executable, app)
+    cwd = fixture / "cwd without docs"
+    cwd.mkdir()
+    home = fixture / "unused home"
+    env = os.environ | {
+        "HOME": str(fixture), "USERPROFILE": str(fixture),
+        "AMAIL_HOME": str(home), "AMAIL_TELEMETRY": "off",
+        "AMAIL_API_BASE": "http://127.0.0.1:1", "AMAIL_CLIENT_ID": "",
+    }
+
+    def run(*args: str, code: int = 0) -> subprocess.CompletedProcess[bytes]:
+        result = subprocess.run([app, *args], cwd=cwd, env=env, capture_output=True, timeout=15, check=False)
+        assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)
+        if code == 0:
+            assert not result.stderr, (args, result.stderr)
+        return result
+
+    index = run("skill").stdout
+    assert 0 < len(index) < 2048 and b"amail skill" in index, index
+    assert all(topic.encode("ascii") in index for topic in documents), index
+    assert run("--machine", "skill").stdout == index
+    assert not home.exists(), "skill catalog created the application home"
+    assert b"skill" in run("--help").stdout
+    skill_help = run("skill", "--help").stdout
+    assert b"amail skill" in skill_help and b"--json" in skill_help, skill_help
+
+    home.mkdir()
+    config = home / "config.toml"
+    invalid_config = b"[malformed fixture"
+    config.write_bytes(invalid_config)
+    decoy = cwd / "skills" / "amail" / "SKILL.md"
+    decoy.parent.mkdir(parents=True)
+    decoy.write_text("# Unrelated working-directory document", encoding="utf-8")
+    config_before = sorted(home.iterdir())
+
+    schema = {"schema": "amail.skill.v1", "version": candidate_version}
+    catalog = json.loads(run("skill", "--json").stdout)
+    assert catalog["schema"] == schema["schema"] and catalog["version"] == schema["version"], catalog
+    assert isinstance(catalog["topics"], list), catalog
+    metadata = {entry["topic"]: entry for entry in catalog["topics"]}
+    assert len(metadata) == len(catalog["topics"]) and set(metadata) == set(documents), catalog
+    for topic, doc in documents.items():
+        entry = metadata[topic]
+        assert isinstance(entry["title"], str) and entry["title"], entry
+        assert isinstance(entry["summary"], str) and entry["summary"], entry
+        assert entry["command"] == f"amail skill {topic}", entry
+        assert set(entry["aliases"]) == {alias for alias, target in aliases.items() if target == topic}, entry
+        raw = doc.read_bytes()
+        assert run("skill", topic).stdout == raw, topic
+        assert run("--machine", "skill", topic).stdout == raw, topic
+        structured = json.loads(run("skill", topic, "--json").stdout)
+        assert structured == schema | {"topic": topic, "title": entry["title"], "markdown": raw.decode("utf-8")}, topic
+
+    for alias, topic in aliases.items():
+        raw = documents[topic].read_bytes()
+        assert run("skill", alias).stdout == raw, alias
+        assert json.loads(run("--machine", "skill", alias, "--json").stdout) == schema | {
+            "topic": topic, "title": metadata[topic]["title"], "markdown": raw.decode("utf-8"),
+        }, alias
+
+    for unknown in ("missing-topic", "../overview", "references/privacy.md", str(config)):
+        failure = run("--machine", "skill", unknown, code=1)
+        assert not failure.stdout, (unknown, failure.stdout)
+        event, = (json.loads(row) for row in failure.stderr.splitlines())
+        assert event["schema"] == "amail.machine.v1" and event["event"] == "error", event
+        assert event["data"]["code"] == "unknown_skill_topic", event
+        assert event["data"]["next_action"] == "list_skill_topics", event
+    assert sorted(home.iterdir()) == config_before and config.read_bytes() == invalid_config
+    print("PASS offline embedded skill catalog, raw topics, JSON, aliases and typed lookup")
 
 
 def compare_config_read(old: Cli, new: Cli) -> None:
@@ -664,6 +765,9 @@ def main() -> None:
         else:
             from split_contract import verify
         verify(new_exe, args.candidate_version, scratch)
+    if tuple(map(int, args.candidate_version.split("."))) >= (0, 5, 0):
+        with tempfile.TemporaryDirectory(prefix="embedded-skill-", dir=scratch) as directory:
+            skill_tools(new_exe, args.candidate_version, Path(directory))
     with tempfile.TemporaryDirectory(prefix="config-", dir=scratch) as directory:
         home = Path(directory)
         compare_config_read(Cli(old_exe, home), Cli(new_exe, home))

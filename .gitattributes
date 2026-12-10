@@ -1,3 +1,7 @@
 # Worker artifact verification compares packaged migrations byte-for-byte.
 workers/deployment/*-migrations/*.sql text eol=lf
 legacy/crates/mail-worker/migrations/*.sql text eol=lf
+
+# The CLI and standalone Skill ship the same Markdown bytes on every platform.
+skills/amail/*.md text eol=lf
+skills/amail/references/*.md text eol=lf

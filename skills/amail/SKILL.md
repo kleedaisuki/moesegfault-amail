@@ -84,24 +84,27 @@ verification address and human code, then retain the original billing session
 UUID for polling. Only the human reviews and confirms on Subscribe; Identity
 login approval is not financial consent. See [billing](references/billing.md).
 
-Run `amail discover` for the offline topic index, then select only the relevant
-`amail discover TOPIC` and listed schema child. Prefer summaries before `get`,
-archives or feedback; indexed account events can reveal changes without a known
-message ID. `amail sending-status` queries applicable constraints, not permission
-to bypass them. Use installed command help for flags rather than loading a full
-catalog.
+Use `amail skill` for the short offline guidance catalog, `amail skill overview`
+for this document, and `amail skill TOPIC` for just one reference. Add `--json`
+when a tool needs structured output. If using the matching ZIP instead, open
+the corresponding file. Separately, `amail discover TOPIC` and its listed schema
+children explain the installed command and its fields. Prefer summaries before
+`get`, archives or feedback; indexed events can reveal changes without a known
+message ID. `amail sending-status` describes applicable constraints; the user's
+task supplies authority.
 
-| When needed | Read only this reference |
-| --- | --- |
-| Subscription, usage, budget, authorization recovery or Free migration | [Billing and resource plans](references/billing.md) |
-| Daemon, mailbox leases, policy, legacy profiles or temporary addresses | [Mailbox leases and temporary mail](references/profiles.md) |
-| Bootstrap, login, address provisioning or retirement | [Session and addresses](references/session-addresses.md) |
-| Search filters, pagination or resumable jobs | [Search and continuation](references/search-jobs.md) |
-| Draft composition, ZIP retrieval or extraction | [Archive contract](references/archive.md) |
-| Send intent, lost results, rejection or quotas | [Send recovery](references/send-recovery.md) |
-| Outcomes, account events or policy status | [Feedback exploration](references/feedback.md) |
-| Proven reply relation and fresh follow-up draft | [Replies](references/replies.md) |
-| A report/follow-up or first-use task spanning topics | [Workflow index](references/workflows.md) |
+| When needed | Embedded topic | ZIP reference |
+| --- | --- | --- |
+| Subscription, usage, budget, authorization recovery or Free migration | `amail skill billing` | [Billing and resource plans](references/billing.md) |
+| Daemon, mailbox leases, policy, legacy profiles or temporary addresses | `amail skill mailbox` | [Mailbox leases and temporary mail](references/profiles.md) |
+| Bootstrap, login, address provisioning or retirement | `amail skill session` | [Session and addresses](references/session-addresses.md) |
+| Search filters, pagination or resumable jobs | `amail skill search` | [Search and continuation](references/search-jobs.md) |
+| Draft composition, ZIP retrieval or extraction | `amail skill archive` | [Archive contract](references/archive.md) |
+| Send intent, lost results, rejection or quotas | `amail skill send` | [Send recovery](references/send-recovery.md) |
+| Outcomes, account events or policy status | `amail skill feedback` | [Feedback exploration](references/feedback.md) |
+| Proven reply relation and fresh follow-up draft | `amail skill reply` | [Replies](references/replies.md) |
+| Processing consent or operational diagnostics | `amail skill privacy` | [Privacy and protected task files](references/privacy.md) |
+| A report/follow-up or first-use task spanning topics | `amail skill workflows` | [Workflow index](references/workflows.md) |
 
 Default mail output is compact JSONL; `--human` is for terminal presentation.
 For script recovery use `--machine`: existing stdout stays unchanged, versioned

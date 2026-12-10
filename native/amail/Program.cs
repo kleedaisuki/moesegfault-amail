@@ -87,6 +87,13 @@ internal static class App
                 HelpText.Discover(output, parsed.Positionals.FirstOrDefault());
                 return 0;
             }
+#if !AMAIL_DAEMON
+            if (parsed.Name == "skill")
+            {
+                SkillCommands.Run(output, parsed.Positionals.FirstOrDefault(), parsed.Has("json"));
+                return 0;
+            }
+#endif
             if (parsed.Name == "config" && parsed.Action is not null)
             {
                 InspectConfig(parsed, output);

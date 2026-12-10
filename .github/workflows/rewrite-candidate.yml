@@ -6,6 +6,7 @@ on:
     paths:
       - 'global.json'
       - 'native/amail/**'
+      - 'skills/amail/**'
       - 'workers/ts/**'
       - 'workers/deployment/**'
       - 'infra/rewrite/cli_contract.py'
@@ -28,6 +29,7 @@ on:
     paths:
       - 'global.json'
       - 'native/amail/**'
+      - 'skills/amail/**'
       - 'workers/ts/**'
       - 'workers/deployment/**'
       - 'infra/rewrite/cli_contract.py'
