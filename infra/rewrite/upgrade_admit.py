@@ -41,13 +41,13 @@ def trusted(row: dict[str, Any], run: int, mode: str) -> None:
             "untrusted production upgrade workflow run")
 
 
-def admission_step(run: int) -> str:
+def admission_step(run: int, *, job: str = JOB, operation: str = OPERATION) -> str:
     jobs = complete(api(f"runs/{run}/attempts/1/jobs?per_page=100"), "jobs")
-    matching = [job for job in jobs if job.get("name") == JOB]
+    matching = [entry for entry in jobs if entry.get("name") == job]
     require(len(matching) == 1, "production upgrade job was not uniquely identified")
     if matching[0].get("conclusion") == "skipped":
         return "skipped"
-    steps = [step for step in matching[0].get("steps", []) if step.get("name") == OPERATION]
+    steps = [step for step in matching[0].get("steps", []) if step.get("name") == operation]
     require(len(steps) == 1 and isinstance(steps[0].get("conclusion"), str),
             "production upgrade operation step was not uniquely identified")
     return steps[0]["conclusion"]

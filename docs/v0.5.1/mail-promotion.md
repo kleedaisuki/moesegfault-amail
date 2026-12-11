@@ -1,0 +1,58 @@
+# v0.5.1 Mail runtime promotion
+
+The v0.5.1 CLI sends archives with an optional sender display name. Deploy the
+new parser in the production maintenance Worker before the compatible Mail API
+and publish the CLI only after both runtime modules are verified. Schema 0021,
+Worker bindings, queue consumers, schedules, and sending policy remain as-is.
+The existing v0.5.0 upgrade workflow remains a historical migration lane.
+
+## Admit the checked staging run
+
+Build and stage the release source on trusted `main` using the existing lease
+candidate lane. Staging already has 0021; the workflow rechecks it and does not
+repeat the migration when present.
+
+```sh
+gh workflow run rewrite-candidate.yml --ref main \
+  -f staging=replace -f scope=mail -f confirm=RUN_AMAIL_TYPESCRIPT_STAGING_LEASES_0021
+```
+
+The production patch job admits the original successful first-attempt staging
+run, not a local rebuild. Its manifest, activation journal, combined Linux
+HTTPS journey, and real Windows staging acceptance must agree on source and
+artifacts. Maintenance and API are the only eligible changed modules; the other
+three live roles and independent role-monitor bytes must match prior evidence.
+Tools and release docs can follow the staging SHA on `main`; the production
+jobs and tag gate require an unchanged Worker/deployment closure.
+
+## Inspect, apply, and record
+
+Use the successful original staging run ID in both production dispatches. Once
+other graph writers are frozen, apply from the same trusted `main` commit as
+inspection. The first inspection journal record contains the review checksum.
+
+```sh
+gh workflow run rewrite-production-product-patch.yml --ref main \
+  -f mode=inspect -f staging_run="$STAGE" \
+  -f confirm=INSPECT_TYPESCRIPT_PRODUCTION_PRODUCT_PATCH_V051
+
+gh workflow run rewrite-production-product-patch.yml --ref main \
+  -f mode=apply -f staging_run="$STAGE" \
+  -f confirm=APPLY_TYPESCRIPT_PRODUCTION_PRODUCT_PATCH_V051 \
+  -f freeze=FREEZE_PRODUCTION_GRAPH_WRITERS \
+  -f reviewed_inspection="$INSPECT" -f reviewed_predecessor="$CHECKSUM"
+```
+
+The protected production workflow uses the existing graph writer lock. It
+requires the v0.5.0 deployment coordinates and independently rechecks schema,
+contract and module bytes before and after the write. A prior operation journal
+containing a provider call fences replay; establish its actual state from that
+journal and provider readback before choosing any recovery. A possibly lost
+acknowledgement never justifies a repeated deployment request.
+
+Download `typescript-production-product-patch-receipt-$APPLY` from the exact
+successful production run. Preserve `plan.json` and `receipt.json` byte-for-byte
+at `infra/release/typescript-production-product-patch-v0.5.1.json` and
+`infra/release/typescript-production-receipt-v0.5.1.json`. The tag job checks
+these files against production-serving identifiers and bytes and the tagged
+source closure before it publishes release assets.

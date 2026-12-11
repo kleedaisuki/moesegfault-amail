@@ -252,7 +252,12 @@ def cutover(
     api: Cloudflare, artifact: Artifact, journal: Journal, run: str, expected: str | None,
     *, read_graph: GraphReader = retained_graph, probe_api: Callable[[], None] = public_health,
     prepare_activation: Callable[[Snapshot], Snapshot] | None = None,
+    activation_order: tuple[str, ...] = NAMES,
+    replacement_roles: frozenset[str] = frozenset(NAMES),
 ) -> dict[str, Any] | None:
+    if (len(activation_order) != len(NAMES) or set(activation_order) != set(NAMES)
+            or not replacement_roles.issubset(NAMES)):
+        raise StageError("production_activation_order_unverified")
     start = observe(api, artifact, read_graph)
     journal.emit("predecessor", checksum=start.checksum, roles=asdict(start)["pins"], graph_sha256=start.graph_sha256)
     if expected is None:
@@ -263,15 +268,24 @@ def cutover(
 
     catalog = inventory_rows(api.envelope("queues"))
     candidates: dict[str, str] = {}
+    bodies: dict[str, dict[str, Any]] = {}
+    changed: set[str] = set()
     for name in NAMES:
         role, old, contract = artifact.roles[name], start.pins[name], start.versions[name]
-        body = upload_body(role, old, contract.bindings, contract.settings, artifact.modules[name],
-                           artifact.source, realm="production")
+        body = bodies[name] = upload_body(role, old, contract.bindings, contract.settings, artifact.modules[name],
+                                         artifact.source, realm="production")
         prior = api.uploaded_module(name, old.version_id)
         if prior.get("id") != old.version_id or not isinstance(prior.get("modules"), list):
             raise StageError("production_predecessor_module_unverified")
-        version = old.version_id
         if not module_matches(prior, old.version_id, body):
+            if name not in replacement_roles:
+                raise StageError("production_retained_module_mismatch")
+            changed.add(name)
+    for name in NAMES:
+        role, old, contract = artifact.roles[name], start.pins[name], start.versions[name]
+        body = bodies[name]
+        version = old.version_id
+        if name in changed:
             verify_pins(api, start.pins)
             journal.emit("upload_requested", role=name, inherited_version=old.version_id)
             version = api.upload(name, body)
@@ -289,7 +303,7 @@ def cutover(
     if ready.pins != start.pins or ready.versions != start.versions:
         raise StageError("production_graph_changed_before_activation")
     current = ready.pins.copy()
-    for name in NAMES:
+    for name in activation_order:
         version = candidates[name]
         if current[name].version_id == version:
             continue

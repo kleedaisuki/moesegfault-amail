@@ -86,8 +86,12 @@ def inspect_evidence(file: Path, run_id: str, source_sha: str) -> str:
     return checksum
 
 
-def apply_evidence(file: Path, run_id: str, source_sha: str | None = None) -> Evidence:
+def apply_evidence(
+    file: Path, run_id: str, source_sha: str | None = None, *, activation_order: tuple[str, ...] = ROLES,
+) -> Evidence:
     """Classify a recorded apply; a durable request is unresolved until terminal verification."""
+    require(len(activation_order) == len(ROLES) and set(activation_order) == set(ROLES),
+            "has invalid activation order")
     journal = records(file, run_id, source_sha)
     _, pins = predecessor(journal[0])
     current = pins.copy()
@@ -118,7 +122,7 @@ def apply_evidence(file: Path, run_id: str, source_sha: str | None = None) -> Ev
     candidates = {role: uploads.get(role, pin[1]) for role, pin in pins.items()}
     require(selected["versions"] == candidates, "has invalid verified candidates")
     index += 1
-    for role in ROLES:
+    for role in activation_order:
         version = candidates[role]
         if version == pins[role][1]:
             continue

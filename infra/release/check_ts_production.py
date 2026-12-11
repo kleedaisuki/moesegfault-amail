@@ -26,6 +26,8 @@ RECEIPT = ROOT / "infra/release/typescript-production.json"
 PLAN = ROOT / "infra/release/typescript-production-plan.json"
 LEASE_RECEIPT = ROOT / "infra/release/typescript-production-receipt-v0.5.0.json"
 LEASE_PLAN = ROOT / "infra/release/typescript-production-upgrade-v0.5.0.json"
+PRODUCT_RECEIPT = ROOT / "infra/release/typescript-production-receipt-v0.5.1.json"
+PRODUCT_PLAN = ROOT / "infra/release/typescript-production-product-patch-v0.5.1.json"
 RUNTIME = ("workers/ts", "workers/deployment")
 SHA = re.compile("[0-9a-f]{40}")
 DIGEST = re.compile("[0-9a-f]{64}")
@@ -121,9 +123,16 @@ def verify_live(scripts: dict[str, str], workers: dict[str, Worker],
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lease-upgrade", action="store_true", help="use the separately admitted v0.5.0 production receipt")
+    lane = parser.add_mutually_exclusive_group()
+    lane.add_argument("--lease-upgrade", action="store_true", help="use the separately admitted v0.5.0 production receipt")
+    lane.add_argument("--product-patch", action="store_true", help="use the separately admitted v0.5.1 production receipt")
     args = parser.parse_args()
-    receipt, plan = (LEASE_RECEIPT, LEASE_PLAN) if args.lease_upgrade else (RECEIPT, PLAN)
+    if args.product_patch:
+        receipt, plan = PRODUCT_RECEIPT, PRODUCT_PLAN
+    elif args.lease_upgrade:
+        receipt, plan = LEASE_RECEIPT, LEASE_PLAN
+    else:
+        receipt, plan = RECEIPT, PLAN
     try:
         scripts = script_names(ROOT)
         source, workers = admit(receipt, scripts)
