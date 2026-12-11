@@ -9,7 +9,7 @@ using Tomlyn.Serialization;
 
 namespace Amail;
 
-internal sealed record OutboundDraft(byte[] Bytes, string Sender, string[] Recipients);
+internal sealed record OutboundDraft(byte[] Bytes, string Sender, string? SenderName, string[] Recipients);
 
 internal static partial class Archive
 {
@@ -40,13 +40,13 @@ internal static partial class Archive
         }
 
         // The bytes, not a reconstructed document, are the idempotent send payload.
-        return new(bytes, draft.Sender, draft.Recipients);
+        return new(bytes, draft.Sender, draft.SenderName, draft.Recipients);
     }
 
     internal static byte[] ReadInbound(string path) =>
         ReadBounded(path, MaxInboundArchive, "inbound archive exceeds 25 MiB limit");
 
-    internal static void Pack(string directory, string output)
+    internal static void Pack(string directory, string output, Func<string, string?>? defaultSenderName = null)
     {
         Require(UnixPath.DirectoryExists(directory), "draft must be a directory");
         Require(!Exists(output), "output archive already exists");
@@ -59,7 +59,7 @@ internal static partial class Archive
             using (var file = PrivateFile(temporary))
             {
                 using (var zip = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true))
-                    WriteDraft(zip, directory, files, needsText);
+                    WriteDraft(zip, directory, files, needsText, defaultSenderName);
                 file.Flush(flushToDisk: true);
             }
             _ = OutboundDraft(temporary);
@@ -321,8 +321,13 @@ internal static partial class Archive
         using var source = entry.Open();
         byte[] bytes = new byte[(int)entry.Length];
         source.ReadExactly(bytes);
+        return ReadUtf8(bytes, entry.FullName);
+    }
+
+    private static string ReadUtf8(ReadOnlySpan<byte> bytes, string name)
+    {
         try { return Utf8.GetString(bytes); }
-        catch (DecoderFallbackException cause) { throw new InvalidDataException($"{entry.FullName} must be UTF-8", cause); }
+        catch (DecoderFallbackException cause) { throw new InvalidDataException($"{name} must be UTF-8", cause); }
     }
 
     private static List<string> Gather(string directory)
@@ -364,7 +369,8 @@ internal static partial class Archive
         return a.Length.CompareTo(b.Length);
     }
 
-    private static void WriteDraft(ZipArchive zip, string directory, List<string> files, bool needsText)
+    private static void WriteDraft(ZipArchive zip, string directory, List<string> files, bool needsText,
+        Func<string, string?>? defaultSenderName)
     {
         int remaining = MaxOutboundUncompressed;
         foreach (string relative in files)
@@ -374,6 +380,11 @@ internal static partial class Archive
             using var source = OpenDraftFile(Path.Combine(directory, relative));
             var entry = CreateEntry(zip, name, CompressionLevel.Optimal);
             using var target = entry.Open();
+            if (name == "manifest.toml" && defaultSenderName is not null)
+            {
+                remaining -= WriteManifest(source, target, remaining, defaultSenderName);
+                continue;
+            }
             CopyCapped(source, target, remaining, "archive expands beyond limit");
             remaining -= checked((int)source.Position);
         }
@@ -388,22 +399,53 @@ internal static partial class Archive
         }
     }
 
-    private static (string Sender, string[] Recipients) ParseManifest(string contents, ICollection<string> names)
+    private static int WriteManifest(Stream source, Stream target, int remaining, Func<string, string?> defaultSenderName)
     {
-        TomlTable table;
+        int max = Math.Min(remaining, MaxManifest);
+        using var buffer = new MemoryStream();
+        CopyCapped(source, buffer, max, "manifest too large");
+        ReadOnlySpan<byte> original = buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length));
+        int bom = original.StartsWith((ReadOnlySpan<byte>)[0xef, 0xbb, 0xbf]) ? 3 : 0;
+        var metadata = ReadManifest(ReadUtf8(original[bom..], "manifest.toml"));
+        if (metadata.ContainsKey("from_name") || defaultSenderName(RequiredString(metadata, "from")) is not { } name)
+        {
+            target.Write(original);
+            return original.Length;
+        }
+
+        // Snapshot the default into the bytes that the send intent binds.
+        string prefix = TomlSerializer.Serialize(new TomlTable { ["from_name"] = name }, ArchiveToml.Default.TomlTable);
+        byte[] field = Utf8.GetBytes(prefix.TrimEnd('\r', '\n') + "\n");
+        Require(field.Length <= max - original.Length, "manifest too large");
+        target.Write(original[..bom]);
+        target.Write(field);
+        target.Write(original[bom..]);
+        return original.Length + field.Length;
+    }
+
+    private static TomlTable ReadManifest(string contents)
+    {
         try
         {
-            table = TomlSerializer.Deserialize(contents, ArchiveToml.Default.TomlTable)
+            return TomlSerializer.Deserialize(contents, ArchiveToml.Default.TomlTable)
                 ?? throw new InvalidDataException("invalid draft manifest");
         }
         catch (TomlException error)
         {
             throw new InvalidDataException(error.Message, error);
         }
-        Only(table, "version", "from", "to", "cc", "bcc", "subject", "reply_to", "in_reply_to", "references", "assets");
+    }
+
+    private static (string Sender, string? SenderName, string[] Recipients) ParseManifest(string contents, ICollection<string> names)
+    {
+        var table = ReadManifest(contents);
+        Only(table, "version", "from", "from_name", "to", "cc", "bcc", "subject", "reply_to", "in_reply_to", "references", "assets");
         Require(table.TryGetValue("version", out object? version) && version is long and 1, "unsupported archive version");
         string from = RequiredString(table, "from");
         Require(ValidAddress(from), "invalid sender");
+        string? fromName = OptionalString(table, "from_name");
+        Require(fromName is null or "" || SenderDisplayName.IsValid(fromName),
+            "from_name must be empty or single-line text of 1–512 UTF-8 bytes");
         string[] to = Strings(table, "to", required: true);
         string[] cc = Strings(table, "cc");
         string[] bcc = Strings(table, "bcc");
@@ -418,7 +460,7 @@ internal static partial class Archive
         Require(references.Length <= 20 && references.All(NoLineBreak), "invalid references");
         Require(names.Contains("body.txt") || names.Contains("body.html"), "archive needs body.txt or body.html");
         ValidateAssets(table, names);
-        return (from, recipients);
+        return (from, fromName == "" ? null : fromName, recipients);
     }
 
     private static void ValidateAssets(TomlTable manifest, ICollection<string> names)

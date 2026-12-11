@@ -46,7 +46,32 @@ five release platforms, without repeating unrelated native or mail suites.
 
 The complete token set is encrypted with ChaCha20-Poly1305 and stored in `AMAIL_HOME/auth.sqlite3`. A fresh 96-bit nonce is generated for every write. AEAD associated data binds the ciphertext to the exact configured issuer and OAuth client ID. The SQLite table stores nonce, ciphertext, and a session key; it stores no plaintext token or mail content. The operating system protects the small random key. On Unix, the database mode is set to `0600`, and the application directory is `0700`. The database is deliberately separate from `telemetry.sqlite3` so diagnostics cannot accidentally include credentials.
 
-An OS file lock serializes login, refresh and logout. The existing durable refresh-in-progress marker remains in `telemetry.sqlite3`: it contains only `(issuer, client_id, boolean)`, never tokens. The marker is committed before a rotating refresh call; any ambiguous outcome clears the local session rather than replaying a potentially consumed predecessor. Ciphertext replacement is a transaction **in the separate auth database**, not an atomic transaction with the telemetry marker. If a process crashes after ciphertext replacement but before clearing the marker, the next invocation conservatively discards the session, even if the new refresh token may have been valid. For legacy sessions whose keyring entry still contains JSON, a successful refresh writes encrypted SQLite first, then replaces the keyring JSON with the bounded v2 key; a crash before keyring replacement leaves the legacy session readable. Logout attempts to remove **both** the OS key and ciphertext even if either operation fails; deleting either half makes the remaining half unusable.
+An OS file lock serializes login, refresh and logout. The encrypted token tuple
+holds the pending refresh attempt and its original token endpoint. The daemon
+saves that tuple before sending the refresh request and atomically replaces it
+with the successor tuple on success. A restarted daemon can repeat the recorded
+attempt when the same endpoint advertises recovery. A transport, server, or
+response error preserves the tuple; an authoritative `invalid_grant` ends the
+local session. When an older issuer cannot recover an ambiguous attempt, amail
+keeps the existing credentials and asks for a fresh login rather than sending
+the potentially consumed predecessor again.
+
+A failed owner-token refresh leaves a compatibility profile selected. Cloud
+profile responses that explicitly invalidate that selection still deactivate
+it. `amail auth status` reads the saved owner session without cloud preflight.
+
+The legacy marker in `telemetry.sqlite3` contains only the session key and a
+state value. An older client sees a nonzero marker and fences refresh. The
+current client distinguishes a legacy ambiguous marker from its own marker:
+with a modern marker, the encrypted tuple determines whether a refresh is
+pending or already committed. A crash between saving the successor and clearing
+the marker therefore preserves the new session.
+
+When upgrading legacy JSON in the OS keyring, amail writes the encrypted tuple
+before replacing the keyring payload with the bounded v2 key. A crash before
+the replacement leaves the legacy entry readable. A refresh request starts
+only after this transition completes. Logout still attempts to remove both
+the platform key and ciphertext in keyring mode.
 
 The browser loopback callback is acknowledged **only after** token exchange, ID-token validation, encrypted persistence, and refresh-marker reset. A failure receives a generic static page with no token, code, state, or detailed exception. The CLI remains the diagnostic channel. Response headers prohibit caching, framing, and outgoing referrers, and a restrictive CSP blocks all network resources. This corrects the earlier false-success page that could appear before Windows rejected an oversized keyring value.
 
@@ -61,6 +86,12 @@ fixtures without an insecure-TLS bypass. Restart the daemon after changing its
 process-level CA configuration.
 
 Focused tests exercise a token set larger than the Windows limit, bounded keyring payload, encryption/decryption, wrong-key, wrong-issuer, tampered-ciphertext rejection, and fragmented/oversized loopback request lines. Cross-platform compilation and tests run in GitHub Actions; live login must be re-exercised with a CI-built Windows binary after deployment.
+
+The [native HTTPS journey](../scripts/device_journey.mjs) exercises owner refresh
+through the actual CLI and daemon: an ordinary command using a still-valid access
+token, transport and response failures, committed rotation with a lost response,
+restart and recovery of the original attempt, and explicit grant rejection. It
+also exercises compatibility profiles and an issuer without refresh recovery.
 
 ## Completion-page audit (2026-10-01)
 

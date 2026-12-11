@@ -3,9 +3,10 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import https from 'node:https';
+import { createServer as createSocketServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -14,8 +15,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { values } = parseArgs({ options: {
   binary: { type: 'string' }, 'browser-module': { type: 'string' }, output: { type: 'string' },
   certificate: { type: 'string' }, 'ca-certificate': { type: 'string' }, 'private-key': { type: 'string' },
+  suite: { type: 'string', default: 'device' }, 'file-key': { type: 'boolean' },
 } });
-for (const name of ['binary', 'browser-module', 'output', 'certificate', 'ca-certificate', 'private-key']) {
+assert.ok(['device', 'refresh', 'all'].includes(values.suite), 'Unknown --suite');
+assert.ok(!values['file-key'] || process.platform === 'linux', '--file-key requires Linux');
+const deviceSuite = values.suite !== 'refresh';
+const refreshSuite = values.suite !== 'device';
+for (const name of ['binary', 'output', 'certificate', 'ca-certificate', 'private-key', ...(deviceSuite ? ['browser-module'] : [])]) {
   assert.ok(values[name], `Missing --${name}`);
 }
 const binary = await realpath(values.binary);
@@ -32,8 +38,15 @@ const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'synthetic-device-key
 const grants = new Map();
 const credentials = new Set();
 const refreshes = [];
+const refreshRequests = new Map();
+const recoveries = new Map();
+const attempts = new Set();
 const revocations = [];
+const billingTokens = [];
 const clients = new Map();
+let recoveryAdvertised = false;
+let failDiscovery = false;
+let tokenEndpoint;
 let issuer;
 let fixtureError;
 let browser;
@@ -58,7 +71,7 @@ function tokens(client, refreshed = false) {
   const id = jwt(client, client.endsWith('-wrong-audience') ? 'another-client' : client);
   credentials.add(id);
   return { access_token: access, refresh_token: refresh, token_type: 'Bearer',
-    expires_in: refreshed ? 600 : 0,
+    expires_in: refreshed ? 600 : client.endsWith('-refresh-live') ? 30 : 0,
     id_token: id,
     scope: 'openid profile offline_access' };
 }
@@ -72,16 +85,59 @@ async function body(request) {
   for await (const chunk of request) chunks.push(chunk);
   return new URLSearchParams(Buffer.concat(chunks).toString());
 }
+
+function dropRefreshReply(response, reply) {
+  const json = Buffer.from(JSON.stringify(reply));
+  response.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': json.length,
+    'x-moesegfault-correlation-id': 'synthetic-correlation-id' });
+  response.write(json.subarray(0, 5), () => response.destroy());
+}
+
+function refresh(response, form) {
+  const client = form.get('client_id');
+  const previous = form.get('refresh_token');
+  const attempt = form.get('amail_refresh_attempt');
+  const requests = refreshRequests.get(client) ?? [];
+  requests.push({ previous, attempt });
+  refreshRequests.set(client, requests);
+  if (recoveryAdvertised) {
+    assert.match(attempt, /^[0-9a-f]{32}$/);
+    attempts.add(attempt);
+  } else {
+    assert.equal(attempt, null, 'A legacy token endpoint must receive ordinary OAuth form fields');
+  }
+  const recovered = recoveries.get(previous);
+  if (recovered) {
+    assert.equal(attempt, recovered.attempt, 'A lost response must retry the exact committed attempt');
+    assert.equal(clients.get(recovered.reply.refresh_token), client);
+    return json(response, 200, recovered.reply);
+  }
+  assert.equal(clients.get(previous), client);
+  const mode = client.slice('amail-device-test-'.length);
+  if (mode === 'refresh-lost' && requests.length === 1)
+    return json(response, 503, { error: 'temporarily_unavailable' });
+  clients.delete(previous);
+  if (mode === 'refresh-revoked') return json(response, 400, { error: 'invalid_grant' });
+  const reply = tokens(client, true);
+  refreshes.push({ previous, current: reply.refresh_token, access: reply.access_token });
+  if (mode === 'refresh-lost') recoveries.set(previous, { attempt, reply });
+  if (mode === 'refresh-lost' || mode === 'refresh-legacy') return dropRefreshReply(response, reply);
+  return json(response, 200, reply);
+}
+
 const server = https.createServer({ cert: await readFile(certificate), key: await readFile(values['private-key']) },
   async (request, response) => {
     try {
       const url = new URL(request.url, issuer);
+      if (url.pathname === '/favicon.ico') return response.writeHead(204).end();
       if (url.pathname === '/.well-known/openid-configuration') {
+        if (failDiscovery) return json(response, 503, { error: 'temporarily_unavailable' });
         return json(response, 200, { issuer, authorization_endpoint: `${issuer}/authorize`,
-          token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/jwks`,
+          token_endpoint: tokenEndpoint ?? `${issuer}/token`, jwks_uri: `${issuer}/jwks`,
           revocation_endpoint: `${issuer}/revoke`, device_authorization_endpoint: `${issuer}/device_authorization`,
           grant_types_supported: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:device_code'],
-          code_challenge_methods_supported: ['S256'], authorization_response_iss_parameter_supported: true });
+          code_challenge_methods_supported: ['S256'], authorization_response_iss_parameter_supported: true,
+          ...(recoveryAdvertised ? { amail_refresh_recovery_supported: true } : {}) });
       }
       if (url.pathname === '/jwks') return json(response, 200, { keys: [jwk] });
       if (url.pathname === '/device_authorization') {
@@ -120,14 +176,7 @@ const server = https.createServer({ cert: await readFile(certificate), key: awai
       }
       if (url.pathname === '/token') {
         const form = await body(request);
-        if (form.get('grant_type') === 'refresh_token') {
-          const previous = form.get('refresh_token');
-          assert.equal(clients.get(previous), form.get('client_id'));
-          clients.delete(previous);
-          const reply = tokens(form.get('client_id'), true);
-          refreshes.push({ previous, current: reply.refresh_token });
-          return json(response, 200, reply);
-        }
+        if (form.get('grant_type') === 'refresh_token') return refresh(response, form);
         assert.equal(form.get('grant_type'), 'urn:ietf:params:oauth:grant-type:device_code');
         assert.equal(form.has('redirect_uri'), false);
         assert.equal(form.has('code_verifier'), false);
@@ -154,8 +203,18 @@ const server = https.createServer({ cert: await readFile(certificate), key: awai
         return json(response, 200, { profile_id: 'b8253038-1adf-4f57-a2eb-95a887442130',
           session_token: 'e2d6f8c4-4f13-4e66-b972-ec7be185d3ea', expires_at: clock() + 3600 });
       }
-      if (url.pathname === '/v1/billing') return json(response, 200, { plan: 'free', synthetic: true });
-      throw new Error('Unexpected fixture endpoint');
+      if (url.pathname === '/v1/lease-sessions') {
+        assert.ok(credentials.has(request.headers.authorization?.slice('Bearer '.length)));
+        return json(response, 200, { lease_session: 'e2d6f8c4-4f13-4e66-b972-ec7be185d3ea',
+          expires_at: clock() + 3600, inbound_policy: 1 });
+      }
+      if (url.pathname === '/v1/billing') {
+        const access = request.headers.authorization?.slice('Bearer '.length);
+        assert.ok(credentials.has(access) && access.startsWith('access-'));
+        billingTokens.push(access);
+        return json(response, 200, { plan: 'free', synthetic: true });
+      }
+      throw new Error(`Unexpected fixture endpoint: ${request.method} ${url.pathname}`);
     } catch (error) {
       fixtureError = error;
       if (!response.headersSent) json(response, 500, { error: 'fixture_error' });
@@ -198,18 +257,19 @@ async function until(predicate, label, timeout = 20000) {
 async function finish(state, expected) {
   await until(() => state.settled, 'CLI did not complete');
   assert.equal(await state.done, expected, `Unexpected CLI status in ${phase}: ${state.stderr}`);
-  for (const credential of [...credentials, ...grants.keys()]) {
+  for (const credential of [...credentials, ...grants.keys(), ...attempts]) {
     assert.ok(!state.stdout.includes(credential) && !state.stderr.includes(credential), 'Private protocol value in output');
   }
   assert.ok(!fixtureError, 'Fixture request failed');
   active = null;
   return state.lines;
 }
-async function localCommand(home, mode, args) {
+async function localCommand(home, mode, args, allowOffline = false) {
   active = launch(home, mode, args);
   await until(() => /http:\/\/127\.0\.0\.1:\d+\/authorize\/[0-9a-f-]+/.test(active.stderr) || active.settled,
     'Expected operation approval');
   const url = active.stderr.match(/http:\/\/127\.0\.0\.1:\d+\/authorize\/[0-9a-f-]+/)?.[0];
+  if (!url && allowOffline) return finish(active, 0);
   assert.ok(url, `Expected ordinary user-profile approval in ${phase}`);
   const page = await context.newPage();
   await page.goto(url);
@@ -217,15 +277,22 @@ async function localCommand(home, mode, args) {
   await page.close();
   return finish(active, 0);
 }
-async function home(mode) {
+async function home(mode, { yolo = false, compat = true }) {
   const value = path.join(workspace, mode);
   await mkdir(value);
-  await writeFile(path.join(value, 'config.toml'), 'yolo = false\n[compat]\nprofiles = true\n', { mode: 0o600 });
+  let config = `yolo = ${yolo}\n`;
+  if (compat) config += '[compat]\nprofiles = true\n';
+  if (values['file-key']) {
+    const key = path.join(value, 'vault-key');
+    await writeFile(key, randomBytes(32), { mode: 0o600 });
+    config += `[credentials]\nbackend = "file"\nkey_file = ${JSON.stringify(key)}\n`;
+  }
+  await writeFile(path.join(value, 'config.toml'), config, { mode: 0o600 });
   homes.push({ home: value, mode });
   return value;
 }
-async function startLogin(mode) {
-  const directory = await home(mode);
+async function startLogin(mode, options = {}) {
+  const directory = await home(mode, options);
   active = launch(directory, mode, ['auth', 'login', '--device-code', '--no-browser']);
   await until(() => active.lines.some((line) => line.user_code) || active.settled, 'Device instructions missing');
   const instruction = active.lines.find((line) => line.user_code);
@@ -240,7 +307,7 @@ async function noSavedTokens(directory) {
   assert.ok(!names.includes('auth.sqlite3'), 'Failed login must not persist credentials');
 }
 
-try {
+async function deviceJourney() {
   const { chromium } = await import(pathToFileURL(await realpath(values['browser-module'])).href);
   browser = await chromium.launch({ headless: true });
   context = await browser.newContext({ ignoreHTTPSErrors: true });
@@ -277,7 +344,7 @@ try {
   const logout = await localCommand(success.directory, 'success', ['auth', 'logout']);
   assert.equal(logout.at(-1).authenticated, false);
   assert.deepEqual(revocations, [refreshes[0].current], 'Logout must revoke rotated refresh token');
-  const status = await localCommand(success.directory, 'success', ['auth', 'status']);
+  const status = await localCommand(success.directory, 'success', ['auth', 'status'], true);
   assert.equal(status.at(-1).authenticated, false);
   await page.close();
 
@@ -327,6 +394,116 @@ try {
   await finish(active, 1);
   await noSavedTokens(wrong.directory);
   await wrongPage.close();
+}
+
+async function command(directory, mode, args, expected = 0) {
+  const state = active = launch(directory, mode, args);
+  const lines = await finish(state, expected);
+  return { lines, stderr: state.stderr };
+}
+
+async function approveFixture(mode, compat = false) {
+  const login = await startLogin(mode, { yolo: true, compat });
+  login.grant.decision = 'approve';
+  assert.equal((await finish(active, 0)).at(-1).authenticated, true);
+  return login;
+}
+
+async function expectRefreshError(login, code, nextAction, details = {}) {
+  const { stderr } = await command(login.directory, login.grant.mode, ['billing', 'status'], 1);
+  const result = stderr.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line))
+    .find((line) => line.event === 'error');
+  assert.equal(result?.data?.code, code, stderr);
+  assert.equal(result?.data?.next_action, nextAction, stderr);
+  for (const [field, value] of Object.entries(details)) assert.equal(result.data.details[field], value, stderr);
+}
+
+async function expectSession(login, authenticated) {
+  const { lines } = await command(login.directory, login.grant.mode, ['auth', 'status']);
+  assert.equal(lines.at(-1)?.authenticated, authenticated);
+}
+
+async function refreshJourney() {
+  recoveryAdvertised = true;
+  phase = 'valid-access-token-reuse';
+  const live = await approveFixture('refresh-live');
+  assert.equal((await command(live.directory, live.grant.mode, ['billing', 'status'])).lines.at(-1)?.synthetic, true);
+  assert.equal(refreshRequests.get(live.grant.client), undefined, 'A usable 30-second access token needs no refresh');
+
+  phase = 'refresh-response-recovery';
+  const retry = await approveFixture('refresh-lost');
+  const rotations = refreshes.length;
+  failDiscovery = true;
+  await expectRefreshError(retry, 'identity_refresh_failed', 'retry_later');
+  failDiscovery = false;
+  assert.equal(refreshRequests.get(retry.grant.client), undefined, 'Discovery failure sends no refresh POST');
+  await expectRefreshError(retry, 'identity_refresh_failed', 'retry_later', { http_status: 503 });
+  await expectSession(retry, true);
+  assert.equal(refreshes.length, rotations, 'The fixture rejected the 503 refresh before rotating');
+  await expectRefreshError(retry, 'identity_refresh_failed', 'retry_later', {
+    http_status: 200, correlation_id: 'synthetic-correlation-id',
+  });
+  await expectSession(retry, true);
+  assert.equal(refreshes.length, rotations + 1, 'Identity has committed the refresh before dropping the response');
+  recoveryAdvertised = false;
+  await expectRefreshError(retry, 'identity_refresh_pending', 'retry_later');
+  assert.equal(refreshRequests.get(retry.grant.client).length, 2, 'The in-flight attempt waits for an issuer that can recover it');
+  recoveryAdvertised = true;
+  await command(retry.directory, retry.grant.mode, ['daemon', 'stop']);
+
+  assert.equal((await command(retry.directory, retry.grant.mode, ['billing', 'status'])).lines.at(-1)?.synthetic, true);
+  const requests = refreshRequests.get(retry.grant.client);
+  assert.deepEqual(requests, [requests[0], requests[0], requests[0]], 'All three refresh requests use one attempt');
+  const rotation = refreshes.at(-1);
+  assert.equal(billingTokens.at(-1), rotation.access, 'The recovered access token authenticates the mail request');
+  assert.deepEqual(refreshes.slice(rotations), [rotation], 'Recovery must not rotate a second time');
+  await command(retry.directory, retry.grant.mode, ['daemon', 'stop']);
+  await command(retry.directory, retry.grant.mode, ['billing', 'status']);
+  assert.equal(requests.length, 3, 'A restart must load the committed successor without contacting the token endpoint');
+  await command(retry.directory, retry.grant.mode, ['auth', 'logout']);
+  assert.equal(revocations.at(-1), rotation.current, 'The recovered successor is the locally stored refresh token');
+
+  phase = 'refresh-revocation';
+  const denied = await approveFixture('refresh-revoked');
+  await expectRefreshError(denied, 'identity_oauth_error', 'login', {
+    oauth_error: 'invalid_grant', http_status: 400, correlation_id: 'synthetic-correlation-id',
+  });
+  await expectSession(denied, false);
+
+  phase = 'compat-profile-after-refresh-failure';
+  const compat = await approveFixture('refresh-compat', true);
+  failDiscovery = true;
+  await expectRefreshError(compat, 'identity_refresh_failed', 'retry_later');
+  await expectSession(compat, true);
+  failDiscovery = false;
+  assert.equal((await command(compat.directory, compat.grant.mode, ['billing', 'status'])).lines.at(-1)?.synthetic, true);
+  assert.equal(refreshRequests.get(compat.grant.client).length, 1, 'The same compatibility profile can retry after discovery recovers');
+
+  phase = 'legacy-refresh-uncertainty';
+  recoveryAdvertised = false;
+  const legacy = await approveFixture('refresh-legacy');
+  const disconnected = createSocketServer((socket) => socket.destroy());
+  await new Promise((resolve) => disconnected.listen(0, '127.0.0.1', resolve));
+  try {
+    tokenEndpoint = `https://127.0.0.1:${disconnected.address().port}/token`;
+    await expectRefreshError(legacy, 'identity_refresh_failed', 'retry_later');
+  } finally {
+    tokenEndpoint = undefined;
+    await new Promise((resolve) => disconnected.close(resolve));
+  }
+  assert.equal(refreshRequests.get(legacy.grant.client), undefined, 'TLS disconnect precedes refresh transmission');
+  await expectSession(legacy, true);
+  await expectRefreshError(legacy, 'identity_refresh_failed', 'login');
+  await expectSession(legacy, true);
+  await command(legacy.directory, legacy.grant.mode, ['daemon', 'stop']);
+  await expectRefreshError(legacy, 'identity_refresh_unrecoverable', 'login');
+  assert.equal(refreshRequests.get(legacy.grant.client).length, 1, 'The legacy predecessor must not be sent twice');
+  await expectSession(legacy, true);
+}
+
+try {
+  if (deviceSuite) await deviceJourney();
+  if (refreshSuite) await refreshJourney();
   phase = 'cleanup';
 } finally {
   if (active && !active.settled) {
@@ -346,8 +523,12 @@ assert.equal(phase, 'cleanup');
 await writeFile(path.join(output, 'acceptance.json'), JSON.stringify({
   schema: 'amail-device-acceptance/v1', outcome: 'passed', fixture: 'synthetic-https-identity',
   binary_sha256: createHash('sha256').update(await readFile(binary)).digest('hex'),
-  checks: ['remote-device-login-no-loopback', 'explicit-browser-approval', 'first-poll-delay',
+  checks: [...(deviceSuite ? ['remote-device-login-no-loopback', 'explicit-browser-approval', 'first-poll-delay',
     'persistent-slow-down', 'nonce-free-rs256-id-token', 'encrypted-session', 'refresh-rotation',
-    'rotated-refresh-revocation', 'denial', 'server-expiry-correlation', 'local-deadline', 'cancellation', 'wrong-audience'],
+    'rotated-refresh-revocation', 'denial', 'server-expiry-correlation', 'local-deadline', 'cancellation', 'wrong-audience'] : []),
+  ...(refreshSuite ? ['reuse-valid-access-token', 'refresh-discovery-preflight', 'refresh-503-preserves-session', 'refresh-loss-recovers-after-daemon-stop',
+    'pending-refresh-waits-for-issuer-recovery', 'recovered-session-persisted', 'invalid-grant-reauthorization',
+    'compat-profile-and-auth-status-survive-discovery-failure', 'legacy-predispatch-connection-retry',
+    'legacy-uncertainty-preserves-local-session'] : [])],
 }, null, 2));
-console.log('Synthetic native device journey passed; no deployed Identity or payment claim.');
+console.log(`Synthetic native ${values.suite} journey passed; no deployed Identity or payment claim.`);

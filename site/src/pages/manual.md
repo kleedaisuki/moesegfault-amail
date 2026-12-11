@@ -18,7 +18,7 @@ amail 是一个面向 AI Agent 的命令行邮件客户端。你在浏览器里�
 
 ### 可以直接交给 Agent 的首次任务
 
-> 请确认当前真正公开的 amail 版本，按我的系统选择 CLI，使用该 Release 的 SHA256SUMS 校验后安装；如果尚未完整发布，不要用候选包替代。优先从 `amail skill overview` 读取指引；旧客户端或需要单独安装 Skill 的环境，使用同版且经校验的 Skill ZIP。先说明语义索引默认关闭及启用后的第三方处理方式，再启动 `amail login`，让我自己完成浏览器授权。检查会话与现有地址，优先复用启用的地址。随后只准备我明确授权的任务通知，不要求我学习命令，也不索要口令或令牌。
+> 请按我的系统安装已经完整发布的 amail，用该 Release 的 SHA256SUMS 校验安装包。根据已安装版本选择工作流入口；如果需要独立 Skill，使用已校验的同版 Skill ZIP。由我在浏览器完成登录；之后请检查会话并复用已启用的任务邮箱。普通任务保持语义索引默认关闭，只有我提出启用时才说明第三方处理方式。邮件准备和 CLI 操作由你完成。
 
 ## 订阅与用量
 
@@ -46,30 +46,19 @@ CLI 返回短码 `user_code`、核验页面 `verification_uri` 和会话 `sessio
 
 **升级边界：** 普通操作直接使用邮箱租约；已有脚本如需保留旧 Profile 流程，可在配置中显式启用兼容模式。新旧客户端共享服务端读写排他规则。保留已有状态与未决发送记录，并使用同版本配套 Skill。
 
-## 从小入口探索完整工作流
+## Agent 按任务发现工具
 
-以下工作流继续适用。页面顶部的发布状态、实际安装版本与服务端策略分别决定安装来源、命令可用性和操作授权；文档本身不开放发送。先检查 `amail --version` 和命令帮助，再用 `amail discover` 探索当前版本支持的工作流。
+先用 `amail discover` 看**当前安装版本**的离线能力目录。目录包含 `agent` 时，Agent 从 `amail discover agent` 选一个任务，读取该任务的具体参数和恢复路径：
 
-渐进式披露（Progressive Disclosure）不是删掉复杂能力，而是让 Agent 按任务逐步进入可查询的空间：
+| 当前任务 | 只读这一份入口 | 按需展开 |
+| --- | --- | --- |
+| 查某个邮箱的未读 | `amail discover agent.read` | 缺租约时申请该邮箱的读租约；选中邮件后才取元数据或正文。 |
+| 发送或恢复一次通知 | `amail discover agent.send` | 草稿字段见 `draft.schema`；提交结果丢失后，按原发送 ID 查询。 |
+| 给一封来信写回复 | `amail discover agent.reply` | 先取实际邮件头中的关系字段；确认目的地后转入发信任务。 |
 
-```sh
-amail discover
-amail discover send
-amail discover events
-```
+这些入口使用结构化参数数组（`argv`）：按输入名填值，并将每项作为一个独立参数执行。普通邮件记录继续走 JSON Lines 标准输出；`--machine` 在标准错误上单独报告缺租约、续查和完成状态。`search_complete` 的 `result_count: 0` 表示这一页确实没有结果。`amail mailbox status` 查看本终端由守护进程记录的租约，实际访问仍以服务端校验为准。
 
-第一条仅返回离线主题目录；需要发送恢复、事件字段或任务示例时，再查看对应主题及它列出的子主题。它说明**当前安装的客户端**，不替服务端宣布权限。普通检索仍是小份 JSON Lines；正文、投递反馈、发送政策不会挤进每一条结果。
-
-v0.5 的 `amail skill` 是另一个入口：它给 Agent 读工作指引；上面的 `discover` 说明 CLI 能力和字段。
-
-```sh
-amail skill
-amail skill overview
-amail skill send
-amail skill search --json
-```
-
-第一条只列主题，`overview` 打印总览，其他主题各打印一份原始 Markdown。加 `--json` 会返回一个带版本的结构化对象。这些命令无须联网、登录、读取配置或启动守护进程，内容与同版 Agent Skill ZIP 同源。旧客户端可使用对应发行版的独立 Skill ZIP。
+在已安装版本只提供基础主题时，用 `amail discover TOPIC` 查看能力、`amail skill overview` 获取总览。需要详细检索规则时，`amail skill search --json` 返回带版本的原始 Markdown；任务入口则直接给 Agent 参数和下一步。两类入口都离线运行，同版 Skill ZIP 也可用于加载指引。
 
 ### 中断后找回同一次发送
 
@@ -458,6 +447,16 @@ to = ["friend@example.org"]
 subject = "Hello from amail"
 ```
 
+如果 `amail discover draft.schema` 列出 `from_name`，可以用它设置收件人看到的发件人名称，例如 `from_name = "项目发布"`。`from` 仍填账号拥有的实际邮箱地址。常用名称可交给该邮箱在 `config.toml` 中的默认值：
+
+```toml
+[[mailbox]]
+address = "klee@mail.moesegfault.dev"
+from_name = "项目发布"
+```
+
+修改配置后重启守护进程，新草稿就会采用该默认值。草稿中的显式名称优先；用 `from_name = ""` 只显示地址。`pack` 将此时采用的名称写入 ZIP；恢复同一次发送时继续使用原 ZIP 和其中的名称。
+
 `body.txt` 是纯文本正文，`body.html` 是 HTML 正文；至少提供其中一个。两者都存在时，amail 会编译成同一封邮件的两种阅读形式。HTML 不需要包含完整网页，也不是邮件传输协议（MIME）原文；amail 会处理编码、多部分结构及资源引用。
 
 需要图片或附件时，将文件放在 `assets/`，并在 `manifest.toml` 里逐项声明。内嵌图片的例子：
@@ -474,8 +473,11 @@ cid = "chart"
 
 ```sh
 amail pack draft -o draft.zip
-amail send draft.zip
+amail mailbox acquire klee@mail.moesegfault.dev --mode write
+amail --machine send draft.zip --idempotency-key TASK_UUID
 ```
+
+提交前保存代表这一次发送的 `TASK_UUID`；结果中断时沿用这个 UUID 和已打包的 ZIP。
 
 ### 发送额度与密送
 

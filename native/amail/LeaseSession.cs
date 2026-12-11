@@ -41,14 +41,16 @@ internal sealed class LeaseSession(
     }
 
     internal async Task<LeaseRequest> RequestAsync(Func<string, bool> allowed,
-        Func<string, MailboxParticipantFilter?> readFilter, CancellationToken ct = default)
+        Func<string, MailboxParticipantFilter?> readFilter, string? requiredReadMailbox, CancellationToken ct = default)
     {
         var holder = GetHolder();
         await holder.Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            RequireKnownRead(holder, requiredReadMailbox);
             string token = await SessionAsync(holder, ct).ConfigureAwait(false);
             await RenewDueAsync(holder, allowed, ct).ConfigureAwait(false);
+            RequireKnownRead(holder, requiredReadMailbox);
             var holds = new JsonObject();
             JsonObject? inbound = null;
             foreach (var lease in holder.Mailboxes.Values.OrderBy(lease => lease.Address, StringComparer.Ordinal))
@@ -71,7 +73,44 @@ internal sealed class LeaseSession(
             }
             return new(token, holds.ToJsonString(), inbound?.ToJsonString());
         }
+        catch (CommandFailure error) when (requiredReadMailbox is { } address && RequiresAcquisition(error.Code))
+        {
+            throw new CommandFailure(error.Code, "acquire_mailbox", error.Message, Requirement(address, "read"));
+        }
         finally { holder.Gate.Release(); }
+    }
+
+    private static void RequireKnownRead(Holder holder, string? address)
+    {
+        if (address is null || holder.Mailboxes.TryGetValue(address, out var lease) && lease.ExpiresAt > Now())
+            return;
+        throw new CommandFailure("mailbox_lease_required", "acquire_mailbox",
+            $"acquire a read lease for {address} before searching it", Requirement(address, "read"));
+    }
+
+    internal static bool RequiresAcquisition(string code) =>
+        code is "mailbox_lease_required" or "mailbox_lease_expired" or "lease_session_expired";
+
+    internal static JsonObject Requirement(string address, string mode) => new() { ["address"] = address, ["mode"] = mode };
+
+    internal async Task<JsonObject> StatusAsync(CancellationToken ct = default)
+    {
+        var known = new JsonArray();
+        long observed = Now();
+        if (Holders.TryGetValue(key, out var holder))
+        {
+            await holder.Gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                observed = Now();
+                if (holder.ExpiresAt > observed)
+                    foreach (var lease in holder.Mailboxes.Values.OrderBy(lease => lease.Address, StringComparer.Ordinal))
+                        if (lease.ExpiresAt > observed) known.Add((JsonNode)lease.ToJson());
+            }
+            finally { holder.Gate.Release(); }
+        }
+        return new JsonObject { ["schema"] = "amail.mailbox.status.v1", ["source"] = "local_daemon",
+            ["observed_at"] = observed, ["leases"] = known };
     }
 
     internal async Task<JsonNode?> AcquireAsync(string address, string mode, CancellationToken ct = default)
@@ -286,7 +325,7 @@ internal sealed class LeaseSession(
             await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
             var reply = await JsonNode.ParseAsync(stream, cancellationToken: deadline.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
-                throw Rejected(response.StatusCode, reply);
+                throw Rejected(response.StatusCode, reply, payload);
             return reply;
         }
         catch (JsonException)
@@ -344,7 +383,7 @@ internal sealed class LeaseSession(
     private static CommandFailure InvalidResponse() =>
         new("invalid_lease_response", "inspect_state", "Mail returned an invalid lease response");
 
-    private static CommandFailure Rejected(HttpStatusCode status, JsonNode? response)
+    private static CommandFailure Rejected(HttpStatusCode status, JsonNode? response, JsonObject request)
     {
         string code = (MailJson.String(response, "code") ?? MailJson.String(response, "error")) switch
         {
@@ -355,7 +394,15 @@ internal sealed class LeaseSession(
             "lease_session_required" => "lease_session_required",
             _ => "lease_request_failed",
         };
-        return new(code, code == "invalid_lease_mode" ? "fix_input" : "inspect_state",
-            $"Mail rejected the lease request: {code}", new JsonObject { ["status"] = (int)status });
+        var details = new JsonObject { ["status"] = (int)status };
+        if (MailJson.String(request, "address") is { } address) details["address"] = address;
+        if (MailJson.String(request, "mode") is { } mode) details["mode"] = mode;
+        var next = code switch
+        {
+            "invalid_lease_mode" => "fix_input",
+            "mailbox_in_use" => "retry_later",
+            _ => "inspect_state",
+        };
+        return new(code, next, $"Mail rejected the lease request: {code}", details);
     }
 }

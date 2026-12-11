@@ -38,6 +38,8 @@ BLOCKLIST_MAILBOX = "runtime-allow@mail-staging.moesegfault.dev"
 BLOCKLIST_OWN_ID = "a0000000-0000-4000-8000-000000000004"
 BLOCKLIST_HIDDEN_ID = "a0000000-0000-4000-8000-000000000005"
 HEADLESS_SUBJECT = "Headless policy accepted"
+HEADLESS_FROM_NAME = '发布, "报告" — Café e\u0301 🐾'
+HEADLESS_OVERRIDE_NAME = "Release 日本語"
 HEADLESS_RECIPIENTS = ("to@outbound.example.test", "cc@outbound.example.test", "bcc@outbound.example.test")
 BLOCKED_RECIPIENT = "blocked@outbound.example.test"
 
@@ -372,8 +374,9 @@ def headless_journey(binary: Path, origin: str, certificate: Path, home: Path, *
     config = home / "config.toml"
     policy = (
         '[policy]\ndefault = "forbid"\n'
-        f'[[mailbox]]\naddress = "{MAILBOX}"\nactions = ["mark", "export"]\n'
+        f'[[mailbox]]\naddress = "{MAILBOX.upper()}"\nactions = ["mark", "export"]\n'
         f'read_from = ["origin@example.test"]\nsend_to = {json.dumps(HEADLESS_RECIPIENTS)}\n'
+        f'from_name = {json.dumps(HEADLESS_FROM_NAME, ensure_ascii=False)}\n'
         'max_daily_deliveries = 3\n'
         f'[[mailbox]]\naddress = "{BLOCKLIST_MAILBOX}"\ndefault = "allow"\n'
         'actions = ["delete", "export"]\nread_from = ["blocked@example.test"]\n'
@@ -406,15 +409,24 @@ def headless_journey(binary: Path, origin: str, certificate: Path, home: Path, *
         with local.open(origin + "/fixture/evidence", timeout=15) as result:
             return json.load(result)
 
-    def draft(name: str, recipients: tuple[str, ...]) -> Path:
+    def draft(name: str, recipients: tuple[str, ...], *, sender_name: str | None = None) -> Path:
+        source = home / Path(name).stem
+        source.mkdir()
         target = home / name
         to, cc, bcc = recipients
-        with ZipFile(target, "x") as archive:
-            archive.writestr("manifest.toml", (
-                f"version=1\nfrom='{MAILBOX}'\nto=['{to}']\ncc=['{cc}']\nbcc=['{bcc}']\n"
-                f"subject='{HEADLESS_SUBJECT}'\n"
-            ))
-            archive.writestr("body.txt", "Synthetic envelope policy journey.\n")
+        explicit_name = "" if sender_name is None else f"from_name = {json.dumps(sender_name, ensure_ascii=False)}\n"
+        manifest = (
+            f"version=1\nfrom='{MAILBOX}'\n{explicit_name}to=['{to}']\ncc=['{cc}']\nbcc=['{bcc}']\n"
+            f"subject='{HEADLESS_SUBJECT}'\n"
+        )
+        (source / "manifest.toml").write_text(manifest, encoding="utf-8")
+        (source / "body.txt").write_text("Synthetic envelope policy journey.\n", encoding="utf-8")
+        assert request("pack", str(source), "-o", str(target), terminal=writer)[0]["packed"]
+        with ZipFile(target) as archive:
+            snapshot = tomllib.loads(archive.read("manifest.toml").decode("utf-8"))
+        assert snapshot["from"] == MAILBOX
+        assert snapshot["from_name"] == (HEADLESS_FROM_NAME if sender_name is None else sender_name)
+        assert (source / "manifest.toml").read_text(encoding="utf-8") == manifest
         return target
 
     try:
@@ -428,7 +440,7 @@ def headless_journey(binary: Path, origin: str, certificate: Path, home: Path, *
         assert rules[MAILBOX] == {
             "address": MAILBOX, "default": "forbid", "actions": ["mark", "export"],
             "read_from": ["origin@example.test"], "send_to": sorted(HEADLESS_RECIPIENTS),
-            "max_daily_deliveries": 3,
+            "max_daily_deliveries": 3, "from_name": HEADLESS_FROM_NAME,
         }, rules
         assert rules[BLOCKLIST_MAILBOX] == {
             "address": BLOCKLIST_MAILBOX, "default": "allow", "actions": ["delete", "export"],
@@ -519,13 +531,15 @@ def headless_journey(binary: Path, origin: str, certificate: Path, home: Path, *
             assert error["details"]["recipient"] == BLOCKED_RECIPIENT, error
         assert evidence()["sendAttempts"] == 0, "denied envelope reached the Mail API"
         payload = draft("accepted-envelope.zip", HEADLESS_RECIPIENTS)
+        override = draft("override-sender.zip", HEADLESS_RECIPIENTS, sender_name=HEADLESS_OVERRIDE_NAME)
+        draft("address-only.zip", HEADLESS_RECIPIENTS, sender_name="")
         if outbound:
             key_one = "b0000000-0000-4000-8000-000000000001"
             key_two = "b0000000-0000-4000-8000-000000000002"
             key_three = "b0000000-0000-4000-8000-000000000003"
 
-            def send(*flags: str, key: str) -> dict[str, Any]:
-                return request(*flags, "send", str(payload), "--idempotency-key", key, terminal=writer)[0]
+            def send(*flags: str, key: str, bundle: Path = payload) -> dict[str, Any]:
+                return request(*flags, "send", str(bundle), "--idempotency-key", key, terminal=writer)[0]
 
             def cap(key: str, used: int) -> None:
                 error = rejected("mailbox_policy_daily_limit", "send", str(payload),
@@ -535,16 +549,18 @@ def headless_journey(binary: Path, origin: str, certificate: Path, home: Path, *
 
             accepted = send(key=key_one)
             assert accepted["state"] == "accepted", accepted
+            detail = request("get", accepted["id"], terminal=writer)[0]
+            assert detail["from"] == MAILBOX and detail["metadata"]["from_name"] == HEADLESS_FROM_NAME, detail
             replay = send(key=key_one)
             assert replay["state"] == "accepted" and replay["id"] == accepted["id"], (accepted, replay)
             cap(key_two, used=3)
-            bypassed = send("--yolo", key=key_two)
+            bypassed = send("--yolo", key=key_two, bundle=override)
             assert bypassed["state"] == "accepted" and bypassed["id"] != accepted["id"], bypassed
             cap(key_three, used=6)
             calls = evidence()["send"]["calls"]
             assert len(calls) == 2, calls
-            for call in calls:
-                assert call["subject"] == HEADLESS_SUBJECT and call["from"] == MAILBOX, calls
+            for call, name in zip(calls, (HEADLESS_FROM_NAME, HEADLESS_OVERRIDE_NAME), strict=True):
+                assert call["subject"] == HEADLESS_SUBJECT and call["from"] == {"email": MAILBOX, "name": name}, calls
                 for field, destination in zip(("to", "cc", "bcc"), HEADLESS_RECIPIENTS, strict=True):
                     assert call[field] == [destination], calls
             assert evidence()["sendAttempts"] == 3
@@ -566,8 +582,11 @@ def headless_journey(binary: Path, origin: str, certificate: Path, home: Path, *
             "allowlist and blocklist sender scopes cover sync, search, details and archives",
             "daemon origin is fixed; a one-shot YOLO leaves config intact and still needs a compatible lease",
             "forbidden mutations stay unapplied and each To/Cc/Bcc recipient is checked before submission",
+            "pack snapshots a configured display name; per-draft name and address-only overrides win",
             ("the full envelope reaches the synthetic provider; retries reuse the daily charge and YOLO still records usage"
              if outbound else "permitted To, Cc and Bcc reach the independent Worker send hold"),
+            *(["the synthetic Email binding receives exact display text and the same bare envelope address"]
+              if outbound else []),
         ]
     finally:
         subprocess.run([binary, "daemon", "stop"], cwd=home, env=env, timeout=15, capture_output=True)

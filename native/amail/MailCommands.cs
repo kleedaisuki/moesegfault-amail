@@ -16,9 +16,13 @@ internal static class MailCommands
             return new(ctx.Config.ApiBase, ctx.Auth.AccessTokenAsync, ctx.Session.RequestSessionAsync, ctx.Telemetry.Observe);
 
         var selected = LeaseSelection(ctx);
+        var requiredReadMailbox = SearchMailbox(ctx.Line);
         return new(ctx.Config.ApiBase, ctx.Auth.AccessTokenAsync, observe: ctx.Telemetry.Observe,
-            leaseSession: ct => ctx.RequireLeases().RequestAsync(selected, ctx.Policy.ReadFilter, ct));
+            leaseSession: ct => ctx.RequireLeases().RequestAsync(selected, ctx.Policy.ReadFilter, requiredReadMailbox, ct));
     }
+
+    private static string? SearchMailbox(CommandLine line) =>
+        line.Name == "search" && line.Option("mailbox") is { } mailbox ? MailboxPolicy.CanonicalMailbox(mailbox) : null;
 
     internal static Func<string, bool> LeaseSelection(CommandContext ctx)
     {
@@ -27,7 +31,7 @@ internal static class MailCommands
         {
             ("search", _) => line.Option("mailbox"),
             ("send", _) => ctx.PreparedDraft?.Sender,
-            ("address", "delete") or ("mailbox", _) => line.Positionals[0],
+            ("address", "delete") or ("mailbox", "export") => line.Positionals[0],
             _ => null,
         };
         var address = target is null ? null : MailboxPolicy.CanonicalMailbox(target);
@@ -52,9 +56,14 @@ internal static class MailCommands
 
     internal static async Task MailboxAsync(CommandContext ctx)
     {
-        var address = MailboxPolicy.CanonicalMailbox(ctx.Line.Positionals[0]);
         var leases = ctx.RequireLeases();
         var ct = ctx.Cancellation;
+        if (ctx.Line.Action == "status")
+        {
+            ctx.Output.Emit(await leases.StatusAsync(ct));
+            return;
+        }
+        var address = MailboxPolicy.CanonicalMailbox(ctx.Line.Positionals[0]);
         var policy = ctx.Policy;
         switch (ctx.Line.Action)
         {
@@ -190,7 +199,13 @@ internal static class MailCommands
                     global, mailbox, ctx.BypassPolicy);
         }
 
-        var result = await api.SendAsync(draft.Bytes, key, ctx.Cancellation);
+        JsonNode? result;
+        try { result = await api.SendAsync(draft.Bytes, key, ctx.Cancellation); }
+        catch (ApiFailure error) when (!ctx.Config.LegacyProfiles && LeaseSession.RequiresAcquisition(error.Code))
+        {
+            error.Details = LeaseSession.Requirement(draft.Sender, "write");
+            throw;
+        }
         try
         {
             // Acceptance is durable before stdout, and only this exact intent can release its key.
@@ -250,7 +265,8 @@ internal static class MailCommands
     {
         var line = ctx.Line;
         var ct = ctx.Cancellation;
-        if (!ctx.Config.LegacyProfiles && line.Option("mailbox") is { } mailbox)
+        var mailbox = ctx.Config.LegacyProfiles ? null : SearchMailbox(line);
+        if (mailbox is not null)
             ctx.Policy.Require(mailbox, MailboxAction.Read);
         var wait = line.Option("wait-seconds") is { } value
             ? ulong.Parse(value, System.Globalization.CultureInfo.InvariantCulture) : 900;
@@ -260,7 +276,7 @@ internal static class MailCommands
         var deadline = TimeSpan.FromSeconds(wait);
         var reply = line.Option("resume") is { } resume
             ? await ResumeAsync(line, api, resume, ct)
-            : await api.SearchAsync(SearchRequest(line), ct);
+            : await api.SearchAsync(SearchRequest(line, mailbox), ct);
         string? active = null;
         while (reply is SearchReply.Running running)
         {
@@ -284,7 +300,10 @@ internal static class MailCommands
             reply = await api.PollSearchJobAsync(id, ct);
         }
 
-        ctx.Output.EmitItems(((SearchReply.Complete)reply).Results, "messages", "items");
+        var results = ((SearchReply.Complete)reply).Results;
+        ctx.Output.EmitItems(results, "messages", "items");
+        if (ctx.Output.MachineMode && MailJson.Array(results, "messages", "items") is { } items)
+            ctx.Output.Event("search_complete", new JsonObject { ["result_count"] = items.Count });
     }
 
     private static Task<SearchReply> ResumeAsync(CommandLine line, MailApi api, string id, CancellationToken ct)
@@ -296,14 +315,14 @@ internal static class MailCommands
         return api.PollSearchJobAsync(id, ct);
     }
 
-    internal static JsonObject SearchRequest(CommandLine line)
+    internal static JsonObject SearchRequest(CommandLine line, string? canonicalMailbox = null)
     {
         var limit = line.Number("limit", 20);
         ValidateLimit(limit);
         var json = new JsonObject { ["limit"] = limit, ["regex"] = line.Has("regex"), ["case_sensitive"] = line.Has("case-sensitive") };
         foreach (var field in SearchFilters)
             if (line.Option(field) is { } value)
-                json[field] = value;
+                json[field] = field == "mailbox" ? canonicalMailbox ?? value : value;
         var metadata = Metadata(line.Values("meta"));
         if (metadata.Count > 0)
             json["metadata"] = metadata;

@@ -1,5 +1,5 @@
 import { AppError, type Env, type MailDatabase, type Principal } from "./common";
-import { narrowLeases, profileScope } from "./profiles";
+import { authorizedAddress, narrowLeases, profileScope } from "./profiles";
 import { decodeInput, expensive, queryHash, rank, readCursor, scanBatch, summaries, uuid, validateSearch, type SearchInput, type SearchState } from "./search";
 import { embed, requireEnabled } from "./semantic";
 import { cursorMac, decodeVector, encodeBase64Url, packCursor, parseSearch, QUERY_INPUT_VERSION, sameVector, stringifySearch, totalRank, utf8Length, vectorCommitment, type SearchCursor } from "./vector";
@@ -212,6 +212,8 @@ export async function search(env: Env, principal: Principal, value: unknown, req
   const input = decodeInput(value, true);
   validateSearch(input);
   const user = input.mailbox === null ? principal : narrowLeases(principal, [input.mailbox]);
+  if (input.mailbox !== null && user.profile?.kind === "lease" && !Object.hasOwn(user.profile.lease_tokens, input.mailbox))
+    throw AppError.conflict("mailbox_lease_required");
   const request = JSON.stringify(input);
   if (utf8Length(request) > 8192) throw AppError.bad("search_request_too_large");
   const database = env.MAIL_DB;
@@ -440,6 +442,9 @@ async function page(database: MailDatabase, user: Principal, input: SearchInput,
   hits.length = Math.min(hits.length, limit);
   const cursor = more ? await nextCursor(database, user, state, semantic, hash, hits[hits.length - 1]) : null;
   const messages = await summaries(database, user, hits);
+  // An empty selection carries no row to witness the current targeted hold.
+  if (messages.length === 0 && input.mailbox !== null && user.profile?.kind === "lease")
+    await authorizedAddress(database, user, input.mailbox, false);
   return { messages, next_cursor: cursor, request_id: requestId };
 }
 

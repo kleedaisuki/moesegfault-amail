@@ -18,6 +18,7 @@ Example `manifest.toml`:
 ```toml
 version = 1
 from = "alice@mail.moesegfault.dev"
+from_name = "Project Reports"
 to = ["bob@example.org"]
 cc = []
 bcc = []
@@ -31,7 +32,16 @@ cid = "chart"
 filename = "chart.png"
 ```
 
-The `from` address must belong to the logged-in account. `reply_to`, if specified, must also be caller-owned. For an inline image, use `<img src="cid:chart" alt="...">` in `body.html`; the CID must match the declared asset. Set `disposition = "attachment"` for files that are not embedded in HTML. Optional threading fields are `in_reply_to = "<message-id@example.org>"` and `references = ["<message-id@example.org>"]`; do not fabricate them when the thread ID is unknown.
+The `from` address must belong to the logged-in account. The optional
+`from_name` is the recipient-visible display name; the address still determines
+ownership, policy, and lease requirements. Use the owner's chosen name. When
+omitted, `amail pack` snapshots any configured `from_name` from the exact
+`[[mailbox]]` address entry; `from_name = ""` explicitly asks for an address-only
+header. Inspect defaults with `amail config show` and preserve the resulting ZIP
+bytes when recovering an uncertain send. For a structured manifest example,
+use `amail discover draft.schema`.
+
+`reply_to`, if specified, must also be caller-owned. For an inline image, use `<img src="cid:chart" alt="...">` in `body.html`; the CID must match the declared asset. Set `disposition = "attachment"` for files that are not embedded in HTML. Optional threading fields are `in_reply_to = "<message-id@example.org>"` and `references = ["<message-id@example.org>"]`; do not fabricate them when the thread ID is unknown.
 
 All paths are relative UTF-8 paths using `/`; place assets under `assets/`. Do not add undeclared files or symlinks. The archive requires at least one UTF-8 body. The CLI packer can generate plain-text fallback from HTML-only drafts, but author `body.txt` when its wording matters. The service compiles MIME, including text/html alternatives and related/attached assets; draft authors provide HTML, not raw MIME. Avoid remote resources and active content: outbound HTML is sanitized, and HTML rendering in recipients varies.
 

@@ -35,7 +35,7 @@ internal sealed record CommandContext(
 
 internal static class App
 {
-    internal const string Version = "0.5.0";
+    internal const string Version = "0.5.1";
 
 #if AMAIL_CLIENT
     public static int Main(string[] args)
@@ -250,6 +250,10 @@ internal static class App
     {
         var config = request.Config;
         bool bypass = config.Yolo || line.Has("yolo");
+        bool leaseStatus = (line.Name, line.Action) == ("mailbox", "status");
+        if (leaseStatus && config.LegacyProfiles)
+            throw new CommandFailure("legacy_profile_mode", "inspect_profile_status",
+                "compatibility profile mode uses `amail profile status`");
         if (line.Name != "config")
             CheckPolicyMode(config, bypass);
         string terminal = request.Terminal;
@@ -263,7 +267,8 @@ internal static class App
                     throw new CommandFailure("account_changed", "inspect_state",
                         "the authenticated account changed; retry with the intended account");
             });
-        string? owner = UnixPath.FileExists(Path.Combine(config.StateHome, "auth.sqlite3"))
+        bool authStatus = (line.Name, line.Action) == ("auth", "status");
+        string? owner = !authStatus && UnixPath.FileExists(Path.Combine(config.StateHome, "auth.sqlite3"))
             ? (await auth.StatusAsync())?.Subject
             : null;
         if (owner is not null)
@@ -272,7 +277,7 @@ internal static class App
             new SendState(config.StateHome, account).BindAccount();
         }
 
-        var legacy = config.LegacyProfiles
+        var legacy = config.LegacyProfiles && !authStatus
             ? new ProfileSession(config.StateHome, config.ApiBase, config.Issuer, config.ClientId, auth.AccessTokenAsync)
             : null;
         legacy?.SetAccount(owner);
@@ -301,7 +306,7 @@ internal static class App
             throw new CommandFailure("legacy_profile_disabled", "acquire_mailbox",
                 "use amail mailbox acquire, or set compat.profiles=true and restart the daemon for older scripts");
 
-        await using var activity = leases?.BeginActivity(MailCommands.LeaseSelection(ctx));
+        await using var activity = leaseStatus ? null : leases?.BeginActivity(MailCommands.LeaseSelection(ctx));
         if (line.Name == "mailbox")
         {
             await MailCommands.MailboxAsync(ctx);
@@ -350,7 +355,8 @@ internal static class App
                 {
                     await session.PrepareActivityAsync(LocalOperation(line));
                 }
-                catch
+                catch (CommandFailure error) when (error.Code is
+                    "profile_not_registered" or "profile_in_use" or "profile_session_expired")
                 {
                     profiles.Deactivate(terminal);
                     throw;
@@ -367,7 +373,7 @@ internal static class App
     }
 
     private static bool LocalOperation(CommandLine c) => c.Name is "config" or "pack" or "unpack" or "send-receipts"
-        || c.Name == "send-status" && c.Has("local") || (c.Name, c.Action) is ("auth", "status") or ("profile", "status" or "deactivate");
+        || c.Name == "send-status" && c.Has("local") || (c.Name, c.Action) is ("profile", "status" or "deactivate");
     private static bool IsLogin(CommandLine c) => c.Name == "login" || (c.Name, c.Action) == ("auth", "login");
     private static bool IsLogout(CommandLine c) => c.Name == "logout" || (c.Name, c.Action) == ("auth", "logout");
     private static bool SemanticMutation(CommandLine c) => c.Name == "semantic" && c.Action is "enable" or "disable";
@@ -409,7 +415,7 @@ internal static class App
                 return;
             case ("pack", _):
                 var packed = Destination();
-                Archive.Pack(ctx.Resolve(First()), packed);
+                Archive.Pack(ctx.Resolve(First()), packed, ctx.Config.Policy.DefaultSenderName);
                 output.Emit(new JsonObject { ["packed"] = true, ["path"] = CommandOutput.PathValue(packed) });
                 return;
             case ("unpack", _):
@@ -460,6 +466,8 @@ internal static class App
     {
         string First() => line.Positionals[0];
         string Destination() => Resolve(cwd, line.Option("out")!);
+        static string From(OutboundDraft mail) =>
+            mail.SenderName is { } name ? $"{name} <{mail.Sender}>" : mail.Sender;
         return (line.Name, line.Action) switch
         {
             ("profile", "create") => $"Create profile: {First()}",
@@ -469,7 +477,7 @@ internal static class App
             ("profile", "list") => "List profiles",
             ("profile", "status") => "Show this terminal's profile",
             ("send", _) when draft is not null =>
-                $"Send snapshot SHA256: {Convert.ToHexStringLower(SHA256.HashData(draft.Bytes))}\nFrom: {draft.Sender}\nRecipients ({draft.Recipients.Length}): {string.Join(", ", draft.Recipients)}\nArchive: {Resolve(cwd, First())}",
+                $"Send snapshot SHA256: {Convert.ToHexStringLower(SHA256.HashData(draft.Bytes))}\nFrom: {From(draft)}\nRecipients ({draft.Recipients.Length}): {string.Join(", ", draft.Recipients)}\nArchive: {Resolve(cwd, First())}",
             ("delete", _) => $"Delete message: {First()}",
             ("read", _) => $"Download message {First()} to {Destination()}",
             ("get", _) => $"Get message metadata: {First()}",

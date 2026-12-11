@@ -35,6 +35,75 @@ operations were performed for this review.
   it, using normal browser approval or an existing explicit YOLO choice; agent
   profiles cannot enable it. Re-enable reuses valid Voyage vectors and fills only missing embeddings; legacy Qwen migrates once.
 
+## Agent-native workflow polish on the v0.5 release line
+
+Optimize the decisions an agent has to make, rather than reproducing an inbox
+screen in JSON. The first decision is which workflow to use. The next is which
+mailbox, message, or durable operation is the target. Expose the exact next
+operation and its inputs at that level; load bodies, attachments, delivery
+details, policy prose, and wire schemas only when they are needed.
+
+| Phase | Useful representation | Invariant |
+| --- | --- | --- |
+| Choose work | Short intent index with stable route IDs | Discovery is offline, versioned, and independent of credentials and runtime health. |
+| Act on one task | Structured inputs, exact argument tokens, and explicit result identity | A hosted authorization, a mailbox hold, and a user instruction have different roles. A discovered workflow grants no authority. |
+| Continue after interruption | The original job ID, send UUID, or mailbox identity plus a typed next action | Missing lease, empty search, unfinished search, accepted send, and observed delivery stay distinct. |
+| Read deeper | Explicit leaf for a schema, a body/archive, or delivery evidence | Ordinary command stdout keeps its established contract; loading task instructions does not fetch private data. |
+
+Four product fixtures expose different mistakes: a narrow unread query must
+distinguish an empty result from an unavailable mailbox; a notification must
+carry the requested display name without changing the authenticated sender
+address; interrupted submission must recover the original intent; a reply must
+bind the proven RFC relationship rather than guess from a subject or provider ID.
+Choose the evidence that actually reaches each claim: command output for
+discoverability, the resulting mailbox or intent state for recovery, and a
+receiver-facing message header for display-name behavior. Fixed fixtures prove
+interface behavior, rather than the success rate of any model.
+
+The signed-in human supplies authority and presentation choices, such as a
+sender name; the agent supplies routine arguments and artifacts. Keep the
+display name separate from the bare sending address and freeze it with the
+submitted draft, so a replay preserves the same visible message identity.
+Local Skill aliases, packaged guidance, and embedded guidance should lead to
+the same release contract rather than teaching an older workflow by accident.
+
+Sender display names add an optional ZIP manifest field. The API and
+maintenance both consume that archive: maintenance reparses retained drafts
+when it repairs a submission. Roll out the shared parser in both roles before
+a published client starts producing named archives. The supported provider
+request uses the structured `from` address (email plus name); envelope checks
+continue to use the original bare address.
+
+[Anthropic's tool-design guidance](https://www.anthropic.com/research/writing-tools-for-agents)
+motivates high-signal results and testing complete tasks, and the
+[Agent Skills specification](https://agentskills.io/specification#progressive-disclosure)
+codifies loading only relevant instructions and resources. The dual-control
+results in [τ²-bench](https://arxiv.org/abs/2506.07982) motivate minimizing
+mechanical human handoffs while retaining genuine approval decisions. These
+sources inform the design, not an amail outcome measurement.
+
+### Local product evidence
+
+For finding and recovering a single mailbox's unread query, the checksum-verified
+Linux x64 v0.5.0 binary returned 4,056 UTF-8 bytes over `discover`,
+`discover mailbox`, and `help search`. The candidate returned 2,826 bytes over
+`discover`, `discover agent`, and `discover agent.read`; starting at the Skill's
+known agent entry returned 2,490 bytes over its two lookups. The old direct
+`help search` was 2,739 bytes. These are selected command outputs for one
+comparable discovery route, not token counts, latency, or model success rates.
+
+The final Linux x64 Native AOT CLI and actual TypeScript Worker ran against
+isolated HTTPS, workerd, D1, and R2. The trace followed the emitted argument
+arrays through read-hold recovery, an empty page, bounded metadata and byte-exact
+archive access, a proven received relation, and one named notification. After
+losing the acceptance response and restarting the daemon, lookup and replay of
+the original ZIP/UUID observed one provider invocation. The synthetic Email
+binding captured the exact structured From and envelope; external delivery or
+receiver rendering requires provider evidence. The [Worker boundary
+journey](../infra/tests/worker-boundary/inbound-mail.candidate.mjs) also exercises
+a write lease revoked at the pre-provider transition and recovery of that same
+send intent.
+
 ## v0.1.2: Progressive disclosure is the interface, not missing capability
 
 The owner approved these product improvements on 2026-10-03 for **staging only**,

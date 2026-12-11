@@ -175,7 +175,7 @@ jobs:
             --output .temp/ci/rewrite/approval
           node scripts/device_journey.mjs --binary "$candidate" --browser-module "$playwright" \
             --certificate "$tls/certificate.pem" --ca-certificate "$tls/ca.pem" --private-key "$tls/key.pem" \
-            --output .temp/ci/rewrite/device
+            --suite all --output .temp/ci/rewrite/device
       - name: Package the inspected binaries with the selected download layout
         shell: pwsh
         env:
