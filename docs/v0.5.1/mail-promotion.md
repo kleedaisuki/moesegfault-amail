@@ -56,3 +56,10 @@ at `infra/release/typescript-production-product-patch-v0.5.1.json` and
 `infra/release/typescript-production-receipt-v0.5.1.json`. The tag job checks
 these files against production-serving identifiers and bytes and the tagged
 source closure before it publishes release assets.
+
+The separately named `typescript-production-product-patch-unadmitted-$APPLY`
+artifact retains the original plan and any generated receipt for diagnosis even
+when the public smoke or release-admission upload fails. Use that copy with the
+original journal to correlate readback after an interrupted release. Only the
+success-only admission artifact authorizes the release record; a failed witness
+requires fresh public and serving-byte verification before admission.

@@ -110,3 +110,14 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
+      - name: Keep raw patch evidence independent of release admission
+        if: always() && inputs.mode == 'apply'
+        uses: actions/upload-artifact@v4
+        with:
+          name: typescript-production-product-patch-unadmitted-${{ github.run_id }}
+          path: |
+            ${{ env.EVIDENCE }}/plan.json
+            ${{ env.EVIDENCE }}/receipt.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 90
