@@ -1,5 +1,5 @@
 name: TypeScript production Mail patch v0.5.1
-run-name: TypeScript production Mail patch v0.5.1 ${{ inputs.mode }} staging ${{ inputs.staging_run }}
+run-name: TypeScript production Mail patch v0.5.1 ${{ inputs.mode }} staging ${{ inputs.staging_run }}${{ inputs.recovery_run != '' && format(' recovery {0}', inputs.recovery_run) || '' }}
 
 on:
   workflow_dispatch:
@@ -10,9 +10,12 @@ on:
         options: [inspect, apply]
         required: true
       staging_run:
-        description: Successful trusted-main staging run ID
+        description: Original trusted-main Worker and native producer run ID
         type: string
         required: true
+      recovery_run:
+        description: Successful trusted-main staging recovery run (only for original run 48782757091)
+        type: string
       confirm:
         description: INSPECT_TYPESCRIPT_PRODUCTION_PRODUCT_PATCH_V051 or APPLY_TYPESCRIPT_PRODUCTION_PRODUCT_PATCH_V051
         type: string
@@ -49,6 +52,7 @@ jobs:
     env:
       MODE: ${{ inputs.mode }}
       STAGING_RUN: ${{ inputs.staging_run }}
+      RECOVERY_RUN: ${{ inputs.recovery_run }}
       REVIEWED_PREDECESSOR: ${{ inputs.reviewed_predecessor }}
       REVIEWED_INSPECTION: ${{ inputs.reviewed_inspection }}
       EVIDENCE: .temp/ci/production-product-patch-v051
@@ -66,6 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           args=(--root "$EVIDENCE" --staging-run "$STAGING_RUN")
+          if [ -n "$RECOVERY_RUN" ]; then args+=(--recovery-run "$RECOVERY_RUN"); fi
           if [ "$MODE" = inspect ]; then
             test -z "$REVIEWED_PREDECESSOR" && test -z "$REVIEWED_INSPECTION"
           else

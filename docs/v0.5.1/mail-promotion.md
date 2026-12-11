@@ -17,8 +17,8 @@ gh workflow run rewrite-candidate.yml --ref main \
   -f staging=replace -f scope=mail -f confirm=RUN_AMAIL_TYPESCRIPT_STAGING_LEASES_0021
 ```
 
-The production patch job admits the original successful first-attempt staging
-run, not a local rebuild. Its manifest, activation journal, combined Linux
+The normal production patch path admits the original successful first-attempt
+staging run, rather than a local rebuild. Its manifest, activation journal, combined Linux
 HTTPS journey, and real Windows staging acceptance must agree on source and
 artifacts. Maintenance and API are the only eligible changed modules; the other
 three live roles and independent role-monitor bytes must match prior evidence.
@@ -46,11 +46,20 @@ bracketed by readback before and after the Windows journey. Keep original
 producer provenance distinct from the recovery run's serving and user
 acceptance evidence.
 
+For this exact producer, retain `STAGE=48782757091` and set `RECOVERY` to the
+successful first-attempt `resume` run. Production intake pins the original
+artifact IDs and partial journal and checks the recovery's predecessor,
+acknowledged API upload, schema review, ordered activation, and final serving
+pins. The new Windows receipt must match the executable in the original
+archive, with both serving readbacks around the actual Identity journey. A
+read-only recovery inspection supplies predecessor evidence only.
+
 ## Inspect, apply, and record
 
-Use the successful original staging run ID in both production dispatches. Once
-other graph writers are frozen, apply from the same trusted `main` commit as
-inspection. The first inspection journal record contains the review checksum.
+Use the same original staging run ID in both production dispatches. For recovered
+staging also pass `-f recovery_run="$RECOVERY"` to both. Once other graph
+writers are frozen, apply from the same trusted `main` commit as inspection.
+The first inspection journal record contains the review checksum.
 
 ```sh
 gh workflow run rewrite-production-product-patch.yml --ref main \
