@@ -58,7 +58,7 @@ CLI 返回短码 `user_code`、核验页面 `verification_uri` 和会话 `sessio
 
 这些入口使用结构化参数数组（`argv`）：按输入名填值，并将每项作为一个独立参数执行。普通邮件记录继续走 JSON Lines 标准输出；`--machine` 在标准错误上单独报告缺租约、续查和完成状态。`search_complete` 的 `result_count: 0` 表示这一页确实没有结果。`amail mailbox status` 查看本终端由守护进程记录的租约，实际访问仍以服务端校验为准。
 
-在已安装版本只提供基础主题时，用 `amail discover TOPIC` 查看能力，用 `amail skill TOPIC` 读取一份匹配的工作指引。`amail skill TOPIC --json` 返回带版本的原始 Markdown，适合按需加载详细规则；任务入口直接给 Agent 参数和下一步。两类入口都离线运行，同版 Skill ZIP 也可用于加载指引。
+在已安装版本只提供基础主题时，用 `amail discover TOPIC` 查看能力、`amail skill overview` 获取总览。需要详细检索规则时，`amail skill search --json` 返回带版本的原始 Markdown；任务入口则直接给 Agent 参数和下一步。两类入口都离线运行，同版 Skill ZIP 也可用于加载指引。
 
 ### 中断后找回同一次发送
 
