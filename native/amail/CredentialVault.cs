@@ -13,7 +13,15 @@ internal sealed record OwnerTokens(
     [property: JsonPropertyName("refresh_token")] string? RefreshToken,
     [property: JsonPropertyName("id_token")] string? IdToken,
     [property: JsonPropertyName("expires_at"), JsonRequired] ulong ExpiresAt,
-    [property: JsonPropertyName("subject"), JsonRequired] string Subject);
+    [property: JsonPropertyName("subject"), JsonRequired] string Subject,
+    [property: JsonPropertyName("pending_refresh"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        PendingRefresh? PendingRefresh = null);
+
+internal sealed record PendingRefresh(
+    [property: JsonPropertyName("token_endpoint")] string TokenEndpoint,
+    [property: JsonPropertyName("attempt_id")] string? AttemptId);
+
+internal enum RefreshMarker { Clear = 0, Legacy = 1, Pending = 2 }
 
 [JsonSerializable(typeof(OwnerTokens))]
 internal sealed partial class CredentialJson : JsonSerializerContext;
@@ -252,21 +260,24 @@ internal sealed class CredentialVault(RuntimeConfig config)
         catch { db.Dispose(); throw; }
     }
 
-    internal bool ReadRefreshMarker(SqliteConnection db)
+    internal RefreshMarker ReadRefreshMarker(SqliteConnection db)
     {
-        using var insert = Command(db, "INSERT OR IGNORE INTO refresh_state(session_key,in_progress) VALUES($key,0)");
-        insert.ExecuteNonQuery();
         using var select = Command(db, "SELECT in_progress FROM refresh_state WHERE session_key=$key");
-        return (long)select.ExecuteScalar()! != 0;
+        return select.ExecuteScalar() switch
+        {
+            null or 0L => RefreshMarker.Clear,
+            2L => RefreshMarker.Pending,
+            _ => RefreshMarker.Legacy,
+        };
     }
 
-    internal void WriteRefreshMarker(SqliteConnection db, bool inProgress)
+    internal void WriteRefreshMarker(SqliteConnection db, RefreshMarker marker)
     {
         using var cmd = Command(db, """
             INSERT INTO refresh_state(session_key,in_progress) VALUES($key,$value)
             ON CONFLICT(session_key) DO UPDATE SET in_progress=excluded.in_progress
             """);
-        cmd.Parameters.AddWithValue("$value", inProgress ? 1 : 0);
+        cmd.Parameters.AddWithValue("$value", (int)marker);
         cmd.ExecuteNonQuery();
     }
 

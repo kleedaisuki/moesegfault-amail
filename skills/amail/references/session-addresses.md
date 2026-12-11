@@ -25,6 +25,13 @@ Reuse an appropriate active owned address rather than automatically creating one
 The production Identity issuer and staging issuer are different realms; a rejected
 mail request does not justify switching realms or bypassing validation.
 
+Access-token expiry normally renews in the background on the next command. On
+clients that report structured `identity_refresh_*` failures, follow the
+recovery action: `retry_later` means retry the read or resume an interrupted write
+using its existing operation identity after Identity recovers; `login` means
+recovery needs fresh authorization. Keep the Identity correlation ID, HTTP
+status, and machine error for diagnosis. Logout is a separate user action.
+
 `amail auth logout` removes the local credential when the platform permits it and
 attempts refresh-token revocation. It does not promise logout from the browser's
 Identity single sign-on session. Default login uses an ephemeral `127.0.0.1` callback and

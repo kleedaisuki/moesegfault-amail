@@ -86,9 +86,29 @@ and token_use=access. Ownership is immutable (issuer,sub), not email/profile cla
 No shortcuts through unverified registration, direct JWTs or D1 account edits.
 
 [Auth storage](auth-storage.md) describes bounded OS-keyring keys, encrypted SQLite,
-refresh serialization/crash marker and callback acknowledgment after persistence.
+refresh serialization/recovery and callback acknowledgment after persistence.
 Logout removes local state even when best-effort remote revocation fails; it does
 not claim browser SSO logout. Keep credentials/codes/callback queries out of telemetry.
+
+The paired Identity policy issues one-hour access JWTs to `amail-cli` and
+`amail-cli-staging`. A browser session is required when the user authorizes the
+grant; subsequent CLI use follows the refresh family's own absolute expiry
+(30 days by default). Passive browser expiry leaves the grant intact; explicit
+revocation still stops refresh. Existing access JWTs retain their signed expiry.
+Mail validates them locally, so explicit revocation stops renewal but already
+issued access JWTs can remain usable until they expire.
+
+When discovery advertises `amail_refresh_recovery_supported`, amail persists a
+refresh attempt ID before making the request. If the response is lost after
+Identity commits rotation, amail can repeat that same attempt and recover the
+same successor refresh token. The matching attempt never creates a second
+generation. A different attempt using a consumed predecessor still triggers
+reuse detection. Deploy the Identity feature before offering the paired amail
+release; old clients retain their original exchange contract. The v0.5.0
+`refresh outcome unknown` message reported local credential disposal rather
+than an Identity reuse verdict. Use `token_refresh` diagnostics to distinguish
+transport, HTTP status, and decode failures; those observations describe the
+client's response, not the server's commit state.
 
 Normal owned-account production and staging PKCE journeys passed within the scope
 in [validation](validation.md). Synthetic accounts do not prove the owner's account

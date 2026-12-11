@@ -310,7 +310,7 @@ internal sealed class MailApi(
         catch (Exception error) when (!(error is OperationCanceledException && ct.IsCancellationRequested))
         {
             record("auth", "credential_unavailable");
-            if (error is CommandFailure { Code: "account_changed" })
+            if (error is CommandFailure)
                 throw;
             throw new CommandFailure("credential_unavailable", "login", error.Message);
         }

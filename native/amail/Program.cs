@@ -267,7 +267,8 @@ internal static class App
                     throw new CommandFailure("account_changed", "inspect_state",
                         "the authenticated account changed; retry with the intended account");
             });
-        string? owner = UnixPath.FileExists(Path.Combine(config.StateHome, "auth.sqlite3"))
+        bool authStatus = (line.Name, line.Action) == ("auth", "status");
+        string? owner = !authStatus && UnixPath.FileExists(Path.Combine(config.StateHome, "auth.sqlite3"))
             ? (await auth.StatusAsync())?.Subject
             : null;
         if (owner is not null)
@@ -276,7 +277,7 @@ internal static class App
             new SendState(config.StateHome, account).BindAccount();
         }
 
-        var legacy = config.LegacyProfiles
+        var legacy = config.LegacyProfiles && !authStatus
             ? new ProfileSession(config.StateHome, config.ApiBase, config.Issuer, config.ClientId, auth.AccessTokenAsync)
             : null;
         legacy?.SetAccount(owner);
@@ -354,7 +355,8 @@ internal static class App
                 {
                     await session.PrepareActivityAsync(LocalOperation(line));
                 }
-                catch
+                catch (CommandFailure error) when (error.Code is
+                    "profile_not_registered" or "profile_in_use" or "profile_session_expired")
                 {
                     profiles.Deactivate(terminal);
                     throw;
@@ -371,7 +373,7 @@ internal static class App
     }
 
     private static bool LocalOperation(CommandLine c) => c.Name is "config" or "pack" or "unpack" or "send-receipts"
-        || c.Name == "send-status" && c.Has("local") || (c.Name, c.Action) is ("auth", "status") or ("profile", "status" or "deactivate");
+        || c.Name == "send-status" && c.Has("local") || (c.Name, c.Action) is ("profile", "status" or "deactivate");
     private static bool IsLogin(CommandLine c) => c.Name == "login" || (c.Name, c.Action) == ("auth", "login");
     private static bool IsLogout(CommandLine c) => c.Name == "logout" || (c.Name, c.Action) == ("auth", "logout");
     private static bool SemanticMutation(CommandLine c) => c.Name == "semantic" && c.Action is "enable" or "disable";

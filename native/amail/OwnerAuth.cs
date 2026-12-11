@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Microsoft.Data.Sqlite;
 
 namespace Amail;
 
@@ -16,6 +17,8 @@ internal sealed class OwnerAuth(RuntimeConfig config, Action<string>? rawOutput 
     private const string DeviceGrant = "urn:ietf:params:oauth:grant-type:device_code";
     private const string Scope = "openid profile offline_access";
     private const string CorrelationHeader = "x-moesegfault-correlation-id";
+    private const string RefreshAttemptParameter = "amail_refresh_attempt";
+    private const ulong RefreshLeadSeconds = 5;
     private static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(20);
     // The OS lock fences other processes. Do not then block the daemon's async workers on each other.
     private static readonly SemaphoreSlim Updates = new(1, 1);
@@ -67,42 +70,194 @@ internal sealed class OwnerAuth(RuntimeConfig config, Action<string>? rawOutput 
     {
         config.RequireOAuth();
         using var owner = vault.Lock();
-        using var db = vault.RefreshDb();
-        if (vault.ReadRefreshMarker(db))
-        {
-            await vault.ClearAsync();
-            vault.WriteRefreshMarker(db, false);
-            throw new IOException("previous refresh outcome unknown; local session cleared to prevent token-family replay");
-        }
         OwnerTokens old = await LoadAsync();
         validateAccount?.Invoke(old.Subject);
-        if (old.ExpiresAt > Now() + 60)
+        ulong now = Now();
+        if (old.ExpiresAt > now + RefreshLeadSeconds || old.RefreshToken is null && old.ExpiresAt > now)
             return old.AccessToken;
         string refresh = old.RefreshToken ?? throw new IOException("session expired; run `amail login`");
+        try { return await RefreshAsync(old, refresh, cancellation); }
+        catch (CommandFailure error) when (error.Code != "identity_oauth_error" && old.ExpiresAt > Now())
+        { return old.AccessToken; }
+    }
+
+    private async ValueTask<string> RefreshAsync(OwnerTokens old, string refresh, CancellationToken cancellation)
+    {
+        using var db = OpenRefreshJournal(out var marker);
+        if (marker == RefreshMarker.Legacy || old.PendingRefresh is { AttemptId: null })
+            throw RefreshUnrecoverable();
+
         using var http = IdentityHttp.Create(HttpTimeout);
-        Discovery discovery = await DiscoverAsync(http, cancellation);
-        vault.WriteRefreshMarker(db, true);
+        Discovery discovery;
+        try { discovery = await DiscoverAsync(http, cancellation); }
+        catch (Exception error) when (IsRefreshDependency(error) && !cancellation.IsCancellationRequested)
+        {
+            var cause = error is IOException { InnerException: { } inner } ? inner : error;
+            throw RefreshFailure("Identity discovery failed", cause: OperationJournal.DependencyCode(cause));
+        }
+
+        string endpoint = RequireHttps(discovery.TokenEndpoint, "insecure Identity endpoint").AbsoluteUri;
+        var pending = old.PendingRefresh;
+        if (pending is not null && (!discovery.RefreshRecovery || endpoint != pending.TokenEndpoint))
+            throw new CommandFailure("identity_refresh_pending", "retry_later",
+                "Identity refresh is pending; retry when the original token endpoint supports recovery, or sign in again.");
+        var attempt = pending ?? new PendingRefresh(endpoint, discovery.RefreshRecovery ? Guid.NewGuid().ToString("N") : null);
+        cancellation.ThrowIfCancellationRequested();
+        if (pending is null)
+        {
+            // Older clients recognize this fence but only the encrypted tuple carries the attempt.
+            try { vault.WriteRefreshMarker(db, RefreshMarker.Pending); }
+            catch (Exception error) when (IsLocalStorageFailure(error)) { throw RefreshStorageFailure(error); }
+            await SaveRefreshStateAsync(old with { PendingRefresh = attempt });
+        }
+
+        using var recoveryHttp = attempt.AttemptId is not null ? IdentityHttp.Create(HttpTimeout, allowRedirects: false) : null;
+        using var form = new RefreshForm(config.ClientId, refresh, attempt.AttemptId);
         TokenReply reply;
         try
         {
-            reply = await JsonAsync(http, Post(discovery.TokenEndpoint, ("grant_type", "refresh_token"),
-                ("client_id", config.ClientId), ("refresh_token", refresh)),
-                AuthHttpJson.Default.TokenReply, JournalPhase.TokenRefresh, cancellation);
+            reply = await RequestRefreshAsync(recoveryHttp ?? http, attempt, form, refresh, cancellation);
         }
-        catch (Exception error)
+        catch (CommandFailure error) when (error.Code == "identity_oauth_error")
         {
             await vault.ClearAsync();
-            vault.WriteRefreshMarker(db, false);
-            throw new IOException("refresh outcome unknown; local session cleared to prevent replay", error);
+            ClearRefreshMarker(db);
+            throw;
         }
-        RequireBearer(reply, "unexpected refreshed token type");
-        var current = new OwnerTokens(reply.AccessToken, reply.RefreshToken, old.IdToken,
+        catch (Exception error) when (IsRefreshDependency(error) && pending is null && !form.Started)
+        {
+            await SaveRefreshStateAsync(old);
+            ClearRefreshMarker(db);
+            cancellation.ThrowIfCancellationRequested();
+            throw RefreshFailure("Identity token endpoint unavailable", cause: OperationJournal.DependencyCode(error));
+        }
+        catch (Exception error) when (IsRefreshDependency(error) && !cancellation.IsCancellationRequested)
+        {
+            throw RefreshFailure("Identity token refresh interrupted", cause: OperationJournal.DependencyCode(error),
+                canRetry: attempt.AttemptId is not null);
+        }
+
+        var current = new OwnerTokens(reply.AccessToken, reply.RefreshToken ?? refresh, old.IdToken,
             AddSaturating(Now(), reply.ExpiresIn), old.Subject);
-        await vault.SaveAsync(current);
-        vault.WriteRefreshMarker(db, false);
-        validateAccount?.Invoke(current.Subject);
+        await SaveRefreshStateAsync(current);
+        ClearRefreshMarker(db);
         return current.AccessToken;
     }
+
+    private SqliteConnection OpenRefreshJournal(out RefreshMarker marker)
+    {
+        SqliteConnection? db = null;
+        try
+        {
+            db = vault.RefreshDb();
+            marker = vault.ReadRefreshMarker(db);
+            return db;
+        }
+        catch (Exception error) when (IsLocalStorageFailure(error))
+        {
+            db?.Dispose();
+            throw RefreshStorageFailure(error);
+        }
+    }
+
+    private async ValueTask SaveRefreshStateAsync(OwnerTokens tokens)
+    {
+        try { await vault.SaveAsync(tokens); }
+        catch (Exception error) when (IsLocalStorageFailure(error)) { throw RefreshStorageFailure(error); }
+    }
+
+    private static CommandFailure RefreshStorageFailure(Exception error) =>
+        new("identity_refresh_storage", "inspect_local", "Could not open or update local refresh state.",
+            new JsonObject { ["sqlite_error"] = (error as SqliteException)?.SqliteExtendedErrorCode });
+
+    private void ClearRefreshMarker(SqliteConnection db)
+    {
+        try { vault.WriteRefreshMarker(db, RefreshMarker.Clear); }
+        catch (Exception error) when (IsLocalStorageFailure(error))
+        { /* A modern fence without an encrypted attempt is safe for the current client. */ }
+    }
+
+    private static bool IsLocalStorageFailure(Exception error) =>
+        error is IOException or SqliteException or UnauthorizedAccessException;
+
+    private static bool IsRefreshDependency(Exception error) =>
+        error is IOException or HttpRequestException or JsonException or OperationCanceledException;
+
+    private static CommandFailure RefreshUnrecoverable() => new("identity_refresh_unrecoverable", "login",
+        "The previous refresh had an unknown outcome and cannot be recovered through this issuer; run `amail login`.");
+
+    private static CommandFailure RefreshFailure(string message, int? status = null, string? correlation = null,
+        string? oauthError = null, string? cause = null, bool canRetry = true)
+    {
+        string context = status is { } http ? $" (HTTP {http}, correlation ID: {correlation ?? "unavailable"})"
+            : cause is { } category ? $" ({category})" : "";
+        return new("identity_refresh_failed", canRetry ? "retry_later" : "login",
+            $"{message}{context}. Local credentials retained; {(canRetry ? "retry later" : "run `amail login`")}.",
+            new JsonObject { ["http_status"] = status, ["correlation_id"] = correlation, ["oauth_error"] = oauthError,
+                ["dependency_code"] = cause });
+    }
+
+    private static async Task<TokenReply> RequestRefreshAsync(HttpClient http, PendingRefresh attempt, RefreshForm form,
+        string refresh, CancellationToken cancellation)
+    {
+        var span = OperationJournal.Start(JournalPhase.TokenRefresh);
+        bool ok = false;
+        int? status = null;
+        string? failure = null;
+        using var deadline = Deadline(http, cancellation);
+        using var request = new HttpRequestMessage(HttpMethod.Post, attempt.TokenEndpoint) { Content = form };
+        try
+        {
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            status = (int)response.StatusCode;
+            string? correlation = RefreshCorrelation(response);
+            try
+            {
+                if (!response.IsSuccessStatusCode)
+                {
+                    failure = "http_status";
+                    string? code = response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized
+                        ? await ReadRefreshErrorAsync(response, deadline.Token) : null;
+                    if (code == "invalid_grant" && response.StatusCode == HttpStatusCode.BadRequest)
+                        throw new OAuthError(code, status.Value, correlation).ToFailure();
+                    throw RefreshFailure("Identity rejected token refresh", status, correlation, code, failure,
+                        canRetry: attempt.AttemptId is not null);
+                }
+
+                var reply = await ReadJsonAsync(response, AuthHttpJson.Default.TokenReply, deadline.Token);
+                if (!string.Equals(reply.TokenType, "Bearer", StringComparison.OrdinalIgnoreCase) ||
+                    string.IsNullOrEmpty(reply.AccessToken) || reply.RefreshToken is { Length: 0 } ||
+                    attempt.AttemptId is not null && (reply.RefreshToken is null || reply.RefreshToken == refresh))
+                    throw new JsonException("Invalid refreshed token set");
+                ok = true;
+                return reply;
+            }
+            catch (Exception error) when (IsRefreshDependency(error) && !cancellation.IsCancellationRequested)
+            {
+                failure = OperationJournal.DependencyCode(error);
+                throw RefreshFailure("Identity refresh response unreadable", status, correlation, cause: failure,
+                    canRetry: attempt.AttemptId is not null);
+            }
+        }
+        catch (Exception error) { failure ??= OperationJournal.DependencyCode(error); throw; }
+        finally { span.Finish(ok, status, failure); }
+    }
+
+    private static async Task<string?> ReadRefreshErrorAsync(HttpResponseMessage response, CancellationToken cancellation)
+    {
+        try
+        {
+            var problem = await ReadJsonAsync(response, AuthHttpJson.Default.OAuthProblem, cancellation);
+            return problem.Error is { Length: > 0 and <= 64 } code && code.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')
+                ? code : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static string? RefreshCorrelation(HttpResponseMessage response) =>
+        response.Headers.TryGetValues(CorrelationHeader, out var values) &&
+        values.FirstOrDefault() is { Length: > 0 and <= 128 } id &&
+        id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.') ? id : null;
 
     internal async Task LogoutAsync()
     {
@@ -348,7 +503,7 @@ internal sealed class OwnerAuth(RuntimeConfig config, Action<string>? rawOutput 
             using var db = vault.RefreshDb();
             cancellation.ThrowIfCancellationRequested();
             await vault.SaveAsync(tokens, cancellation);
-            vault.WriteRefreshMarker(db, false);
+            vault.WriteRefreshMarker(db, RefreshMarker.Clear);
         }
         finally { Updates.Release(); }
         return subject;
@@ -513,6 +668,29 @@ internal sealed class OwnerAuth(RuntimeConfig config, Action<string>? rawOutput 
     private void Out(string text) => (rawOutput ?? Console.Out.WriteLine)(text);
     private void Err(string text) => (rawError ?? Console.Error.WriteLine)(text);
 
+    private sealed class RefreshForm(string clientId, string refresh, string? attempt)
+        : FormUrlEncodedContent(Fields(clientId, refresh, attempt))
+    {
+        private int started;
+        internal bool Started => Volatile.Read(ref started) != 0;
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            // Before form serialization the issuer has received no refresh credential.
+            Volatile.Write(ref started, 1);
+            return base.SerializeToStreamAsync(stream, context);
+        }
+
+        private static IEnumerable<KeyValuePair<string, string>> Fields(string clientId, string refresh, string? attempt)
+        {
+            yield return new("grant_type", "refresh_token");
+            yield return new("client_id", clientId);
+            yield return new("refresh_token", refresh);
+            if (attempt is not null)
+                yield return new(RefreshAttemptParameter, attempt);
+        }
+    }
+
     private readonly record struct DeviceReply<T>(T? Value, OAuthError? Error) where T : class
     {
         internal T Required() => Value ?? throw Error!.ToFailure();
@@ -537,6 +715,7 @@ internal sealed class Discovery
     [JsonPropertyName("grant_types_supported")] public string[] GrantTypes { get; init; } = [];
     [JsonPropertyName("authorization_response_iss_parameter_supported")] public bool IssuerBinding { get; init; }
     [JsonPropertyName("code_challenge_methods_supported")] public string[] ChallengeMethods { get; init; } = [];
+    [JsonPropertyName("amail_refresh_recovery_supported")] public bool RefreshRecovery { get; init; }
 }
 
 internal sealed class DeviceStart
