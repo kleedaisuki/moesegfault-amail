@@ -25,6 +25,27 @@ three live roles and independent role-monitor bytes must match prior evidence.
 Tools and release docs can follow the staging SHA on `main`; the production
 jobs and tag gate require an unchanged Worker/deployment closure.
 
+### Recover the original acknowledged staging upload
+
+Run 48782757091 completed its producer checks but stopped immediately after
+receiving the API upload ID. Its durable journal records neither a deployment
+request nor a maintenance upload. Inspect that exact API version and unchanged
+serving predecessor before running the one-use recovery:
+
+```sh
+gh workflow run rewrite-staging-v051-recovery.yml --ref main \
+  -f mode=inspect -f confirm=INSPECT_AMAIL_STAGING_V051_48782757091
+gh workflow run rewrite-staging-v051-recovery.yml --ref main \
+  -f mode=resume -f confirm=RESUME_AMAIL_STAGING_V051_48782757091
+```
+
+The recovery holds the staging writer lock across activation and the original
+Windows candidate's real-user witness. Only maintenance is uploaded. The API
+is re-used by its exact acknowledged version ID, and the recovered graph is
+bracketed by readback before and after the Windows journey. Keep original
+producer provenance distinct from the recovery run's serving and user
+acceptance evidence.
+
 ## Inspect, apply, and record
 
 Use the successful original staging run ID in both production dispatches. Once

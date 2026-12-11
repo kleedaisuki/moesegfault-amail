@@ -18,7 +18,7 @@ from . import production_plan as reviewed
 from .staging import (
     ACCOUNT, SCOPES, ZONE, Cloudflare, Pin, Role, StageError, capture_switches, check_uploaded_module,
     check_version, effective_api_settings, inventory_rows, module_matches, normalize_worker_consumers,
-    private_surfaces, queue_id, read_json, runtime_metadata, safe_settings, schedules_match, upload_body,
+    private_surfaces, queue_id, read_acknowledged_version, read_json, runtime_metadata, safe_settings, schedules_match, upload_body,
     uuid, validate_detail, worker_domains,
 )
 from .worker_artifact import ROOT, safe_read, verify
@@ -290,9 +290,14 @@ def cutover(
             journal.emit("upload_requested", role=name, inherited_version=old.version_id)
             version = api.upload(name, body)
             journal.emit("upload_returned", role=name, version_id=uuid(version))
-        if version_contract(api, role, version, catalog) != contract:
+            observed = read_acknowledged_version(lambda: version_contract(api, role, version, catalog))
+            module = read_acknowledged_version(lambda: api.uploaded_module(name, version))
+        else:
+            observed = version_contract(api, role, version, catalog)
+            module = api.uploaded_module(name, version)
+        if observed != contract:
             raise StageError("production_uploaded_binding_or_runtime_changed")
-        check_uploaded_module(api.uploaded_module(name, version), version, body)
+        check_uploaded_module(module, version, body)
         candidates[name] = version
     journal.emit("all_candidate_versions_verified", versions=candidates)
 

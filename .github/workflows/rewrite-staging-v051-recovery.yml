@@ -1,0 +1,168 @@
+name: v0.5.1 staging Mail recovery
+run-name: v0.5.1 staging Mail recovery ${{ inputs.mode }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify the acknowledged API upload, or finish the untouched staging operations
+        type: choice
+        options: [inspect, resume]
+        required: true
+      confirm:
+        description: INSPECT_AMAIL_STAGING_V051_48782757091 or RESUME_AMAIL_STAGING_V051_48782757091
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+# Hold the same lock through deployment and the original Windows witness.
+concurrency:
+  group: amail-staging-graph-writer
+  cancel-in-progress: false
+
+env:
+  AMAIL_REWRITE_STAGING_CONFIRM: ${{ inputs.confirm }}
+  PYTHONDONTWRITEBYTECODE: '1'
+  PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.temp/ci/rewrite/chromium
+
+jobs:
+  recover:
+    name: Recover original staging Worker upload without replay
+    if: >-
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      ((inputs.mode == 'inspect' && inputs.confirm == 'INSPECT_AMAIL_STAGING_V051_48782757091') ||
+       (inputs.mode == 'resume' && inputs.confirm == 'RESUME_AMAIL_STAGING_V051_48782757091'))
+    environment: staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '16522133121'
+          run-id: '48782757091'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/workers
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '16520154162'
+          run-id: '48782757091'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/original
+          merge-multiple: true
+      - name: Admit one recovery writer under the staging lock
+        if: inputs.mode == 'resume'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m infra.rewrite.staging_v051 writer-admit
+      - name: Verify the original upload and recover the staging graph
+        env:
+          RECOVERY_MODE: ${{ inputs.mode }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_EMAIL_ROUTING_TOKEN: ${{ secrets.CF_EMAIL_ROUTING_TOKEN }}
+        run: |
+          python -m infra.rewrite.staging_v051 "$RECOVERY_MODE" \
+            --original .temp/ci/rewrite/original/staging-mail-apply-48782757091.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: amail-v051-staging-recovery-${{ github.run_id }}
+          path: .temp/ci/rewrite/staging-mail-*.jsonl
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 30
+
+  windows:
+    name: Witness the original v0.5.1 Windows archive on recovered staging
+    if: inputs.mode == 'resume'
+    needs: recover
+    environment: staging
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '16522133121'
+          run-id: '48782757091'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/workers
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '16522232960'
+          run-id: '48782757091'
+          github-token: ${{ github.token }}
+          path: .temp/ci/rewrite/installation
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: amail-v051-staging-recovery-${{ github.run_id }}
+          path: .temp/ci/rewrite/witness
+      - name: Install the exact Windows package and browser fixture
+        shell: bash
+        run: |
+          python infra/rewrite/native_artifact.py install win-x64 0.5.1 .temp/ci/rewrite/installation .temp/staging-cli
+          printf '%s  %s\n' bee8e6a77f939fd535e681f7ed489ee2a5db99f6adb287519fda2d59919b45ff .temp/staging-cli/amail.exe | sha256sum --check
+          tools=.temp/ci/rewrite/browser
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --package-lock=false playwright@1.51.1
+          node "$tools/node_modules/playwright/cli.js" install chromium
+      - name: Require checked Mail versions before the real-user journey
+        id: mail-before
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          python -m infra.rewrite.staging_v051 witness --receipt ".temp/ci/rewrite/witness/staging-mail-resume-$GITHUB_RUN_ID.jsonl"
+      - name: Exercise real staging Identity and subscription navigation without authorization to spend
+        shell: bash
+        env:
+          STAGING_E2E_USERNAME: ${{ secrets.STAGING_E2E_USERNAME }}
+          STAGING_E2E_PASSWORD: ${{ secrets.STAGING_E2E_PASSWORD }}
+        run: |
+          node scripts/staging_device_journey.mjs --binary .temp/staging-cli/amail.exe \
+            --browser-module .temp/ci/rewrite/browser/node_modules/playwright/index.mjs \
+            --output .temp/ci/rewrite/staging-journey
+      - name: Require that the same versions served the whole journey
+        if: always() && !cancelled() && steps.mail-before.outcome == 'success'
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          python -m infra.rewrite.staging_v051 witness --receipt ".temp/ci/rewrite/witness/staging-mail-resume-$GITHUB_RUN_ID.jsonl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amail-v051-staging-device-${{ github.run_id }}
+          path: .temp/ci/rewrite/staging-journey/acceptance.json
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: amail-v051-staging-device-diagnostic-${{ github.run_id }}
+          path: .temp/ci/rewrite/staging-journey/failure.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
