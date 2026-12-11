@@ -730,7 +730,7 @@ and the standalone upgrade both retained the old Profile. These tests used
 the original archives, not rebuilt binaries. Both site release states
 rendered and passed the download contract locally; no site was deployed.
 
-## v0.5.1 agent workflows and refresh recovery — production admission
+## v0.5.1 agent workflows and refresh recovery — published
 
 - Identity [release 48781658130](https://github.com/kleedaisuki/moesegfault-indentity/actions/runs/48781658130)
   deployed the same checked bundle to staging and production. Both public
@@ -753,6 +753,17 @@ rendered and passed the download contract locally; no site was deployed.
   is checked in as the
   [plan](../infra/release/typescript-production-product-patch-v0.5.1.json) and
   [receipt](../infra/release/typescript-production-receipt-v0.5.1.json).
+
+[v0.5.1](https://github.com/kleedaisuki/moesegfault-amail/releases/tag/v0.5.1)
+was published at 2026-12-11 21:17:37 Asia/Singapore from tag source
+`c019374e6dd7a4a27988b38804030f2bc45010ce`. The
+[tagged release run](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48787028780)
+preserved successful platform jobs and reran only failed jobs after the
+Sigstore Rekor incident. The final attempt passed all five platforms in both
+layouts, real staging Windows device acceptance, the live production gate,
+published asset byte comparison, and public site smoke. A separate public
+download of the Linux x64 split archive matched `SHA256SUMS`; both binaries
+reported 0.5.1, and offline discovery exposed the read, reply, and send cards.
 
 ## v0.5.0 mailbox leases — published
 
