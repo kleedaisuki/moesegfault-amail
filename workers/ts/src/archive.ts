@@ -17,6 +17,7 @@ export interface AssetMeta {
 export interface SendManifest {
   version: 1;
   from: string;
+  from_name: string | null;
   to: string[];
   cc: string[];
   bcc: string[];
@@ -68,13 +69,14 @@ function parseAsset(value: unknown): AssetMeta {
 
 function parseManifest(bytes: Uint8Array): SendManifest {
   const m = record(parseToml(decodeUtf8(bytes), {integersAsBigInt: true}),
-    ["version", "from", "to", "cc", "bcc", "subject", "reply_to", "in_reply_to", "references", "assets"]);
+    ["version", "from", "from_name", "to", "cc", "bcc", "subject", "reply_to", "in_reply_to", "references", "assets"]);
   const subject = string(m.subject);
+  const fromName = optionalString(m.from_name);
   if (m.version !== 1n || !subject.trim() || encoder.encode(subject).length > 998) {
     throw new Error("manifest_invalid");
   }
   return {
-    version: 1, from: string(m.from), to: array(m.to).map(string),
+    version: 1, from: string(m.from), from_name: fromName === "" ? null : fromName, to: array(m.to).map(string),
     cc: optionalArray(m.cc).map(string), bcc: optionalArray(m.bcc).map(string), subject,
     reply_to: optionalString(m.reply_to), in_reply_to: optionalString(m.in_reply_to),
     references: optionalArray(m.references).map(string), assets: optionalArray(m.assets).map(parseAsset)

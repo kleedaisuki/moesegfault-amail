@@ -65,7 +65,7 @@ internal sealed class MailboxPolicy
     ];
 
     private sealed record Rule(bool DefaultAllow, MailboxAction Actions, MailboxParticipantFilter? Readers,
-        MailboxParticipantFilter? Recipients, MailboxLimits Limits)
+        MailboxParticipantFilter? Recipients, MailboxLimits Limits, string? FromName = null)
     {
         internal MailboxAction Allowed
         {
@@ -90,6 +90,8 @@ internal sealed class MailboxPolicy
 
     internal bool HasRestrictions { get; }
     internal MailboxLimits GlobalLimits { get; }
+    internal Func<string, string?>? DefaultSenderName =>
+        mailboxes.Values.Any(rule => rule.FromName is not null) ? FindSenderName : null;
 
     private MailboxPolicy(bool fallback, MailboxLimits limits, Dictionary<string, Rule> mailboxes)
     {
@@ -151,6 +153,8 @@ internal sealed class MailboxPolicy
     }
 
     private Rule? Find(string mailbox) => mailboxes.GetValueOrDefault(CanonicalMailbox(mailbox));
+    private string? FindSenderName(string mailbox) =>
+        TryCanonicalParticipant(mailbox) is { } canonical ? mailboxes.GetValueOrDefault(canonical)?.FromName : null;
 
     internal JsonObject ToJson()
     {
@@ -161,6 +165,7 @@ internal sealed class MailboxPolicy
             entry["actions"] = Strings(ActionNames.Where(x => (rule.Actions & x.Action) != 0).Select(x => x.Name));
             if (rule.Readers is { } readers) entry["read_from"] = Strings(readers.Exceptions);
             if (rule.Recipients is { } recipients) entry["send_to"] = Strings(recipients.Exceptions);
+            if (rule.FromName is { } name) entry["from_name"] = name;
             rule.Limits.Write(entry);
             entries.Add((JsonNode)entry);
         }
@@ -193,16 +198,21 @@ internal sealed class MailboxPolicy
         foreach (var settings in blocks)
         {
             string name = $"mailbox[{index++}]";
-            Only(settings, name, "address", "default", "actions", "read_from", "send_to",
+            Only(settings, name, "address", "default", "actions", "read_from", "send_to", "from_name",
                 "max_recipients", "max_draft_bytes", "max_daily_deliveries");
             if (!settings.TryGetValue("address", out var raw) || raw is not string address)
                 throw new InvalidDataException($"{name}.address must be an exact mailbox address");
             bool allow = Default(settings, name, fallback);
             Add(mailboxes, CanonicalMailbox(address), new(allow, Actions(settings, name, "actions"),
                 Participants(settings, name, "read_from", allow), Participants(settings, name, "send_to", allow),
-                ReadLimits(settings, name)));
+                ReadLimits(settings, name), SenderName(settings, name)));
         }
     }
+
+    private static string? SenderName(TomlTable table, string name) =>
+        !table.TryGetValue("from_name", out var value) ? null :
+        value is string text && SenderDisplayName.IsValid(text) ? text :
+        throw new InvalidDataException($"{name}.from_name must be single-line text of 1–512 UTF-8 bytes");
 
     private static void ReadLegacy(Dictionary<string, Rule> mailboxes, TomlTable settings, bool fallback)
     {

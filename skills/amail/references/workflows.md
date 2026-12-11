@@ -1,9 +1,9 @@
 # Workflow index
 
-Read for a task spanning topics; load only the reference required by the next
-step. These capabilities do not assert publication, service health or sending
-permission. `amail discover recipes` gives the CLI's compact recipe; its other
-topics and schema children remain the current command/field discovery surface.
+For execution, load one card from `amail discover agent`: `agent.read`,
+`agent.send`, or `agent.reply`. Cards use named argument slots and link to
+more detail only at the relevant step. Use this guide for the decisions around
+those steps; the installed CLI defines the command contract.
 
 ## First authorized report
 

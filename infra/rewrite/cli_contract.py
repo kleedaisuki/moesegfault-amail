@@ -74,6 +74,10 @@ def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
     for topic in ((), *((topic,) for topic in TOPICS)):
         previous = old.json("discover", *topic)
         current = new.json("discover", *topic)
+        if lease_mode and current["topic"] == "machine":
+            assert current["capabilities"]["fields"].pop("search_complete") == (
+                "result_count for the completed page; 0 means an empty page"
+            )
         for key in lease_documentation.get(current["topic"], ()) if lease_mode else ():
             updated = current["capabilities"].pop(key)
             former = previous["capabilities"].pop(key)
@@ -86,6 +90,7 @@ def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
         catalog = new.json("discover")
         assert "mailbox" in catalog["capabilities"]["topics"]
         assert "skill" in catalog["capabilities"]["topics"]
+        assert "agent" in catalog["capabilities"]["topics"]
         skill = new.json("discover", "skill")
         assert skill["schema"] == catalog["schema"] and skill["topic"] == "skill"
         skill_schema = new.json("discover", "skill.schema")
@@ -137,6 +142,78 @@ def compare_offline(old: Cli, new: Cli, candidate_version: str) -> None:
     assert envelopes[0] == envelopes[1]
     print("PASS offline discovery and machine error envelope")
 
+
+def agent_workflows(executable: Path, fixture: Path) -> None:
+    cli = Cli(executable, fixture / "uncreated-home")
+    values = {
+        "mailbox": "reports@example.test",
+        "message_id": ACCEPTED_KEY,
+        "job_id": PENDING_KEY,
+        "cursor": "opaque-page",
+        "archive": "protected mail.zip",
+        "draft": "today's report",
+        "intent_id": PENDING_KEY,
+        "rfc_message_id": "<verified-header@example.test>",
+    }
+
+    def expand(template: list[Any]) -> list[str]:
+        assert template[0] == "amail", template
+        return [
+            item if isinstance(item, str) else item.get("prefix", "") + values[item["input"]]
+            for item in template[1:]
+        ]
+
+    def offline(*args: str) -> dict[str, Any]:
+        result = cli.run(*args, cwd=fixture, settings={"AMAIL_ISSUER": "not-an-issuer"})
+        assert not result.stderr and len(result.stdout.splitlines()) == 1, result
+        return json.loads(result.stdout)
+
+    index = offline("discover", "agent")
+    assert index["schema"] == "amail.agent.v1"
+    assert index["results"] == {"stdout": "jsonl", "stderr": "amail.machine.v1"}
+    cards = {
+        task: offline(*expand(selection["discover"]))
+        for task, selection in index["workflows"].items()
+    }
+    assert set(cards) == {"read", "send", "reply"}
+    read, send, reply = (cards[task] for task in ("read", "send", "reply"))
+    assert read["search"][:3] == ["amail", "--machine", "search"]
+    assert read["result"]["event"] == "search_complete"
+    assert read["on_error"]["acquire_mailbox"]["then"] == "retry_original_argv"
+    assert expand(read["on_error"]["acquire_mailbox"]["argv"]) == [
+        "--machine", "mailbox", "acquire", values["mailbox"], "--mode", "read",
+    ]
+    assert expand(read["on_error"]["resume_search"]["argv"]) == [
+        "--machine", "search", "--resume", values["job_id"], "--wait-seconds", "3",
+    ]
+    assert read["on_error"]["resume_search"]["retain"] == ["mailbox", "job_id"]
+    assert read["on_event"]["search_running"] == {
+        "bind": {"job_id": "/data/job_id"}, "retain": ["mailbox", "job_id"],
+    }
+    assert read["on_resume_error"]["not_found"]["then"] == "retry_same_job_once"
+    assert read["next_page"]["argv"][:-2] == read["search"]
+    assert "export_policy" in read["optional"]["body_or_attachments"]["requires"]
+    assert send["retain_before_send"] == ["intent_id", "archive_bytes"]
+    assert send["on_error"]["acquire_mailbox"]["then"] == "retry_saved_archive_and_intent"
+    assert send["accepted_message_id"] == "/id"
+    assert expand(send["recover"]["argv"]) == ["--machine", "send-status", values["intent_id"]]
+    assert reply["header_fields"]["rfc_message_id"] == "/metadata/rfc_message_id"
+    assert f"in_reply_to={values['rfc_message_id']}" in expand(reply["related"])
+    assert offline(*expand(reply["continue"])) == send
+    manifest = offline(*expand(send["more"]["draft"]))
+    assert "from_name" in manifest["manifest"]["optional"]
+    assert manifest["from_name"]["empty"] == "address_only"
+    assert manifest["from_name"]["max_utf8_bytes"] == 512
+
+    for template in (read["search"], read["next_page"]["argv"],
+                     read["on_error"]["acquire_mailbox"]["argv"],
+                     read["optional"]["lease_status"], read["optional"]["body_or_attachments"]["argv"],
+                     send["pack"], send["acquire"], send["send"], send["recover"]["argv"],
+                     reply["get"], reply["related"]):
+        help_result = cli.run(*expand(template), "--help", cwd=fixture)
+        assert "Usage:" in help_result.stdout and not help_result.stderr, template
+    assert not cli.home.exists(), "offline workflow navigation created the application home"
+    print("PASS offline agent workflow navigation, argv slots, and concrete recovery paths")
 
 
 def skill_tools(executable: Path, candidate_version: str, fixture: Path) -> None:
@@ -768,6 +845,8 @@ def main() -> None:
     if tuple(map(int, args.candidate_version.split("."))) >= (0, 5, 0):
         with tempfile.TemporaryDirectory(prefix="embedded-skill-", dir=scratch) as directory:
             skill_tools(new_exe, args.candidate_version, Path(directory))
+        with tempfile.TemporaryDirectory(prefix="agent-workflows-", dir=scratch) as directory:
+            agent_workflows(new_exe, Path(directory))
     with tempfile.TemporaryDirectory(prefix="config-", dir=scratch) as directory:
         home = Path(directory)
         compare_config_read(Cli(old_exe, home), Cli(new_exe, home))

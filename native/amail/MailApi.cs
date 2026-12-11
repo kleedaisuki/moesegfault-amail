@@ -15,6 +15,7 @@ internal sealed class ApiFailure(
     internal string Code { get; } = code;
     internal string? RequestId { get; } = requestId;
     internal string Operation { get; } = operation;
+    internal JsonObject? Details { get; set; }
 }
 
 internal abstract record SearchReply
@@ -130,8 +131,17 @@ internal sealed class MailApi(
 
     internal async Task<SearchReply> SearchAsync(JsonNode request, CancellationToken ct = default)
     {
-        var (status, bytes) = await ExecuteAsync(HttpMethod.Post, "/v1/messages/search", "messages.search", request, ct: ct);
-        return ParseSearch(status, bytes);
+        try
+        {
+            var (status, bytes) = await ExecuteAsync(HttpMethod.Post, "/v1/messages/search", "messages.search", request, ct: ct);
+            return ParseSearch(status, bytes);
+        }
+        catch (ApiFailure error) when (LeaseSession.RequiresAcquisition(error.Code)
+            && MailJson.String(request, "mailbox") is { } mailbox)
+        {
+            error.Details = LeaseSession.Requirement(mailbox, "read");
+            throw;
+        }
     }
 
     internal async Task<SearchReply> PollSearchJobAsync(string id, CancellationToken ct = default)

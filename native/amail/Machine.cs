@@ -67,6 +67,8 @@ internal static class Machine
             "search_job_stale" or "search_job_expired" or "search_cursor_stale" or
                 "search_cursor_expired" or "search_cursor_vector_changed" => "restart_search",
             "events_cursor_expired" => "restart_events",
+            _ when LeaseSession.RequiresAcquisition(error.Code) => "acquire_mailbox",
+            "mailbox_in_use" => "retry_later",
             "required_client_version" or "semantic_policy_changed" => "upgrade_client",
             "semantic_disabled" or "semantic_state_changed" => "inspect_semantic_status",
             "user_profile_required" => "activate_profile",
@@ -91,6 +93,8 @@ internal static class Machine
             _ when status is >= 400 and < 500 => "fix_input",
             _ => "stop",
         };
-        return new JsonObject { ["code"] = code, ["http_status"] = status, ["request_id"] = error.RequestId, ["next_action"] = action };
+        var result = new JsonObject { ["code"] = code, ["http_status"] = status, ["request_id"] = error.RequestId, ["next_action"] = action };
+        if (error.Details is { } details) result["details"] = details.DeepClone();
+        return result;
     }
 }

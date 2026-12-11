@@ -19,10 +19,11 @@ import check_mail_maintenance as maintenance
 class ProductionV020Tests(unittest.TestCase):
     """A new release must not weaken the original graph or replay a financial action."""
 
-    def test_published_skill_matches_agent_usd_prices(self):
+    def test_canonical_skill_preserves_agent_usd_prices(self) -> None:
         """Packaging must not ship stale CNY pricing beside a USD executable."""
+        loader = ROOT / ".agents/skills/amail/SKILL.md"
+        self.assertIn("../../../skills/amail/SKILL.md", loader.read_text(encoding="utf-8"))
         published = (ROOT / "skills/amail/references/billing.md").read_text(encoding="utf-8")
-        self.assertEqual(published, (ROOT / ".agents/skills/amail/references/billing.md").read_text(encoding="utf-8"))
         self.assertIn("USD 0.001", published)
         self.assertIn("amail-v0.2.0-usd-v1", published)
         self.assertNotIn("Community price, CNY", published)

@@ -1,6 +1,6 @@
 /** Actual Email → private API → D1/R2 → authenticated archive journey. */
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -8,6 +8,7 @@ import test from "node:test";
 import { apiVersionHeaders } from "./api-version.mjs";
 import { applyMigrations, seedResourceAccount } from "./migration-fixture.mjs";
 import { migrationSource, runtimeEntry } from "./runtime-entry.mjs";
+import { draftZip } from "./accepted-race-zip.mjs";
 
 const workerDependencies = createRequire(new URL("../../../workers/ts/package.json", import.meta.url));
 const { unzipSync } = workerDependencies("fflate");
@@ -49,8 +50,34 @@ test("multipart Email round-trips through the candidate, and R2 does not bypass 
       modules: [
         { type: "ESModule", path: path.join(artifact, "inbound-test-entry.mjs"), contents: `
 import MailApi from "./api.mjs";
+let sends = 0;
+function loseLeaseAfterClaim(db) {
+  return new Proxy(db, {get(target, key) {
+    if (key === "prepare") return sql => {
+      const statement = db.prepare(sql);
+      if (!sql.startsWith("UPDATE send_requests SET state='submitting'")) return statement;
+      return {bind(...values) {
+        return {async run() {
+          const result = await statement.bind(...values).run();
+          if (result.meta.changes === 1) await db.prepare("DELETE FROM mailbox_leases").run();
+          return result;
+        }};
+      }};
+    };
+    const value = Reflect.get(target, key, target);
+    return typeof value === "function" ? value.bind(target) : value;
+  }});
+}
 export default class Fixture extends MailApi {
   async fetch(request) {
+    if (request.headers.has("x-fixture-send")) {
+      const MAIL_DB = request.headers.get("x-fixture-send") === "lose-lease" ? loseLeaseAfterClaim(this.env.MAIL_DB) : this.env.MAIL_DB;
+      const EMAIL = {async send() { sends++; return {messageId: "synthetic-lease-recovery"}; }};
+      const response = await new MailApi(this.ctx, { ...this.env, MAIL_DB, EMAIL }).fetch(request);
+      const headers = new Headers(response.headers);
+      headers.set("x-fixture-provider-calls", String(sends));
+      return new Response(response.body, { status: response.status, headers });
+    }
     if (request.headers.get("x-fixture-revoke") !== "yes") return super.fetch(request);
     const env = this.env;
     const binding = {
@@ -129,6 +156,7 @@ export default class Fixture extends MailApi {
         ...apiVersionHeaders, authorization: authorize(options.owner ?? owner),
         ...(options.session ? { "x-amail-profile-session": options.session } : {}),
         ...(options.leaseSession ? { "x-amail-lease-session": options.leaseSession } : {}),
+        ...(options.leaseHolds ? { "x-amail-lease-holds": JSON.stringify(options.leaseHolds) } : {}),
         ...(options.inboundPolicy ? { "x-amail-inbound-policy": JSON.stringify(options.inboundPolicy) } : {}),
         ...(options.revoke ? { "x-fixture-revoke": "yes" } : {}),
         ...(options.body ? { "content-type": "application/json" } : {}),
@@ -222,10 +250,23 @@ export default class Fixture extends MailApi {
     assert.equal(claim.status, 200);
     const { lease_session: leaseSession, inbound_policy } = await claim.json();
     assert.equal(inbound_policy, 1);
+    const searchMailbox = (body, leaseHolds) => access("/v1/messages/search", {
+      leaseSession, leaseHolds, method: "POST", body: { mailbox: recipient, ...body },
+    });
+    const missingLease = await searchMailbox({});
+    assert.equal(missingLease.status, 409);
+    assert.equal((await missingLease.json()).code, "mailbox_lease_required");
     const write = await access("/v1/leases/acquire", {
       method: "POST", leaseSession, body: { address: recipient, mode: "write" },
     });
-    assert.equal(write.status, 200, await write.text());
+    assert.equal(write.status, 200, await write.clone().text());
+    const { lease_token: leaseToken } = await write.json();
+    const wrongLease = await searchMailbox({}, { [recipient]: randomUUID() });
+    assert.equal(wrongLease.status, 409);
+    assert.equal((await wrongLease.json()).code, "mailbox_lease_required");
+    const emptyWithLease = await searchMailbox({ title: "No matching subject" }, { [recipient]: leaseToken });
+    assert.equal(emptyWithLease.status, 200);
+    assert.deepEqual((await emptyWithLease.json()).messages, []);
 
     const differentFrom = await deliver([
       'From: "Different <name>" <OTHER@example.test> (comment)', `To: ${recipient}`, "Subject: Claimed From differs",
@@ -256,6 +297,41 @@ export default class Fixture extends MailApi {
     const unrestricted = await access(protectedRoute, { leaseSession });
     assert.equal(unrestricted.status, 200);
     assert.ok(!Object.hasOwn((await unrestricted.json()).metadata, "_amail_sender_address"));
+
+    await db.prepare(`UPDATE send_release_gates SET canary_owner_iss=?1,canary_owner_sub=?2,
+      canary_recipient_sha256=?3,canary_expires_at=unixepoch()+600,actor='synthetic-fixture',case_ref='synthetic-lease-recovery'
+      WHERE id=1`).bind(issuer, owner, createHash("sha256").update("synthetic@example.invalid").digest("hex")).run();
+    const intent = randomUUID(), bytes = draftZip("Synthetic lease recovery", recipient);
+    const send = (token, fault = "off") => mf.dispatchFetch(`${origin}/v1/messages/send`, {
+      method: "POST", headers: { ...apiVersionHeaders, authorization: authorize(owner),
+        "content-type": "application/zip", "idempotency-key": intent, "x-amail-lease-session": leaseSession,
+        "x-amail-lease-holds": JSON.stringify({ [recipient]: token }), "x-fixture-send": fault }, body: bytes,
+    });
+    const recoveryState = () => db.prepare("SELECT state,quota_reserved,message_id FROM send_requests WHERE idem_key=?1")
+      .bind(intent).first();
+    const missingWrite = await send(randomUUID());
+    assert.equal(missingWrite.status, 409);
+    assert.equal((await missingWrite.json()).code, "mailbox_lease_required");
+    assert.equal(await recoveryState(), null, "Missing write hold never reserves a send intent");
+    const lostWrite = await send(leaseToken, "lose-lease");
+    assert.equal(lostWrite.status, 409);
+    assert.equal((await lostWrite.json()).code, "mailbox_lease_required");
+    assert.equal(lostWrite.headers.get("x-fixture-provider-calls"), "0");
+    const preparing = await recoveryState();
+    assert.equal(preparing.state, "preparing");
+    assert.equal(preparing.quota_reserved, 1);
+    const reacquire = await access("/v1/leases/acquire", {
+      method: "POST", leaseSession, body: { address: recipient, mode: "write" },
+    });
+    assert.equal(reacquire.status, 200, await reacquire.clone().text());
+    const { lease_token: nextLease } = await reacquire.json();
+    const accepted = await send(nextLease);
+    assert.equal(accepted.status, 202, await accepted.clone().text());
+    assert.equal((await accepted.json()).id, preparing.message_id);
+    const replay = await send(nextLease);
+    assert.equal(replay.status, 202);
+    assert.equal((await replay.json()).id, preparing.message_id);
+    assert.equal(replay.headers.get("x-fixture-provider-calls"), "1", "Only the recovered intent reaches the provider");
 
   } finally {
     await mf.dispose();

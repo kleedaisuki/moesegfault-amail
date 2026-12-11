@@ -250,6 +250,10 @@ internal static class App
     {
         var config = request.Config;
         bool bypass = config.Yolo || line.Has("yolo");
+        bool leaseStatus = (line.Name, line.Action) == ("mailbox", "status");
+        if (leaseStatus && config.LegacyProfiles)
+            throw new CommandFailure("legacy_profile_mode", "inspect_profile_status",
+                "compatibility profile mode uses `amail profile status`");
         if (line.Name != "config")
             CheckPolicyMode(config, bypass);
         string terminal = request.Terminal;
@@ -301,7 +305,7 @@ internal static class App
             throw new CommandFailure("legacy_profile_disabled", "acquire_mailbox",
                 "use amail mailbox acquire, or set compat.profiles=true and restart the daemon for older scripts");
 
-        await using var activity = leases?.BeginActivity(MailCommands.LeaseSelection(ctx));
+        await using var activity = leaseStatus ? null : leases?.BeginActivity(MailCommands.LeaseSelection(ctx));
         if (line.Name == "mailbox")
         {
             await MailCommands.MailboxAsync(ctx);
@@ -409,7 +413,7 @@ internal static class App
                 return;
             case ("pack", _):
                 var packed = Destination();
-                Archive.Pack(ctx.Resolve(First()), packed);
+                Archive.Pack(ctx.Resolve(First()), packed, ctx.Config.Policy.DefaultSenderName);
                 output.Emit(new JsonObject { ["packed"] = true, ["path"] = CommandOutput.PathValue(packed) });
                 return;
             case ("unpack", _):
@@ -460,6 +464,8 @@ internal static class App
     {
         string First() => line.Positionals[0];
         string Destination() => Resolve(cwd, line.Option("out")!);
+        static string From(OutboundDraft mail) =>
+            mail.SenderName is { } name ? $"{name} <{mail.Sender}>" : mail.Sender;
         return (line.Name, line.Action) switch
         {
             ("profile", "create") => $"Create profile: {First()}",
@@ -469,7 +475,7 @@ internal static class App
             ("profile", "list") => "List profiles",
             ("profile", "status") => "Show this terminal's profile",
             ("send", _) when draft is not null =>
-                $"Send snapshot SHA256: {Convert.ToHexStringLower(SHA256.HashData(draft.Bytes))}\nFrom: {draft.Sender}\nRecipients ({draft.Recipients.Length}): {string.Join(", ", draft.Recipients)}\nArchive: {Resolve(cwd, First())}",
+                $"Send snapshot SHA256: {Convert.ToHexStringLower(SHA256.HashData(draft.Bytes))}\nFrom: {From(draft)}\nRecipients ({draft.Recipients.Length}): {string.Join(", ", draft.Recipients)}\nArchive: {Resolve(cwd, First())}",
             ("delete", _) => $"Delete message: {First()}",
             ("read", _) => $"Download message {First()} to {Destination()}",
             ("get", _) => $"Get message metadata: {First()}",

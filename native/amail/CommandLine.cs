@@ -68,6 +68,7 @@ internal sealed record CommandLine(
         ["profile deactivate"] = Empty(),
         ["profile release"] = new([], ["NAME"], []),
         ["mailbox acquire"] = Args("ADDRESS", Text("mode")),
+        ["mailbox status"] = Empty(),
         ["mailbox release"] = Args("ADDRESS"),
         ["mailbox export"] = Args("ADDRESS", FilePath("out", "o", "output")),
         ["billing status"] = Empty(),

@@ -5,6 +5,12 @@ description: Use the amail CLI for authorized moeSegFault mail tasks, including 
 
 # amail agent workflow
 
+Start with `amail discover agent`: choose one workflow card, resolve its named
+inputs into an argument array, and follow typed recovery records on stderr.
+Open a linked command schema or Skill reference only when that step needs it.
+If the installed version predates the agent index, use its `amail discover` and
+matching Skill instead.
+
 Use amail for the user's mail task; do not ask the human to operate an inbox or
 perform routine CLI steps. The human completes Identity browser authorization;
 the agent handles only the mail operations authorized by the task. Subscription
@@ -84,14 +90,12 @@ verification address and human code, then retain the original billing session
 UUID for polling. Only the human reviews and confirms on Subscribe; Identity
 login approval is not financial consent. See [billing](references/billing.md).
 
-Use `amail skill` for the short offline guidance catalog, `amail skill overview`
-for this document, and `amail skill TOPIC` for just one reference. Add `--json`
-when a tool needs structured output. If using the matching ZIP instead, open
-the corresponding file. Separately, `amail discover TOPIC` and its listed schema
-children explain the installed command and its fields. Prefer summaries before
-`get`, archives or feedback; indexed events can reveal changes without a known
-message ID. `amail sending-status` describes applicable constraints; the user's
-task supplies authority.
+Use `amail skill TOPIC` for one decision guide and `amail discover TOPIC` for
+command details. `amail skill TOPIC --json` wraps the verbatim Markdown; the
+agent workflow cards provide the structured execution interface. Use the same
+references in the matching ZIP when working offline without the executable.
+`amail sending-status` describes applicable constraints; the user's task
+supplies authority.
 
 | When needed | Embedded topic | ZIP reference |
 | --- | --- | --- |

@@ -3,7 +3,7 @@ import {MAX_ZIP, parseDraft, type Draft} from "./archive";
 import {AppError, validUuid, type Env, type MailDatabase, type Principal, type Trace} from "./common";
 import {sendingPolicy, storedRejection} from "./feedback";
 import {envelope, sendProvider, sha256, validateDraft} from "./mail-format";
-import {addressFilter, authorizedAddress, sendScopes} from "./profiles";
+import {addressFilter, sendScopes} from "./profiles";
 import {GLOBAL_OUTBOUND_RECIPIENTS_PER_DAY, releaseSend, reserveSend, SENDS_PER_MINUTE} from "./resource";
 import {reserveStorage, reserveWindowQuota} from "./send-storage";
 import {trackReservation} from "./tmpaddr";
@@ -57,11 +57,16 @@ async function policy(db: MailDatabase, user: Principal, draft: Draft, idem: str
   if (blocked) throw new AppError(403, "recipient_blocked");
 }
 
-async function mailboxGeneration(db: MailDatabase, user: Principal, address: string): Promise<string | null> {
-  const result = await db.prepare(`SELECT generation FROM addresses
-    WHERE address=?1 AND owner_iss=?2 AND owner_sub=?3 AND state='active' AND ${addressFilter(user, "addresses", true)}`)
-    .bind(address, user.iss, user.sub).first<{generation: string}>();
-  return result?.generation ?? null;
+async function senderMailbox(db: MailDatabase, user: Principal, address: string) {
+  return db.prepare(`SELECT generation, (${addressFilter(user, "addresses", true)}) AS writable FROM addresses
+    WHERE address=?1 AND owner_iss=?2 AND owner_sub=?3 AND state='active'`)
+    .bind(address, user.iss, user.sub).first<{generation: string; writable: number}>();
+}
+
+async function verifyHoldAfterRace(db: MailDatabase, user: Principal, input: SendInput): Promise<void> {
+  if (user.profile?.kind !== "lease") return;
+  const owned = await senderMailbox(db, user, input.draft.manifest.from);
+  if (owned?.generation === input.generation && !owned.writable) throw AppError.conflict("mailbox_lease_required");
 }
 
 async function adoptLegacy(db: MailDatabase, user: Principal, input: SendInput, id: string): Promise<void> {
@@ -94,15 +99,21 @@ async function getAttempt(db: MailDatabase, user: Principal, input: SendInput, r
 
   await policy(db, user, input.draft, input.marker);
   const id = crypto.randomUUID(), createdAt = Date.now();
+  let inserted: number;
   try {
-    await db.prepare(`INSERT INTO send_requests(owner_iss,owner_sub,idem_key,payload_hash,message_id,state,created_at,
+    const result = await db.prepare(`INSERT INTO send_requests(owner_iss,owner_sub,idem_key,payload_hash,message_id,state,created_at,
       profile_scope,mailbox_generation,mailbox_address)
       SELECT ?1,?2,?3,?4,?5,'preparing',?6,?7,?8,?9 WHERE EXISTS(SELECT 1 FROM addresses
         WHERE address=?9 AND generation=?8 AND ${addressFilter(user, "addresses", true)})`)
       .bind(user.iss, user.sub, input.marker, input.hash, id, createdAt, scope, input.generation, input.draft.manifest.from).run();
+    inserted = result.meta.changes;
   } catch {
     // The trigger may observe an operator hold that arrived after the first policy check.
     await policy(db, user, input.draft, input.marker);
+    throw AppError.conflict("send_in_progress");
+  }
+  if (inserted === 0) {
+    await verifyHoldAfterRace(db, user, input);
     throw AppError.conflict("send_in_progress");
   }
   return {id, newIntent: true, charged: false, createdAt};
@@ -187,21 +198,22 @@ async function claimSubmission(db: MailDatabase, user: Principal, input: SendInp
       AND quota_reserved=1 AND content_purged_at IS NULL AND EXISTS(SELECT 1 FROM addresses
         WHERE address=send_requests.mailbox_address AND generation=send_requests.mailbox_generation
           AND ${addressFilter(user, "addresses", true)})`).bind(...key).run();
-  if (transition.meta.changes !== 1) throw AppError.conflict("send_in_progress");
+  if (transition.meta.changes !== 1) {
+    await verifyHoldAfterRace(db, user, input);
+    throw AppError.conflict("send_in_progress");
+  }
   try {
     await policy(db, user, input.draft, input.marker);
+    const owned = await senderMailbox(db, user, input.draft.manifest.from);
+    if (owned?.generation !== input.generation || !owned.writable) throw AppError.conflict("mailbox_lease_required");
   } catch (error) {
-    // No provider call yet: this particular failed check permits a later attempt.
+    // Both checks precede the provider call. The same intent can safely resume.
     await db.prepare(`UPDATE send_requests SET state='preparing'
       WHERE owner_iss=?1 AND owner_sub=?2 AND idem_key=?3 AND state='submitting'`).bind(...key).run();
-    await releaseSend(db, user, input.marker);
+    if (!(error instanceof AppError && error.code === "mailbox_lease_required"))
+      await releaseSend(db, user, input.marker);
     throw error;
   }
-  const address = input.draft.manifest.from;
-  if (user.profile) await authorizedAddress(db, user, address, true);
-  const owned = await db.prepare(`SELECT 1 AS present FROM addresses WHERE address=?1 AND generation=?2
-    AND state='active' AND ${addressFilter(user, "addresses", true)}`).bind(address, input.generation).first();
-  if (!owned) throw AppError.conflict("mailbox_lease_required");
 }
 
 async function submit(env: Env, user: Principal, input: SendInput, requestId: string, trace: Trace): Promise<string> {
@@ -265,13 +277,17 @@ export async function sendMessage(request: Request, env: Env, user: Principal, r
   validateDraft(draft);
 
   const db = env.MAIL_DB;
-  const generation = await mailboxGeneration(db, user, draft.manifest.from);
-  if (generation === null) throw new AppError(403, "sender_not_owned");
-  if (draft.manifest.reply_to !== null && await mailboxGeneration(db, user, draft.manifest.reply_to) === null) {
+  const owned = await senderMailbox(db, user, draft.manifest.from);
+  if (!owned) throw new AppError(403, "sender_not_owned");
+  if (!owned.writable) {
+    if (user.profile?.kind === "lease") throw AppError.conflict("mailbox_lease_required");
+    throw new AppError(403, "sender_not_owned");
+  }
+  if (draft.manifest.reply_to !== null && !(await senderMailbox(db, user, draft.manifest.reply_to))?.writable) {
     throw new AppError(403, "reply_to_not_owned");
   }
   const hash = await sha256(bytes);
-  const input: SendInput = {marker, draft, generation, hash};
+  const input: SendInput = {marker, draft, generation: owned.generation, hash};
   const attempt = await getAttempt(db, user, input, requestId);
   if (attempt instanceof Response) return attempt;
 
