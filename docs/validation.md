@@ -730,6 +730,30 @@ and the standalone upgrade both retained the old Profile. These tests used
 the original archives, not rebuilt binaries. Both site release states
 rendered and passed the download contract locally; no site was deployed.
 
+## v0.5.1 agent workflows and refresh recovery — production admission
+
+- Identity [release 48781658130](https://github.com/kleedaisuki/moesegfault-indentity/actions/runs/48781658130)
+  deployed the same checked bundle to staging and production. Both public
+  discovery documents advertise the refresh recovery extension; the independent
+  readback and original artifact are recorded in the
+  [Identity receipt](https://github.com/kleedaisuki/moesegfault-indentity/pull/36#issuecomment-7620456333).
+- Mail [producer 48782757091](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48782757091)
+  passed the native and isolated HTTPS journeys. Its staging deployment stopped
+  after acknowledging the API upload, before requesting a serving change.
+  [Recovery run 48785176749](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48785176749)
+  verified that exact version, completed the untouched maintenance upload,
+  activated maintenance before API, and verified the original Windows package
+  with real staging Identity bracketed by serving-version readbacks.
+- The [production inspection](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48786141597)
+  verified the v0.5.0 predecessor and schema 0021. The
+  [protected production apply](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48786432415)
+  reused the original checked modules, then verified the changed roles and all
+  retained roles, schema, and public protocol. Only maintenance and API changed.
+  The original [admission artifact 16522752717](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48786432415/artifacts/16522752717)
+  is checked in as the
+  [plan](../infra/release/typescript-production-product-patch-v0.5.1.json) and
+  [receipt](../infra/release/typescript-production-receipt-v0.5.1.json).
+
 ## v0.5.0 mailbox leases — published
 
 [PR #126](https://github.com/kleedaisuki/moesegfault-amail/pull/126) merged at
