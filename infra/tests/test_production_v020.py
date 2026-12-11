@@ -19,6 +19,10 @@ import check_mail_maintenance as maintenance
 class ProductionV020Tests(unittest.TestCase):
     """A new release must not weaken the original graph or replay a financial action."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        (ROOT / ".temp").mkdir(exist_ok=True)
+
     def test_canonical_skill_preserves_agent_usd_prices(self) -> None:
         """Packaging must not ship stale CNY pricing beside a USD executable."""
         loader = ROOT / ".agents/skills/amail/SKILL.md"
