@@ -35,7 +35,7 @@ internal sealed record CommandContext(
 
 internal static class App
 {
-    internal const string Version = "0.5.0";
+    internal const string Version = "0.5.1";
 
 #if AMAIL_CLIENT
     public static int Main(string[] args)
