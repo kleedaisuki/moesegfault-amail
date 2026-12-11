@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -43,6 +44,17 @@ DEVICE_STEPS = {
 RUNTIME = ("workers/ts", "workers/deployment")
 
 
+@dataclass(frozen=True)
+class Producer:
+    run: str = RUN
+    source: str = SHA
+    branch: str = BRANCH
+    version: str = "v0.5.0"
+
+
+ORIGINAL = Producer()
+
+
 def digest(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
@@ -62,21 +74,21 @@ def complete(value: dict[str, Any], field: str) -> list[dict[str, Any]]:
     return rows
 
 
-def production_source_match() -> None:
-    for args in (("merge-base", "--is-ancestor", SHA, "HEAD"),
-                 ("diff", "--quiet", SHA, "HEAD", "--", *RUNTIME),
+def production_source_match(producer: Producer = ORIGINAL) -> None:
+    for args in (("merge-base", "--is-ancestor", producer.source, "HEAD"),
+                 ("diff", "--quiet", producer.source, "HEAD", "--", *RUNTIME),
                  ("diff", "--quiet", "HEAD", "--", *RUNTIME)):
         subprocess.run(["git", *args], cwd=ROOT, check=True, timeout=30)
 
 
-def artifact_coordinates() -> dict[str, str]:
-    run = api(f"runs/{RUN}")
-    require(run.get("id") == int(RUN) and run.get("head_sha") == SHA and run.get("head_branch") == BRANCH
+def artifact_coordinates(producer: Producer = ORIGINAL) -> dict[str, str]:
+    run = api(f"runs/{producer.run}")
+    require(run.get("id") == int(producer.run) and run.get("head_sha") == producer.source and run.get("head_branch") == producer.branch
             and run.get("path") == ".github/workflows/rewrite-candidate.yml" and run.get("event") == "workflow_dispatch"
             and run.get("run_attempt") == 1 and run.get("status") == "completed" and run.get("conclusion") == "success"
             and run.get("head_repository", {}).get("full_name") == REPO,
             "staging producer did not finish successfully from the reviewed source")
-    jobs = complete(api(f"runs/{RUN}/attempts/1/jobs?per_page=100"), "jobs")
+    jobs = complete(api(f"runs/{producer.run}/attempts/1/jobs?per_page=100"), "jobs")
     for title in JOBS:
         matched = [job for job in jobs if job.get("name") == title]
         require(len(matched) == 1 and matched[0].get("conclusion") == "success",
@@ -85,10 +97,10 @@ def artifact_coordinates() -> dict[str, str]:
             steps = {step["name"]: step.get("conclusion") for step in matched[0].get("steps", [])}
             require(all(steps.get(name) == "success" for name in DEVICE_STEPS),
                     "staging Windows witness was not surrounded by Mail readback")
-    artifacts = complete(api(f"runs/{RUN}/artifacts?per_page=100"), "artifacts")
+    artifacts = complete(api(f"runs/{producer.run}/artifacts?per_page=100"), "artifacts")
     result: dict[str, str] = {}
     for stem in STEMS:
-        matched = [entry for entry in artifacts if entry.get("name") == f"{stem}-{SHA}"]
+        matched = [entry for entry in artifacts if entry.get("name") == f"{stem}-{producer.source}"]
         require(len(matched) == 1 and matched[0].get("expired") is False
                 and type(matched[0].get("id")) is int and matched[0]["id"] > 0
                 and 0 < matched[0]["size_in_bytes"] <= 32 * 1024 * 1024,
@@ -97,12 +109,12 @@ def artifact_coordinates() -> dict[str, str]:
     return result
 
 
-def restore(root: Path) -> None:
+def restore(root: Path, producer: Producer = ORIGINAL) -> None:
     root.mkdir(parents=True, exist_ok=True)
     for stem in STEMS:
         target = root / stem
         target.mkdir()
-        subprocess.run(["gh", "run", "download", RUN, "--repo", REPO, "--name", f"{stem}-{SHA}",
+        subprocess.run(["gh", "run", "download", producer.run, "--repo", REPO, "--name", f"{stem}-{producer.source}",
                         "--dir", str(target)], cwd=ROOT, check=True, timeout=90)
 
 
@@ -112,8 +124,8 @@ def small(folder: Path, name: str) -> bytes:
     return raw
 
 
-def executable(folder: Path, suffix: str, member: str) -> str:
-    stem = f"amail-v0.5.0-{suffix}"
+def executable(folder: Path, suffix: str, member: str, producer: Producer = ORIGINAL) -> str:
+    stem = f"amail-{producer.version}-{suffix}"
     path = folder / stem
     sha = small(folder, stem + ".sha256").decode("ascii").split()[0]
     require(bool(re.fullmatch(r"[a-f0-9]{64}", sha)) and digest(safe_read(path)) == sha,
@@ -131,16 +143,18 @@ def executable(folder: Path, suffix: str, member: str) -> str:
             return hashlib.file_digest(entry, "sha256").hexdigest()
 
 
-def checked_plan(root: Path, coordinates: dict[str, str]) -> dict[str, Any]:
-    production_source_match()
-    identity = {"kind": "hosted", "run_id": RUN, "run_attempt": "1", "source_sha": SHA}
+def checked_plan(
+    root: Path, coordinates: dict[str, str], producer: Producer = ORIGINAL,
+) -> dict[str, Any]:
+    production_source_match(producer)
+    identity = {"kind": "hosted", "run_id": producer.run, "run_attempt": "1", "source_sha": producer.source}
     verify(root / BUNDLE, producer=identity)
     raw_manifest = small(root / BUNDLE, "manifest.json")
     sums = json.loads(raw_manifest)["files"]
     manifest_sha = digest(raw_manifest)
     roles, migrations = deployment_plan(root / BUNDLE, sums, mail_tail=TAIL)
 
-    raw_journal = small(root / JOURNAL, f"staging-mail-apply-{RUN}.jsonl")
+    raw_journal = small(root / JOURNAL, f"staging-mail-apply-{producer.run}.jsonl")
     journal = [json.loads(line) for line in raw_journal.splitlines()]
     require(0 < len(journal) < 128, "invalid staging journal size")
     for line in journal:
@@ -155,8 +169,8 @@ def checked_plan(root: Path, coordinates: dict[str, str]) -> dict[str, Any]:
     staging_pins = {role: {field: uuid(pin[field]) for field in ("version_id", "deployment_id")}
                     for role, pin in last["roles"].items()}
 
-    linux = executable(root / LINUX, "x86_64-unknown-linux-gnu.tar.gz", "amail")
-    windows = executable(root / WINDOWS, "x86_64-pc-windows-msvc.zip", "amail.exe")
+    linux = executable(root / LINUX, "x86_64-unknown-linux-gnu.tar.gz", "amail", producer)
+    windows = executable(root / WINDOWS, "x86_64-pc-windows-msvc.zip", "amail.exe", producer)
     raw_combined = small(root / COMBINED, "combined-result.json")
     combined = json.loads(raw_combined)
     outcomes = combined.get("outcomes", [])
@@ -167,8 +181,8 @@ def checked_plan(root: Path, coordinates: dict[str, str]) -> dict[str, Any]:
             "combined HTTPS journey does not cover the staged bytes and release behaviors")
     raw_device = small(root / DEVICE, "acceptance.json")
     device = json.loads(raw_device)
-    require(device.get("schema") == "device-staging-acceptance/v1" and device.get("source_sha") == SHA
-            and device.get("run_id") == RUN and device.get("run_attempt") == "1"
+    require(device.get("schema") == "device-staging-acceptance/v1" and device.get("source_sha") == producer.source
+            and device.get("run_id") == producer.run and device.get("run_attempt") == "1"
             and device.get("issuer") == "https://identity-staging.moesegfault.dev"
             and device.get("client_id") == "amail-cli-staging" and device.get("binary_sha256") == windows
             and device.get("outcome") == "passed" and device.get("cleanup") == "complete"

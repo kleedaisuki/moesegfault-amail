@@ -1,0 +1,123 @@
+name: TypeScript production Mail patch v0.5.1
+run-name: TypeScript production Mail patch v0.5.1 ${{ inputs.mode }} staging ${{ inputs.staging_run }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Inspect the v0.5.0 predecessor or apply the v0.5.1 runtime patch
+        type: choice
+        options: [inspect, apply]
+        required: true
+      staging_run:
+        description: Successful trusted-main staging run ID
+        type: string
+        required: true
+      confirm:
+        description: INSPECT_TYPESCRIPT_PRODUCTION_PRODUCT_PATCH_V051 or APPLY_TYPESCRIPT_PRODUCTION_PRODUCT_PATCH_V051
+        type: string
+        required: true
+      freeze:
+        description: Apply only; FREEZE_PRODUCTION_GRAPH_WRITERS
+        type: string
+      reviewed_inspection:
+        description: Apply only; original inspection run ID
+        type: string
+      reviewed_predecessor:
+        description: Apply only; SHA-256 from the successful reviewed inspection
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  patch:
+    name: Verify or promote the protected production Mail patch
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      ((inputs.mode == 'inspect' && inputs.confirm == 'INSPECT_TYPESCRIPT_PRODUCTION_PRODUCT_PATCH_V051') ||
+       (inputs.mode == 'apply' && inputs.confirm == 'APPLY_TYPESCRIPT_PRODUCTION_PRODUCT_PATCH_V051' &&
+        inputs.freeze == 'FREEZE_PRODUCTION_GRAPH_WRITERS'))
+    environment: production
+    concurrency:
+      group: amail-production-graph-writer
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MODE: ${{ inputs.mode }}
+      STAGING_RUN: ${{ inputs.staging_run }}
+      REVIEWED_PREDECESSOR: ${{ inputs.reviewed_predecessor }}
+      REVIEWED_INSPECTION: ${{ inputs.reviewed_inspection }}
+      EVIDENCE: .temp/ci/production-product-patch-v051
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Admit exact staged Worker bytes, native witnesses and reviewed inspection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=(--root "$EVIDENCE" --staging-run "$STAGING_RUN")
+          if [ "$MODE" = inspect ]; then
+            test -z "$REVIEWED_PREDECESSOR" && test -z "$REVIEWED_INSPECTION"
+          else
+            args+=(--inspection "$REVIEWED_INSPECTION" --predecessor "$REVIEWED_PREDECESSOR")
+          fi
+          python -m infra.rewrite.production_product_patch prepare "${args[@]}"
+      - name: Rehearse production patch ordering and evidence without provider credentials
+        run: python -m unittest infra.rewrite.test_production_product_patch
+      - name: Run the protected patch or read-only inspection
+        env:
+          AMAIL_PRODUCTION_ENVIRONMENT: production
+          AMAIL_PRODUCTION_CONFIRM: ${{ inputs.confirm }}
+          AMAIL_PRODUCTION_GRAPH_FREEZE: ${{ inputs.freeze }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_EMAIL_ROUTING_TOKEN: ${{ secrets.CF_EMAIL_ROUTING_TOKEN }}
+          ROLE_FORWARD_DESTINATION: ${{ secrets.ROLE_FORWARD_DESTINATION }}
+        run: |
+          args=(--root "$EVIDENCE")
+          if [ "$MODE" = apply ]; then args+=(--predecessor "$REVIEWED_PREDECESSOR"); fi
+          python -m infra.rewrite.production_product_patch execute "${args[@]}"
+      - name: Independently smoke-test the public production protocol
+        if: inputs.mode == 'apply'
+        run: python -m infra.rewrite.production_public_probe
+      - name: Keep the exact inspection or apply journal
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: typescript-production-product-patch-journal-${{ github.run_id }}
+          path: ${{ env.EVIDENCE }}/journal.jsonl
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 90
+      - name: Admit the verified plan and receipt after live readback and smoke
+        if: success() && inputs.mode == 'apply'
+        uses: actions/upload-artifact@v4
+        with:
+          name: typescript-production-product-patch-receipt-${{ github.run_id }}
+          path: |
+            ${{ env.EVIDENCE }}/plan.json
+            ${{ env.EVIDENCE }}/receipt.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
+      - name: Keep raw patch evidence independent of release admission
+        if: always() && inputs.mode == 'apply'
+        uses: actions/upload-artifact@v4
+        with:
+          name: typescript-production-product-patch-unadmitted-${{ github.run_id }}
+          path: |
+            ${{ env.EVIDENCE }}/plan.json
+            ${{ env.EVIDENCE }}/receipt.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 90

@@ -51,7 +51,9 @@ def verify_lineage(source: str) -> None:
             raise StageError("production_upgrade_runtime_source_changed")
 
 
-def checked_upgrade(folder: Path, plan_path: Path, plan_sha256: str) -> Upgrade:
+def checked_upgrade(
+    folder: Path, plan_path: Path, plan_sha256: str, *, activation_order: tuple[str, ...] = NAMES,
+) -> Upgrade:
     raw = safe_read(plan_path)
     if len(raw) > 64 * 1024 or hashlib.sha256(raw).hexdigest() != plan_sha256:
         raise StageError("production_upgrade_plan_digest_unverified")
@@ -59,7 +61,7 @@ def checked_upgrade(folder: Path, plan_path: Path, plan_sha256: str) -> Upgrade:
     if (not isinstance(plan, dict) or plan.get("schema") != "amail-typescript-production-plan/v1"
             or plan.get("realm") != "production" or plan.get("writes") is not False
             or plan.get("requires_fresh_production_observation") is not True
-            or plan.get("mail_activation_order") != list(NAMES)
+            or plan.get("mail_activation_order") != list(activation_order)
             or not isinstance(candidate := plan.get("candidate"), dict)):
         raise StageError("production_upgrade_plan_unverified")
     producer = {key: candidate.get(key) for key in ("kind", "source_sha", "run_id", "run_attempt")}
