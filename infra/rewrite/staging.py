@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 import hashlib
 from http.client import HTTPException
@@ -14,7 +14,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from typing import Any, BinaryIO
+import time
+from typing import Any, BinaryIO, TypeVar
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -110,6 +111,21 @@ READ_LIMIT = (MAX_BYTES * 4 + 2) // 3 + 1_048_576
 
 class StageError(ValueError):
     """A bounded structural failure code; never use API response prose."""
+
+
+T = TypeVar("T")
+
+
+def read_acknowledged_version(read: Callable[[], T]) -> T:
+    """Wait for an acknowledged immutable version to become readable. Never replay a write."""
+    for delay in (1, 2, 4, 8, 15, 30):
+        try:
+            return read()
+        except StageError as error:
+            if str(error) != "provider_read_http_404":
+                raise
+            time.sleep(delay)
+    return read()
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -615,9 +631,13 @@ def verify_candidate(
     api: Cloudflare, role: Role, version: str, body: dict[str, Any], prior: dict[str, dict[str, Any]],
     runtime: dict[str, Any], catalog: list[dict[str, Any]],
 ) -> None:
-    check_uploaded_module(api.uploaded_module(role.name, version), version, body)
-    observed, observed_runtime = check_version(role, api.version(role.name, version), version, catalog)
-    if observed != prior or runtime_metadata(api, role, version, observed_runtime) != runtime:
+    check_uploaded_module(read_acknowledged_version(lambda: api.uploaded_module(role.name, version)), version, body)
+    observed, observed_runtime = check_version(
+        role, read_acknowledged_version(lambda: api.version(role.name, version)), version, catalog,
+    )
+    if observed != prior or read_acknowledged_version(
+        lambda: runtime_metadata(api, role, version, observed_runtime),
+    ) != runtime:
         raise StageError("uploaded_version_binding_or_runtime_changed")
 
 
