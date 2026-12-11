@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 from contextlib import redirect_stdout
+from dataclasses import asdict
 import io
+import json
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -12,11 +14,11 @@ from typing import Any, cast
 import unittest
 from unittest.mock import patch
 
-from . import production_product_patch as product
+from . import production_product_patch as product, staging_v051, upgrade_evidence as evidence
 from .cutover_journal import apply_evidence, inspect_evidence
 from .production_cutover import Journal, SchemaReader
 from .production_upgrade import Upgrade
-from .staging import Cloudflare, Pin, Role, StageError
+from .staging import SCOPES, Cloudflare, Pin, Role, StageError
 from .test_production_cutover import Provider, fixture_artifact, uuid
 from .worker_artifact import ROOT
 from mail_schema_contract import SchemaContract, verify_schema
@@ -112,3 +114,66 @@ class ProductionProductPatchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "schema_migration_provenance_unverified"):
             self.perform("missing-revision", checksum)
         self.assertEqual(self.provider.calls, [])
+
+
+class RecoveredStageTest(unittest.TestCase):
+    recovery = evidence.RecoveredStage("482", "a" * 40)
+
+    def setUp(self) -> None:
+        names = SCOPES["mail"]
+        self.previous = {name: Pin(uuid(index + 1), uuid(index + 11)) for index, name in enumerate(names)}
+        self.cron = {name: ["*/5 * * * *"] if name == "maintenance" else [] for name in names}
+        self.enterContext(patch.object(staging_v051, "original_journal",
+                                       return_value=staging_v051.Original(self.previous, self.cron)))
+        before = {name: asdict(pin) for name, pin in self.previous.items()}
+        self.current = before | {"api": {"version_id": staging_v051.API_VERSION, "deployment_id": uuid(21)},
+                                 "maintenance": {"version_id": uuid(22), "deployment_id": uuid(23)}}
+        self.facts: list[dict[str, Any]] = [
+            {"event": "started", "scope": "mail"},
+            {"event": "scope", "selected": list(names), "untouched": ["identity-test-inbox", "role-monitor"], "writes": True},
+            {"event": "predecessor", "roles": before, "cron": self.cron},
+            {"event": "lease_schema_verified", "migration": 21},
+            *({"event": "version_reused", "role": name, "version_id": self.previous[name].version_id}
+              for name in ("trace-sink", "events", "ingress")),
+            {"event": "recovered_upload_verified", "role": "api", "version_id": staging_v051.API_VERSION},
+            {"event": "upload_requested", "role": "maintenance"},
+            {"event": "upload_returned", "role": "maintenance", "version_id": uuid(22)},
+            {"event": "candidate_versions_verified", "versions": {name: pin["version_id"] for name, pin in self.current.items()}},
+            {"event": "deployment_requested", "role": "maintenance", "version_id": uuid(22)},
+            {"event": "deployment_returned", "role": "maintenance", **self.current["maintenance"]},
+            {"event": "deployment_requested", "role": "api", "version_id": staging_v051.API_VERSION},
+            {"event": "deployment_returned", "role": "api", **self.current["api"]},
+            {"event": "deployment_verified", "roles": self.current},
+        ]
+
+    def pins(self, **context: str) -> dict[str, dict[str, str]]:
+        producer = evidence.V051_PARTIAL
+        common = {"kind": "hosted", "run_id": self.recovery.run, "run_attempt": "1", "source_sha": self.recovery.source,
+                  "schema": "amail-ts-staging/v1", "realm": "staging", "manifest_sha256": staging_v051.ORIGINAL_MANIFEST,
+                  "recovery_source_run": producer.run, "recovery_source_sha": producer.source} | context
+        raw = "\n".join(json.dumps(common | facts) for facts in self.facts).encode()
+        return evidence.recovered_pins(Path("original.jsonl"), raw, producer, self.recovery, staging_v051.ORIGINAL_MANIFEST)
+
+    def test_exact_recovery_facts_and_windows_bracketing(self) -> None:
+        self.assertEqual(self.pins(), self.current)
+        steps = [{"name": name, "conclusion": "success"} for name in evidence.DEVICE_STEPS]
+        evidence.verify_steps({"steps": steps}, evidence.DEVICE_STEPS)
+        with self.assertRaisesRegex(ValueError, "surrounded"):
+            evidence.verify_steps({"steps": steps[::-1]}, evidence.DEVICE_STEPS)
+
+    def test_wrong_predecessor_upload_or_recovery_provenance_cannot_be_admitted(self) -> None:
+        with self.assertRaisesRegex(ValueError, "different inputs"):
+            self.pins(recovery_source_run="481")
+        self.facts[7]["version_id"] = uuid(24)
+        with self.assertRaisesRegex(ValueError, "predecessor, upload, and serving pins"):
+            self.pins()
+
+    def test_no_production_inspection_binding_to_another_recovery(self) -> None:
+        producer = evidence.V051_PARTIAL.run
+        row = {"id": 99, "head_branch": "main", "head_sha": "b" * 40, "run_attempt": 1,
+               "event": "workflow_dispatch", "path": f".github/workflows/{product.WORKFLOW}",
+               "head_repository": {"full_name": evidence.REPO},
+               "display_title": f"{product.TITLE} inspect staging {producer} recovery {self.recovery.run}"}
+        product.trusted_run(row, 99, "inspect", producer, "b" * 40, self.recovery.run)
+        with self.assertRaisesRegex(ValueError, "untrusted production patch run"):
+            product.trusted_run(row, 99, "inspect", producer, "b" * 40, "483")

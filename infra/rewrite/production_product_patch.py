@@ -9,6 +9,7 @@ from functools import partial
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from typing import Any
@@ -22,7 +23,7 @@ from .production_upgrade import NUMERIC, SOURCE, RetainedGraph, Upgrade, checked
 from .staging import ACCOUNT, Cloudflare, Pin, StageError, uuid
 from .upgrade_admit import admission_step
 from .upgrade_evidence import (
-    BUNDLE, COMBINED, REPO, Producer, api, artifact_coordinates, checked_plan,
+    BUNDLE, COMBINED, REPO, Producer, RecoveredStage, api, artifact_coordinates, checked_plan,
     complete, digest, require, restore, small,
 )
 from .worker_artifact import ROOT, safe_read
@@ -46,8 +47,10 @@ def expected_pins() -> dict[str, Pin]:
     return {role: Pin(uuid(row["deployment_id"]), uuid(row["version_id"])) for role, row in previous.items()}
 
 
-def product_plan(stage: Path, producer: Producer, coordinates: dict[str, str]) -> dict[str, Any]:
-    plan = checked_plan(stage, coordinates, producer)
+def product_plan(
+    stage: Path, producer: Producer, coordinates: dict[str, str], recovery: RecoveredStage | None = None,
+) -> dict[str, Any]:
+    plan = checked_plan(stage, coordinates, producer, recovery)
     previous = json.loads(safe_read(PREVIOUS_PLAN))
     require(plan["migration_history"] == previous["migration_history"], "v0.5.1 changes the migration history")
     for role, worker in plan["workers"].items():
@@ -65,11 +68,13 @@ def product_plan(stage: Path, producer: Producer, coordinates: dict[str, str]) -
     return plan | {"mail_activation_order": list(ORDER)}
 
 
-def trusted_run(row: dict[str, Any], run: int, mode: str, staged: str, head: str) -> None:
+def trusted_run(row: dict[str, Any], run: int, mode: str, staged: str, head: str,
+                recovery: str | None = None) -> None:
+    title = f"{TITLE} {mode} staging {staged}" + (f" recovery {recovery}" if recovery else "")
     require(row.get("id") == run and row.get("head_branch") == "main" and row.get("run_attempt") == 1
             and row.get("head_sha") == head and row.get("event") == "workflow_dispatch"
             and row.get("path") == f".github/workflows/{WORKFLOW}"
-            and row.get("display_title") == f"{TITLE} {mode} staging {staged}"
+            and row.get("display_title") == title
             and row.get("head_repository", {}).get("full_name") == REPO,
             "untrusted production patch run")
 
@@ -85,14 +90,16 @@ def journal_from_run(run: int, target: Path) -> Path:
     return target / "journal.jsonl"
 
 
-def admit_inspection(inspection: int, checksum: str, producer: Producer, scratch: Path) -> None:
+def admit_inspection(inspection: int, checksum: str, producer: Producer, scratch: Path,
+                     recovery: RecoveredStage | None = None) -> None:
     current_id = int(os.environ["GITHUB_RUN_ID"])
     head = os.environ["GITHUB_SHA"]
     current = api(f"runs/{current_id}")
-    trusted_run(current, current_id, "apply", producer.run, head)
+    recovery_run = recovery.run if recovery else None
+    trusted_run(current, current_id, "apply", producer.run, head, recovery_run)
     require(current.get("status") == "in_progress", "production patch apply is not active")
     witness = api(f"runs/{inspection}")
-    trusted_run(witness, inspection, "inspect", producer.run, head)
+    trusted_run(witness, inspection, "inspect", producer.run, head, recovery_run)
     step = partial(admission_step, job=JOB, operation=OPERATION)
     require(witness.get("status") == "completed" and witness.get("conclusion") == "success"
             and witness["run_number"] < current["run_number"] and step(inspection) == "success",
@@ -108,9 +115,10 @@ def admit_inspection(inspection: int, checksum: str, producer: Producer, scratch
         title = row.get("display_title", "")
         if run == current_id or title.startswith(f"{TITLE} inspect staging "):
             continue
-        prior_stage = title.removeprefix(f"{TITLE} apply staging ")
-        require(bool(NUMERIC.fullmatch(prior_stage)), "untrusted prior patch writer")
-        trusted_run(row, run, "apply", prior_stage, row["head_sha"])
+        prior = re.fullmatch(rf"{re.escape(TITLE)} apply staging ({NUMERIC.pattern})(?: recovery ({NUMERIC.pattern}))?", title)
+        require(prior is not None, "untrusted prior patch writer")
+        assert prior is not None
+        trusted_run(row, run, "apply", prior[1], row["head_sha"], prior[2])
         if row["run_number"] > current["run_number"] and row.get("status") in {"queued", "pending", "waiting"}:
             continue
         require(row.get("status") == "completed", f"prior production patch run {run} still active")
@@ -127,22 +135,27 @@ def admit_inspection(inspection: int, checksum: str, producer: Producer, scratch
             "reviewed production patch predecessor or fingerprint changed")
 
 
-def prepare(root: Path, staged: str, inspection: int | None, checksum: str | None) -> None:
+def prepare(root: Path, staged: str, inspection: int | None, checksum: str | None,
+            recovery_run: str | None = None) -> None:
     require(bool(NUMERIC.fullmatch(staged)), "invalid staged producer run ID")
     row = api(f"runs/{staged}")
     source = row.get("head_sha", "")
     require(bool(SOURCE.fullmatch(source)), "invalid staged producer source")
     producer = Producer(staged, source, "main", "v0.5.1")
-    coordinates = artifact_coordinates(producer)
+    recovery = None
+    if recovery_run is not None:
+        require(bool(NUMERIC.fullmatch(recovery_run)), "invalid staging recovery run ID")
+        recovery = RecoveredStage(recovery_run, api(f"runs/{recovery_run}").get("head_sha", ""))
+    coordinates = artifact_coordinates(producer, recovery)
     stage = root / "staged"
-    restore(stage, producer)
-    require(artifact_coordinates(producer) == coordinates, "staged artifact coordinates changed during restore")
-    plan = product_plan(stage, producer, coordinates)
+    restore(stage, producer, recovery)
+    require(artifact_coordinates(producer, recovery) == coordinates, "staged artifact coordinates changed during restore")
+    plan = product_plan(stage, producer, coordinates, recovery)
     with (root / "plan.json").open("x", encoding="utf-8") as output:
         output.write(json.dumps(plan, sort_keys=True, indent=2) + "\n")
     if inspection is not None:
         require(checksum is not None and bool(HEX.fullmatch(checksum)), "invalid reviewed predecessor")
-        admit_inspection(inspection, checksum, producer, root / "inspection")
+        admit_inspection(inspection, checksum, producer, root / "inspection", recovery)
     print(f"PASS exact v0.5.1 Mail producer and staged evidence from run {staged}")
 
 
@@ -181,6 +194,7 @@ def main() -> int:
     parser.add_argument("operation", choices=("prepare", "execute"))
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--staging-run")
+    parser.add_argument("--recovery-run")
     parser.add_argument("--inspection", type=int)
     parser.add_argument("--predecessor")
     args = parser.parse_args()
@@ -194,9 +208,9 @@ def main() -> int:
             if (not args.staging_run or (args.inspection is None) != (args.predecessor is None)
                     or (args.inspection is not None and args.inspection <= 0)):
                 parser.error("prepare needs staging run and an exact inspection/predecessor pair for apply")
-            prepare(root, args.staging_run, args.inspection, args.predecessor)
+            prepare(root, args.staging_run, args.inspection, args.predecessor, args.recovery_run)
         else:
-            if args.staging_run is not None or args.inspection is not None:
+            if args.staging_run is not None or args.inspection is not None or args.recovery_run is not None:
                 parser.error("execute takes only the prepared evidence and optional predecessor")
             execute(root, args.predecessor)
     except (StageError, ValueError, OSError, TypeError, KeyError, HealthError, ProvisionError,
