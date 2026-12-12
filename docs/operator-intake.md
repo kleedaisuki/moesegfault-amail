@@ -27,6 +27,17 @@ destination rules fail closed: no silent takeover, catch-all or replacement.
 Addresses Read/Write is account-scoped; Rules Read/Write is zone-scoped.
 Read success is not write authorization. Use the shared production writer lock.
 
+## Observation and sending
+
+[Mail migration 0022](../workers/deployment/mail-migrations/0022_contact_health_advisory.sql)
+makes the six-hour window diagnostic only. The shared readiness view matches
+the adopted contract to its human attestation. Missing, stale or unverified
+observations leave sends, explicit allows and release checks unchanged. The
+workflow reports failed checks and D1 retains the latest observation and state
+transitions. Apply the migration before relying on this behavior; existing
+Workers use the same view. Existing holds, including historical
+`contact_health_failed` holds, remain until explicit send-control action.
+
 ## Privacy and response
 
 Full reports cross into the external mailbox provider; restrict access/retention.
@@ -39,8 +50,8 @@ verify the reporter and send separately through controlled mail@moesegfault.dev.
 Manual policy actions use opaque case references. Authenticated lifecycle complaints
 may impose holds; arbitrary role email does not automatically authorize them.
 
-On lost access, routing drift or missed monitoring, revoke acceptance and hold
-sending with [outbound operations](outbound-abuse-operations.md). Preserve the four
+Investigate missed checks and retry the observation. On confirmed loss of access
+or broken forwarding, revoke acceptance and hold sending with [outbound operations](outbound-abuse-operations.md). Preserve the four
 forwards through rollback; never delete user aliases or manufacture attestation.
 References: [RFC 5321](https://www.rfc-editor.org/rfc/rfc5321#section-4.5.1),
 [RFC 2142](https://www.rfc-editor.org/rfc/rfc2142).

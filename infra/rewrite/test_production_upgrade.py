@@ -21,7 +21,7 @@ from .cutover_journal import inspect_evidence
 from .production_cutover import Journal, NAMES, SchemaReader
 from .staging import Cloudflare, LEASE_MIGRATION, Role, StageError
 from .test_production_cutover import Provider, fixture_artifact
-from .worker_artifact import ROOT, ROLES, create
+from .worker_artifact import ROOT, ROLES, create, migration_paths
 from mail_schema_contract import SchemaContract, verify_schema
 
 MIGRATIONS = ROOT / "workers/deployment/mail-migrations"
@@ -35,7 +35,14 @@ class ProductionUpgradeTest(unittest.TestCase):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory(dir=scratch)))
         self.enterContext(redirect_stdout(io.StringIO()))
         self.artifact = fixture_artifact()
-        self.candidate = upgrade.Upgrade(self.artifact, MIGRATIONS.parent, "1" * 64, "13", "2" * 64)
+        # Reconstruct the historical 0021 bundle independently of later migrations.
+        chain = self.folder / "mail-migrations"
+        chain.mkdir()
+        for source in sorted(MIGRATIONS.glob("*.sql"))[:21]:
+            (chain / source.name).write_bytes(source.read_bytes())
+        paths = [p for p in migration_paths() if p.parent.name != "mail-migrations" or (chain / p.name).exists()]
+        self.enterContext(patch("infra.rewrite.worker_artifact.migration_paths", return_value=paths))
+        self.candidate = upgrade.Upgrade(self.artifact, self.folder, "1" * 64, "13", "2" * 64)
         self.provider = Provider(self.artifact)
         self.api = cast(Cloudflare, self.provider)
         self.db = sqlite3.connect(":memory:")

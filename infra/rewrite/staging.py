@@ -43,6 +43,7 @@ CONFIRM = "RUN_AMAIL_TYPESCRIPT_STAGING"
 LEASE_CONFIRM = "RUN_AMAIL_TYPESCRIPT_STAGING_LEASES_0021"
 LEASE_BRANCHES = {"refs/heads/main", "refs/heads/codex/mailbox-leases-v0.5.0"}
 LEASE_MIGRATION = "0021_lease_sessions.sql"
+CONTACT_MIGRATION = "0022_contact_health_advisory.sql"
 RECOVERY_CONFIRM = "RESUME_AMAIL_TYPESCRIPT_MAIL_46444908316"
 RECOVERY_PRODUCER = {
     "kind": "hosted",
@@ -651,14 +652,15 @@ def checked_manifest(source: dict[str, str]) -> dict[str, str]:
 def lease_schema_state(
     api: Cloudflare, sums: dict[str, str], *, require_applied: bool = False,
 ) -> bool:
-    """Admit only the reviewed staging D1 and exact historical prefix plus 0021."""
+    """The lease writer may observe 0022, but only the contact writer applies it."""
     folder = OUTPUT / "mail-migrations"
     files = sorted(folder.glob("*.sql"))
     legacy = sorted(MIGRATIONS.glob("*.sql"))
-    if (api.realm != "staging" or len(legacy) != 20 or len(files) != 21
-            or files[-1].name != LEASE_MIGRATION
-            or [item.name for item in files[:-1]] != [item.name for item in legacy]
-            or any(safe_read(a) != safe_read(b) for a, b in zip(files[:-1], legacy, strict=True))
+    tail = [item.name for item in files[20:]]
+    if (api.realm != "staging" or len(legacy) != 20
+            or tail not in ([LEASE_MIGRATION], [LEASE_MIGRATION, CONTACT_MIGRATION])
+            or [item.name for item in files[:20]] != [item.name for item in legacy]
+            or any(safe_read(a) != safe_read(b) for a, b in zip(files[:20], legacy, strict=True))
             or any(hashlib.sha256(safe_read(f)).hexdigest() != sums.get(f"mail-migrations/{f.name}") for f in files)):
         raise StageError("staging_lease_migration_artifact_unverified")
     config = json.loads(safe_read(OUTPUT / "api.json"))
@@ -677,11 +679,11 @@ def lease_schema_state(
     try:
         recorded = read("SELECT name FROM d1_migrations ORDER BY id")
         applied = recorded == [{"name": source.name} for source in files]
-        prefix = recorded == [{"name": source.name} for source in files[:-1]]
-        if not applied and (not prefix or require_applied):
+        prefix = recorded == [{"name": source.name} for source in files[:20]]
+        if not applied and (not prefix or require_applied or len(files) != 21):
             raise StageError("staging_lease_migration_provenance_unverified")
         verify_schema(read, expected_schema(
-            21 if applied else 20, staging_auxiliary=True, migration_directory=folder))
+            len(recorded), staging_auxiliary=True, migration_directory=folder))
     except HealthError as error:
         raise StageError("staging_lease_schema_readback_unverified") from error
     return applied
@@ -696,8 +698,9 @@ def prepare_lease_schema(
             raise StageError("staging_lease_migration_missing")
         return
     applied = lease_schema_state(api, sums)
+    version = 22 if f"mail-migrations/{CONTACT_MIGRATION}" in sums else 21
     if not apply:
-        journal.emit("lease_schema_observed", migration=21 if applied else 20)
+        journal.emit("lease_schema_observed", migration=version if applied else 20)
         return
     if not applied:
         if not migrate:
@@ -715,7 +718,7 @@ def prepare_lease_schema(
         if result.returncode:
             raise StageError("staging_lease_migration_submit_unverified")
         lease_schema_state(api, sums, require_applied=True)
-    journal.emit("lease_schema_verified", migration=21)
+    journal.emit("lease_schema_verified", migration=version)
 
 
 def checked_module(role: Role, sums: dict[str, str]) -> bytes:

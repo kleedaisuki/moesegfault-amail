@@ -66,7 +66,7 @@ class ProductionProductPatchTest(unittest.TestCase):
         self.db.row_factory = sqlite3.Row
         self.db.execute("CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
         self.db.execute("PRAGMA foreign_keys=ON")
-        for path in sorted(MIGRATIONS.glob("*.sql")):
+        for path in sorted(MIGRATIONS.glob("*.sql"))[:21]:
             self.db.executescript(path.read_text(encoding="utf-8"))
             self.db.execute("INSERT INTO d1_migrations(name) VALUES(?)", (path.name,))
 

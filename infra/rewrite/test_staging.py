@@ -115,7 +115,7 @@ class StagingLeaseMigrationTests(unittest.TestCase):
         self.chain = self.folder / "mail-migrations"
         self.chain.mkdir()
         self.sums: dict[str, str] = {}
-        for file in sorted((DEPLOYMENT / "mail-migrations").glob("*.sql")):
+        for file in sorted((DEPLOYMENT / "mail-migrations").glob("*.sql"))[:21]:
             data = file.read_bytes()
             (self.chain / file.name).write_bytes(data)
             self.sums[f"mail-migrations/{file.name}"] = hashlib.sha256(data).hexdigest()
@@ -174,6 +174,17 @@ class StagingLeaseMigrationTests(unittest.TestCase):
             "lease_schema_verified", "lease_schema_verified",
         ])
         self.assertTrue(staging.lease_schema_state(self.api, self.sums, require_applied=True))
+
+    def test_staged_contact_migration_is_observed_without_replay(self) -> None:
+        self.apply(self.chain / staging.LEASE_MIGRATION)
+        tail = self.chain / staging.CONTACT_MIGRATION
+        tail.write_bytes((DEPLOYMENT / "mail-migrations" / tail.name).read_bytes())
+        self.sums[f"mail-migrations/{tail.name}"] = hashlib.sha256(tail.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(staging.StageError, "provenance_unverified"):
+            staging.prepare_lease_schema(self.api, self, self.sums, apply=True, migrate=True)
+        self.apply(tail)
+        staging.prepare_lease_schema(self.api, self, self.sums, apply=True, migrate=False)
+        self.assertEqual(self.events, [("lease_schema_verified", {"migration": 22})])
 
     def test_manifest_history_and_ambiguous_migration_cannot_authorize_rollout(self) -> None:
         tail = self.chain / staging.LEASE_MIGRATION

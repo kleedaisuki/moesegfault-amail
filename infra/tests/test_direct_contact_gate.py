@@ -17,6 +17,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "infra/operator"))
+sys.path.insert(0, str(ROOT / "infra/release"))
+import check_send_gate
 import direct_contact_health as health
 import direct_contact_policy as adoption
 import attest_gate
@@ -41,8 +43,8 @@ def database() -> sqlite3.Connection:
     """Apply real migration SQL with a deterministic database clock."""
     db = sqlite3.connect(":memory:")
     db.create_function("unixepoch", 0, lambda: NOW)
-    for migration in ("0001_initial.sql", "0002_reservation_lease.sql", "0006_outbound_abuse.sql", "0009_direct_role_contact.sql"):
-        db.executescript((ROOT / "legacy/crates/mail-worker/migrations" / migration).read_text(encoding="utf-8"))
+    for migration in sorted((ROOT / "workers/deployment/mail-migrations").glob("*.sql")):
+        db.executescript(migration.read_text(encoding="utf-8"))
     return db
 
 
@@ -97,10 +99,7 @@ class DirectContactSqlTest(unittest.TestCase):
         db.execute("UPDATE send_release_gates SET preview_reviewed=1 WHERE id=1")
         db.execute("UPDATE send_policy SET state='allowed' WHERE scope='global'")
         db.create_function("unixepoch", 0, lambda: NOW + 21600)
-        with self.assertRaises(sqlite3.IntegrityError):
-            db.execute("UPDATE send_policy SET state='allowed',actor='other' WHERE scope='global'")
-        # An emergency hold and account-local policy change do not depend on
-        # contact freshness or any human release attestation.
+        db.execute("UPDATE send_policy SET state='allowed',actor='other' WHERE scope='global'")
         db.execute("UPDATE send_policy SET state='held' WHERE scope='global'")
         db.execute("INSERT INTO send_policy(scope,owner_iss,owner_sub,state,reason_code,actor,updated_at) VALUES('account','issuer','owner','allowed','review','operator',unixepoch())")
 
@@ -108,7 +107,7 @@ class DirectContactSqlTest(unittest.TestCase):
         """Deployment hold evidence neither requires nor adopts a role contract."""
         db = sqlite3.connect(":memory:")
         for migration in ("0001_initial.sql", "0002_reservation_lease.sql", "0006_outbound_abuse.sql"):
-            db.executescript((ROOT / "legacy/crates/mail-worker/migrations" / migration).read_text(encoding="utf-8"))
+            db.executescript((ROOT / "workers/deployment/mail-migrations" / migration).read_text(encoding="utf-8"))
         db.row_factory = sqlite3.Row
         self.assertTrue(check_send_hold.held(dict(db.execute(check_send_hold.HOLD_SQL).fetchone())))
         db.execute("UPDATE send_policy SET state='allowed' WHERE scope='global'")
@@ -117,37 +116,45 @@ class DirectContactSqlTest(unittest.TestCase):
         self.assertFalse(check_send_hold.held(dict(db.execute(check_send_hold.HOLD_SQL).fetchone())))
         self.assertFalse(check_send_hold.held({"global_rows": True, "global_held": True}))
 
-    def test_public_admission_requires_current_contract_and_exclusive_expiry(self):
-        """Exact expiry, future observations and missing health deny admission."""
-        for checked in (NOW - 21600, NOW - 21601):
-            db = database()
-            ready(db)
-            db.execute("DELETE FROM role_contact_health")
-            db.execute(health.WRITE_SQL, [CONTRACT, "healthy", checked, "2:1:direct-v1"])
-            with self.assertRaises(sqlite3.IntegrityError):
-                admit(db, "expired")
-            sql, params = send_control.statement("global", "allowed", "", "", "launch_verified", "operator", "CASE_1")
-            self.assertEqual(db.execute(sql, params).rowcount, 0)
+    def test_observations_are_independent_of_send_and_release(self) -> None:
         db = database()
         ready(db)
-        admit(db, "valid")
-        with self.assertRaises(sqlite3.IntegrityError):
-            db.execute(health.WRITE_SQL, [CONTRACT, "healthy", NOW + 1, "2:1:direct-v1"])
-        db.execute("DELETE FROM role_contact_health")
-        with self.assertRaises(sqlite3.IntegrityError):
-            admit(db, "missing")
+        db.row_factory = sqlite3.Row
 
-    def test_failure_holds_recovery_never_allows_and_stale_run_never_renews(self):
-        """Same-second failure wins; older and equal success cannot override it."""
+        def check(key: str) -> None:
+            admit(db, key)
+            row = dict(db.execute(check_send_gate.READINESS_SQL).fetchone())
+            self.assertTrue(check_send_gate.release_ready(
+                {"success": True, "result": [{"success": True, "results": [row]}]}))
+
+        db.create_function("unixepoch", 0, lambda: NOW + 21600)
+        check("expiry")
+        db.create_function("unixepoch", 0, lambda: NOW + 86400)
+        check("missed-day")
+        db.execute("DELETE FROM role_contact_health")
+        check("missing")
+        db.execute(health.WRITE_SQL, [CONTRACT, "unverified", NOW, "2:1:direct-v1"])
+        check("failed-insert")
+        db.execute(health.WRITE_SQL, [CONTRACT, "healthy", NOW + 1, "3:1:direct-v1"])
+        db.execute(health.WRITE_SQL, [CONTRACT, "unverified", NOW + 2, "4:1:direct-v1"])
+        check("failed-update")
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM role_contact_health_audit WHERE state='unverified'").fetchone()[0], 2)
+        db.execute("UPDATE send_policy SET state='held' WHERE scope='global'")
+        db.execute(health.WRITE_SQL, [CONTRACT, "healthy", NOW + 3, "5:1:direct-v1"])
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "send_held"):
+            admit(db, "manual-hold")
+        sql, params = send_control.statement("global", "allowed", "", "", "launch_verified", "operator", "CASE_1")
+        self.assertEqual(db.execute(sql, params).rowcount, 1)
+        check("explicit-allow")
+
+    def test_observation_ordering(self) -> None:
         db = database()
         ready(db)
         db.execute(health.WRITE_SQL, [CONTRACT, "unverified", NOW, "2:1:direct-v1"])
-        self.assertEqual(db.execute("SELECT state FROM send_policy WHERE scope='global'").fetchone()[0], "held")
         for checked in (NOW - 1, NOW):
             self.assertEqual(db.execute(health.WRITE_SQL, [CONTRACT, "healthy", checked, "3:1:direct-v1"]).rowcount, 0)
-        db.create_function("unixepoch", 0, lambda: NOW + 1)
-        db.execute(health.WRITE_SQL, [CONTRACT, "healthy", NOW + 1, "4:1:direct-v1"])
-        self.assertEqual(db.execute("SELECT state FROM send_policy WHERE scope='global'").fetchone()[0], "held")
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute(health.WRITE_SQL, [CONTRACT, "healthy", NOW + 1, "4:1:direct-v1"])
 
     def test_replacement_revokes_and_obsolete_checker_cannot_commit(self):
         """A replaced/revoked contract is permanently non-reusable."""
@@ -594,21 +601,17 @@ class DirectContactProviderTest(unittest.TestCase):
         with self.assertRaises(health.HealthError):
             health.optional_held_policy(db)
 
-    def test_optional_idle_schema_executes_actual_view_and_health_columns(self):
+    def test_optional_idle_schema_executes_attestation_view(self):
         """Matching catalog names cannot disguise unusable or nonempty readiness."""
-        for malformed in ("nonzero_view", "broken_view", "broken_health"):
+        for malformed in ("nonzero_view", "broken_view"):
             db = FakeDatabase(adopted=False)
             if malformed == "nonzero_view":
                 db.db.execute("DROP VIEW direct_role_contact_ready")
                 db.db.execute("CREATE VIEW direct_role_contact_ready AS SELECT 1 AS contract_id")
                 expected_error = health.HealthError
-            elif malformed == "broken_view":
+            else:
                 db.db.execute("DROP VIEW direct_role_contact_ready")
                 db.db.execute("CREATE VIEW direct_role_contact_ready AS SELECT contract_id FROM absent_synthetic_table")
-                expected_error = sqlite3.OperationalError
-            else:
-                db.db.execute("DROP TABLE role_contact_health")
-                db.db.execute("CREATE TABLE role_contact_health(id INTEGER PRIMARY KEY)")
                 expected_error = sqlite3.OperationalError
             with self.subTest(malformed=malformed), self.assertRaises(expected_error):
                 health.optional_held_policy(db)
@@ -618,7 +621,7 @@ class DirectContactProviderTest(unittest.TestCase):
         db.db = sqlite3.connect(":memory:")
         db.db.row_factory = sqlite3.Row
         for migration in ("0001_initial.sql", "0002_reservation_lease.sql", "0006_outbound_abuse.sql"):
-            db.db.executescript((ROOT / "legacy/crates/mail-worker/migrations" / migration).read_text(encoding="utf-8"))
+            db.db.executescript((ROOT / "workers/deployment/mail-migrations" / migration).read_text(encoding="utf-8"))
         self.assertIsNone(health.optional_held_policy(db))
         with patch.object(db, "query", side_effect=health.HealthError("database_unavailable")):
             with self.assertRaises(health.HealthError):

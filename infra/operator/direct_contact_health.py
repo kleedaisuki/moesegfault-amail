@@ -2,7 +2,7 @@
 
 This trusted hosted helper has no routing mutation, email-send or mailbox-access
 capability. Provider errors are fixed labels; credentials and private payloads
-remain in memory. Successful recovery never changes the global send hold.
+remain in memory. Observations never change send policy on schema 0022+.
 """
 
 from __future__ import annotations
@@ -223,9 +223,7 @@ def optional_held_policy(database: DatabaseClient) -> dict | None:
         if type(actual.get("policy_rows")) is not int or actual["policy_rows"] != len(rows):
             raise HealthError("contract_invalid")
         if policy is None:
-            # Catalog names alone cannot prove that the view and referenced
-            # health columns are usable. Compile/execute the real predicate
-            # before calling an upgraded empty schema a safe idle state.
+            # Check the attestation view independently of observation storage.
             readiness = one_row(database.query(IDLE_READY_SQL))
             if type(readiness.get("ready_rows")) is not int or readiness != {"ready_rows": 0}:
                 raise HealthError("schema_invalid")
@@ -249,8 +247,7 @@ def refresh(database: DatabaseClient, client: RoutingClient, account: str, desti
             raise HealthError("configuration_drift")
         state = "healthy"
     except Exception:
-        # Every unclassified routing outcome denies. Still write the scoped
-        # invalidation when D1 is reachable instead of waiting for TTL expiry.
+        # Record the failed observation and report it to the workflow.
         state = "unverified"
     params = [policy["contract_id"], state, policy["observed_at"], run_ref]
     try:
