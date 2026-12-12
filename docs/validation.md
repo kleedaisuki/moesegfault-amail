@@ -4,6 +4,18 @@ This is the single current acceptance ledger. Historical reviews/experiments are
 in Git history, not competing current-state documents. Evidence recorded on
 2026-10-02 is not a fresh inventory or permission to repeat production actions.
 
+## 2026-12-12 — Contact monitoring and outbound recovery
+
+[Refresh 48983826814](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48983826814)
+recorded healthy routing at 14:10 UTC. At source `f907230`,
+[staging](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48984130894)
+and [production](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/48984220294)
+applied only Mail D1 migration 0022. Production read back the revised view,
+removed failure triggers and complete migration history at 14:14 UTC. Global
+policy remained allowed, contact readiness was 1 and the live API and release
+checks passed. Staging remained held. The v0.5.1 Workers and clients stayed in
+place. This confirms service-level admission, not a recipient delivery.
+
 ## Runtime rewrite — production TypeScript
 
 On 2026-12-01, [production run 46571353788](https://github.com/kleedaisuki/moesegfault-amail/actions/runs/46571353788)
