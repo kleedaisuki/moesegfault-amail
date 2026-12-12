@@ -1,0 +1,49 @@
+name: Mail contact advisory migration
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options: [staging, production]
+        required: true
+      confirm:
+        description: APPLY_CONTACT_ADVISORY_0022
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: amail-${{ inputs.target }}-graph-writer
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.confirm == 'APPLY_CONTACT_ADVISORY_0022'
+    environment: ${{ inputs.target }}
+    concurrency:
+      group: amail-direct-contact-${{ inputs.target }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python -m unittest infra.tests.test_direct_contact_gate infra.tests.test_check_send_gate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+          package_json_file: workers/ts/package.json
+      - run: pnpm -C workers/ts install --frozen-lockfile
+      - name: Apply only 0022 and verify the shared readiness view
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+          TARGET: ${{ inputs.target }}
+        run: python infra/operator/contact_advisory.py
